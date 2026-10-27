@@ -50,7 +50,7 @@ class RoomAttributeDef(SettingBaseModel):
 
 class TermBlock(SettingBaseModel):
     id: str
-    "Stable block identifier used only by course pool metadata"
+    "Stable block identifier referenced by session series"
     name: str
     "Human-readable teaching block name"
     start_date: dtm.date
@@ -71,7 +71,7 @@ class TermConfig(SettingBaseModel):
     semester: DateRange
     "Single teaching period (start and end dates inclusive)"
     blocks: list[TermBlock] = Field(default_factory=list)
-    "Named teaching presets; changing these does not rewrite session active dates"
+    "Named inclusive teaching windows resolved live by session block_id"
     days: list[Weekday] = [
         Weekday.MONDAY,
         Weekday.TUESDAY,
@@ -230,7 +230,7 @@ class WeeklyPatternSlotEdit(SettingBaseModel):
     instructor: str | list[str] | None = None
     "Optional instructor id(s); defaults to the pattern instructor"
     notes: str | None = None
-    "Public notes: None inherits series notes; an empty string suppresses them"
+    "Public notes: None inherits course notes; an empty string suppresses them"
 
 
 class WeeklyAlternation(SettingBaseModel):
@@ -273,7 +273,7 @@ class SessionOccurrence(SettingBaseModel):
     instructor: str | list[str] | None = None
     "Instructor id(s) for this meeting"
     notes: str | None = None
-    "Public notes: None inherits series notes; an empty string suppresses them"
+    "Public notes: None inherits course notes; an empty string suppresses them"
 
 
 class ComponentSessionSeries(SettingBaseModel):
@@ -281,14 +281,14 @@ class ComponentSessionSeries(SettingBaseModel):
 
     audience: list[str] = []
     "Student group ids for this session series (subset of component audience)"
+    block_id: str | None = None
+    "Term block whose current dates define the teaching window; mutually exclusive with active"
     active: TermConfig.DateRange | None = None
-    "Explicit inclusive teaching window intersected with audience dates; null preserves audience semester behavior"
+    "Custom inclusive teaching window for series without block_id; null uses the audience semester"
     weekly_pattern: list[WeeklyPatternSlot] | None = None
     "Fixed weekly slots for core courses"
     dates_pattern: list[SessionOccurrence] | None = None
     "Concrete placed meetings (for electives and other calendar-date series)"
-    notes: str = ""
-    "Public notes inherited by occurrences without their own override"
 
 
 class CourseConfig(SettingBaseModel):
@@ -335,8 +335,6 @@ class CourseConfig(SettingBaseModel):
 
     name: str
     "Course name"
-    blocks: list[str] | None = None
-    "Course pool/filter metadata only; null means whole semester, non-null must be nonempty unique known block ids"
     color: str | None = None
     "Optional display color in #RRGGBB format"
     section_code: str
@@ -347,6 +345,10 @@ class CourseConfig(SettingBaseModel):
     "Russian display name"
     short_name_ru: str | None = None
     "Short Russian display name"
+    notes: str = ""
+    "Public notes inherited by meetings without their own override"
+    moodle_url: str | None = None
+    "Optional Moodle course URL"
     instructors: list[CourseInstructor] = Field(default_factory=list)
     "Subject-level staff with roles; preferred in event instructor pickers"
     components: list[Component]

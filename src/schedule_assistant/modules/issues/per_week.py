@@ -39,7 +39,11 @@ def _weekly_counts_for_audience(
             weekly_counts[None] += len(session.weekly_pattern or [])
             continue
         window = resolve_session_window(
-            term, list(session.audience or component_groups), session.active, sections=sections
+            term,
+            list(session.audience or component_groups),
+            session.active,
+            block_id=session.block_id,
+            sections=sections,
         )
         if window is None:
             continue

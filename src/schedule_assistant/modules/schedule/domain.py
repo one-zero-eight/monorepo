@@ -76,7 +76,6 @@ def _meeting_from_occurrence(
     group_codes: tuple[str, ...],
     students_number: int | None,
     occurrence: SessionOccurrence,
-    series_notes: str,
 ) -> ScheduledMeeting:
     return _base_meeting(
         course=course,
@@ -88,7 +87,7 @@ def _meeting_from_occurrence(
         end_time=occurrence.end_time,
         room=occurrence.room,
         instructor=occurrence.instructor,
-        notes=occurrence.notes if occurrence.notes is not None else series_notes,
+        notes=occurrence.notes if occurrence.notes is not None else course.notes,
     )
 
 
@@ -98,13 +97,13 @@ def _meeting_from_weekly_slot(
     group_codes: tuple[str, ...],
     students_number: int | None,
     slot: WeeklyPatternSlot,
-    series_notes: str,
     *,
     term: TermConfig | None = None,
     audiences: list[str] | None = None,
     active: TermConfig.DateRange | None = None,
+    block_id: str | None = None,
 ) -> ScheduledMeeting:
-    window = resolve_session_window(term, audiences or [], active) if term is not None else active
+    window = resolve_session_window(term, audiences or [], active, block_id=block_id) if term is not None else active
     return _base_meeting(
         course=course,
         component_tag=component_tag,
@@ -122,7 +121,7 @@ def _meeting_from_weekly_slot(
         end_time=slot.end_time,
         room=slot.room,
         instructor=slot.instructor,
-        notes=series_notes,
+        notes=course.notes,
     )
 
 
@@ -132,18 +131,18 @@ def _meetings_from_weekly_slot_concrete(
     group_codes: tuple[str, ...],
     students_number: int | None,
     slot: WeeklyPatternSlot,
-    series_notes: str,
     *,
     term: TermConfig,
     audiences: list[str],
     active: TermConfig.DateRange | None = None,
+    block_id: str | None = None,
 ) -> list[ScheduledMeeting]:
-    window = resolve_session_window(term, audiences, active)
+    window = resolve_session_window(term, audiences, active, block_id=block_id)
     if window is None or (term.days and slot.weekday not in term.days):
         return []
 
     return [
-        _meeting_from_occurrence(course, component_tag, group_codes, students_number, resolved.occurrence, series_notes)
+        _meeting_from_occurrence(course, component_tag, group_codes, students_number, resolved.occurrence)
         for resolved in expand_weekly_slot(slot, window, term.starting_day)
         if resolved.occurrence is not None
     ]
@@ -184,12 +183,11 @@ def meetings_from_schedule_config(
                             group_codes,
                             students_number,
                             occurrence,
-                            session.notes,
                         )
                     )
                 for slot in session.weekly_pattern or []:
                     if term is not None and (
-                        resolve_session_window(term, audiences, session.active) is None
+                        resolve_session_window(term, audiences, session.active, block_id=session.block_id) is None
                         or (term.days and slot.weekday not in term.days)
                     ):
                         continue
@@ -201,10 +199,10 @@ def meetings_from_schedule_config(
                                 group_codes,
                                 students_number,
                                 slot,
-                                session.notes,
                                 term=term,
                                 audiences=audiences,
                                 active=session.active,
+                                block_id=session.block_id,
                             )
                         )
                     else:
@@ -215,10 +213,10 @@ def meetings_from_schedule_config(
                                 group_codes,
                                 students_number,
                                 slot,
-                                session.notes,
                                 term=term,
                                 audiences=audiences,
                                 active=session.active,
+                                block_id=session.block_id,
                             )
                         )
     return meetings

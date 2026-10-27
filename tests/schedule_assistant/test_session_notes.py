@@ -23,8 +23,15 @@ from tests.schedule_assistant.test_public_timetable import seed_timetable, timet
 
 
 def test_notes_defaults_and_serialization() -> None:
+    from src.schedule_assistant.modules.schedule_config.schemas import CourseConfig
+
     occurrence = SessionOccurrence(date=dtm.date(2026, 9, 7), start_time=dtm.time(9), end_time=dtm.time(10, 30))
-    assert ComponentSessionSeries().notes == ""  # noqa: PLC1901 — None must not pass this contract.
+    empty = CourseConfig(name="X", section_code="core", components=[])
+    assert empty.notes == ""  # noqa: PLC1901
+    assert empty.moodle_url is None
+    with_moodle = empty.model_copy(update={"moodle_url": "https://moodle.example/course/1"})
+    assert CourseConfig.model_validate_json(with_moodle.model_dump_json()).moodle_url == with_moodle.moodle_url
+    assert "notes" not in ComponentSessionSeries.model_fields
     assert occurrence.notes is None
     assert WeeklyPatternSlotEdit(select_week=dtm.date(2026, 9, 7)).notes is None
     for notes in (None, "", "A note\nwith a second line"):
@@ -69,8 +76,9 @@ def test_notes_only_edits_survive_canonicalization_and_expansion() -> None:
 
 def test_note_overrides_survive_repository_roundtrip(schedule_data_repo) -> None:
     seed_timetable(schedule_data_repo)
-    series = schedule_data_repo.get_assembled().courses[0].components[0].sessions[0]
-    assert series.notes == "Bring a laptop"
+    course = schedule_data_repo.get_assembled().courses[0]
+    series = course.components[0].sessions[0]
+    assert course.notes == "Bring a laptop"
     assert [edit.notes for edit in series.weekly_pattern[0].edits] == ["", "Read chapter 2"]
     assert [occurrence.notes for occurrence in series.dates_pattern] == [None, "", "Read chapter 3"]
 

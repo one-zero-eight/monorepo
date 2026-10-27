@@ -556,22 +556,27 @@ def _validate_session_window(
     ctx: ValidationContext,
     path: str,
 ) -> list[str]:
-    # Null is deliberately unchanged, including programs outside term.semester.
-    if session.active is None:
+    # Unbound series preserve audience behavior, including dates outside term.semester.
+    if session.active is None and session.block_id is None:
         return []
     errors: list[str] = []
-    active = session.active
-    if active.start_date > active.end_date:
-        errors.append(f"{path}.active.start_date must be on or before end_date")
+    field = "block_id" if session.block_id is not None else "active"
+    if session.block_id is not None and session.active is not None:
+        return [f"{path}.block_id and active are mutually exclusive"]
     if ctx.term is None:
-        errors.append(f"{path}.active requires term configuration")
-        return errors
+        return [f"{path}.{field} requires term configuration"]
     term = ctx.term
-    if not term.semester.start_date <= active.start_date <= active.end_date <= term.semester.end_date:
-        errors.append(f"{path}.active must be inside term.semester")
-    window = resolve_session_window(term, audiences, active, sections=ctx.sections)
+    if session.block_id is not None and session.block_id not in {block.id for block in term.blocks}:
+        return [f"{path}.block_id references unknown block {session.block_id!r}"]
+    active = session.active
+    if active is not None:
+        if active.start_date > active.end_date:
+            errors.append(f"{path}.active.start_date must be on or before end_date")
+        if not term.semester.start_date <= active.start_date <= active.end_date <= term.semester.end_date:
+            errors.append(f"{path}.active must be inside term.semester")
+    window = resolve_session_window(term, audiences, active, block_id=session.block_id, sections=ctx.sections)
     if window is None:
-        errors.append(f"{path}.active has an empty intersection with the audience semester")
+        errors.append(f"{path}.{field} has an empty intersection with the audience semester")
         return errors
     for index, occurrence in enumerate(session.dates_pattern or []):
         if not window.start_date <= occurrence.date <= window.end_date:
@@ -595,24 +600,10 @@ def _validate_session_window(
 
 
 def validate_course_windows(config: CoursesConfig, ctx: ValidationContext) -> list[str]:
-    """Revalidate block references and explicit windows after term/section changes."""
+    """Revalidate session block references and custom windows after term/section changes."""
     errors: list[str] = []
-    known_blocks = {block.id for block in ctx.term.blocks} if ctx.term is not None else set()
     for course_index, course in enumerate(config.courses):
         course_path = f"courses[{course_index}]"
-        if course.blocks is not None:
-            if not course.blocks:
-                errors.append(f"{course_path}.blocks must not be empty; use null for the whole semester")
-            seen_blocks: set[str] = set()
-            for block_index, block_id in enumerate(course.blocks):
-                block_path = f"{course_path}.blocks[{block_index}]"
-                if not block_id.strip():
-                    errors.append(f"{block_path} must not be empty")
-                elif block_id not in known_blocks:
-                    errors.append(f"{block_path} references unknown block {block_id!r}")
-                if block_id in seen_blocks:
-                    errors.append(f"{block_path} is duplicated: {block_id!r}")
-                seen_blocks.add(block_id)
         for component_index, component in enumerate(course.components):
             for session_index, session in enumerate(component.sessions or []):
                 errors.extend(
@@ -749,7 +740,11 @@ def validate_courses(config: CoursesConfig, ctx: ValidationContext) -> list[str]
                                 )
                         if slot.edits:
                             _validate_weekly_slot_edits(
-                                slot_path, slot, ctx.term, errors, validate_dates=session.active is None
+                                slot_path,
+                                slot,
+                                ctx.term,
+                                errors,
+                                validate_dates=session.active is None and session.block_id is None,
                             )
                             for edit_index, edit in enumerate(slot.edits):
                                 edit_path = f"{slot_path}.edits[{edit_index}]"
@@ -766,6 +761,18 @@ def validate_courses(config: CoursesConfig, ctx: ValidationContext) -> list[str]
 
 def validate_term_config(term: TermConfig, ctx: ValidationContext) -> list[str]:
     errors = validate_term(term)
+    if ctx.term is not None:
+        removed_blocks = {block.id for block in ctx.term.blocks} - {block.id for block in term.blocks}
+        referenced_blocks = {
+            session.block_id
+            for course in ctx.courses.courses
+            for component in course.components
+            for session in component.sessions or []
+        }
+        errors.extend(
+            f"Cannot remove term block {block_id!r}: still referenced by session series"
+            for block_id in sorted(removed_blocks & referenced_blocks)
+        )
     errors.extend(
         validate_sections(
             SectionsConfig(sections=term.sections, students_groups=ctx.sections.students_groups),

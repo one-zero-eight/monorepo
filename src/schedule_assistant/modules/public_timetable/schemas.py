@@ -92,7 +92,7 @@ class PublicWeeklyPatternSlotEdit(PublicTimetableModel):
     room: str | None = None
     instructor: str | list[str] | None = None
     notes: str | None = None
-    "Null inherits series notes; an empty string suppresses them."
+    "Null inherits course notes; an empty string suppresses them."
 
 
 class PublicWeeklyPatternSlot(PublicTimetableModel):
@@ -112,16 +112,17 @@ class PublicSessionOccurrence(PublicTimetableModel):
     room: str | None = None
     instructor: str | list[str] | None = None
     notes: str | None = None
-    "Null inherits series notes; an empty string suppresses them."
+    "Null inherits course notes; an empty string suppresses them."
 
 
 class PublicComponentSessionSeries(PublicTimetableModel):
     audience: list[str] = Field(default_factory=list)
+    block_id: str | None = None
+    "Reference to a term block; use its current dates intersected with audience semester."
     active: PublicDateRange | None = None
+    "Custom dates only, for series without a block_id."
     weekly_pattern: list[PublicWeeklyPatternSlot] | None = None
     dates_pattern: list[PublicSessionOccurrence] | None = None
-    notes: str = ""
-    "Public notes inherited by occurrences without their own override."
 
 
 class PublicComponent(PublicTimetableModel):
@@ -140,9 +141,14 @@ class PublicCourse(PublicTimetableModel):
     color: str | None = None
     section_code: str
     blocks: list[str] | None = None
+    "Distinct session block_id values, derived at read time; null if none are bound."
     short_name: str | None = None
     name_ru: str | None = None
     short_name_ru: str | None = None
+    notes: str = ""
+    "Public notes inherited by meetings without their own override."
+    moodle_url: str | None = None
+    "Optional Moodle course URL."
     instructors: list[PublicCourseInstructor] = Field(default_factory=list)
     components: list[PublicComponent]
 

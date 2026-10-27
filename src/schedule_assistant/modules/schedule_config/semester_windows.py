@@ -89,15 +89,23 @@ def resolve_session_window(
     audiences: list[str],
     active: TermConfig.DateRange | None,
     *,
+    block_id: str | None = None,
     audience_to_program: dict[str, str] | None = None,
     program_semesters: dict[str, TermConfig.DateRange] | None = None,
     sections: SectionsConfig | None = None,
 ) -> TermConfig.DateRange | None:
-    """Intersect explicit series dates with the audience window.
+    """Intersect the referenced term block or custom dates with audience dates.
 
-    Null active preserves program overrides verbatim, including dates outside
-    the default term semester. Course blocks never restrict teaching dates.
+    Without either binding, preserve program overrides verbatim, including
+    dates outside the default term semester. Invalid bindings are never ignored.
     """
+    if block_id is not None:
+        if active is not None:
+            raise ValueError("block_id and active are mutually exclusive")
+        block = next((block for block in term.blocks if block.id == block_id), None)
+        if block is None:
+            raise ValueError(f"Unknown term block {block_id!r}")
+        active = TermConfig.DateRange(start_date=block.start_date, end_date=block.end_date)
     window = resolve_audience_semester(
         term,
         audiences,

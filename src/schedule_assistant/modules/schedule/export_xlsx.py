@@ -258,10 +258,10 @@ def expand_meetings(config: ScheduleConfig) -> list[ExportMeeting]:
             for session in component.sessions or []:
                 tokens = session.audience or component.audience
                 groups = tuple(sorted(expand_group_tokens(tokens, selector_map)))
-                window = resolve_session_window(term, list(tokens), session.active)
+                window = resolve_session_window(term, list(tokens), session.active, block_id=session.block_id)
 
                 for occurrence in session.dates_pattern or []:
-                    if session.active is not None and (
+                    if (session.active is not None or session.block_id is not None) and (
                         window is None or not window.start_date <= occurrence.date <= window.end_date
                     ):
                         continue
@@ -276,14 +276,14 @@ def expand_meetings(config: ScheduleConfig) -> list[ExportMeeting]:
                             end=occurrence.end_time,
                             room=(occurrence.room or "").strip(),
                             instructors=_instructor_ids(occurrence.instructor),
-                            notes=occurrence.notes if occurrence.notes is not None else session.notes,
+                            notes=occurrence.notes if occurrence.notes is not None else course.notes,
                         )
                     )
 
                 for slot in session.weekly_pattern or []:
                     if term.days and slot.weekday not in term.days:
                         continue
-                    window = resolve_session_window(term, list(tokens), session.active)
+                    window = resolve_session_window(term, list(tokens), session.active, block_id=session.block_id)
                     if window is None:
                         continue
                     alternation = normalize_alternation(slot.alternation, term.starting_day)
@@ -302,7 +302,7 @@ def expand_meetings(config: ScheduleConfig) -> list[ExportMeeting]:
                                 end=occurrence.end_time,
                                 room=(occurrence.room or "").strip(),
                                 instructors=_instructor_ids(occurrence.instructor),
-                                notes=occurrence.notes if occurrence.notes is not None else session.notes,
+                                notes=occurrence.notes if occurrence.notes is not None else course.notes,
                                 alternation_anchor=alternation.anchor_week if alternation else None,
                             )
                         )

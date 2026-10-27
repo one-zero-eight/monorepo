@@ -45,9 +45,10 @@ class CourseRow(Base):
     short_name: Mapped[str | None] = mapped_column(String, nullable=True)
     name_ru: Mapped[str | None] = mapped_column(String, nullable=True)
     short_name_ru: Mapped[str | None] = mapped_column(String, nullable=True)
+    notes: Mapped[str] = mapped_column(String, nullable=False, default="")
+    moodle_url: Mapped[str | None] = mapped_column(String, nullable=True)
     instructors: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     components: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
-    blocks: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
 
 
 class InstructorRow(Base):

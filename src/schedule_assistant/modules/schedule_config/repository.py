@@ -75,10 +75,11 @@ def _course_row_payload(row: CourseRow) -> dict[str, Any]:
         "name": row.name,
         "color": row.color,
         "section_code": row.section_code,
-        "blocks": row.blocks,
         "short_name": row.short_name,
         "name_ru": row.name_ru,
         "short_name_ru": row.short_name_ru,
+        "notes": row.notes or "",
+        "moodle_url": row.moodle_url,
         "instructors": row.instructors or [],
         "components": row.components,
     }
@@ -89,10 +90,11 @@ def _course_to_row(course: CourseConfig) -> CourseRow:
         name=course.name,
         color=course.color,
         section_code=course.section_code,
-        blocks=course.blocks,
         short_name=course.short_name,
         name_ru=course.name_ru,
         short_name_ru=course.short_name_ru,
+        notes=course.notes,
+        moodle_url=course.moodle_url,
         instructors=[item.model_dump(mode="json") for item in course.instructors],
         components=[component.model_dump(mode="json") for component in course.components],
     )
@@ -444,10 +446,11 @@ class ScheduleConfigRepository:
         else:
             row.color = course.color
             row.section_code = course.section_code
-            row.blocks = course.blocks
             row.short_name = course.short_name
             row.name_ru = course.name_ru
             row.short_name_ru = course.short_name_ru
+            row.notes = course.notes
+            row.moodle_url = course.moodle_url
             row.instructors = [item.model_dump(mode="json") for item in course.instructors]
             row.components = [component.model_dump(mode="json") for component in course.components]
         session.flush()

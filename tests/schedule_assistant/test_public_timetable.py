@@ -85,6 +85,8 @@ def timetable_config() -> ScheduleConfig:
                 short_name_ru="Алго",
                 color="#AABBCC",
                 section_code="core",
+                notes="Bring a laptop",
+                moodle_url="https://moodle.example/course/1",
                 instructors=[CourseConfig.CourseInstructor(id="teacher@innopolis.ru", role="Lecturer")],
                 components=[
                     CourseConfig.Component(
@@ -97,7 +99,6 @@ def timetable_config() -> ScheduleConfig:
                         sessions=[
                             ComponentSessionSeries(
                                 audience=["G1"],
-                                notes="Bring a laptop",
                                 weekly_pattern=[
                                     WeeklyPatternSlot(
                                         weekday=Weekday.MONDAY,
@@ -205,9 +206,11 @@ async def test_timetable_is_anonymous_and_sanitized(fastapi_test_client: AsyncCl
     }
     course = data["courses"][0]
     assert course["color"] == "#AABBCC"
+    assert course["notes"] == "Bring a laptop"
+    assert course["moodle_url"] == "https://moodle.example/course/1"
     assert course["instructors"] == [{"id": "teacher@innopolis.ru", "role": "Lecturer"}]
     session = course["components"][0]["sessions"][0]
-    assert session["notes"] == "Bring a laptop"
+    assert "notes" not in session
     assert [item["notes"] for item in session["dates_pattern"]] == [None, "", "Read chapter 3"]
     assert [item["notes"] for item in session["weekly_pattern"][0]["edits"]] == ["", "Read chapter 2"]
     assert PublicTimetable.model_validate(data).model_dump() == PublicTimetable.model_validate(stored).model_dump()
