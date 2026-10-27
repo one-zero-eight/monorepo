@@ -14,7 +14,7 @@ from src.schedule_assistant.modules.issues.booking_slots import build_bookable_s
 from src.schedule_assistant.modules.issues.booking_window import resolve_booking_fetch_window
 from src.schedule_assistant.modules.issues.issue_text import attach_issue_text
 from src.schedule_assistant.modules.issues.meetings import meeting_instructor_ids
-from src.schedule_assistant.modules.issues.placement import meeting_sort_key, meetings_overlap
+from src.schedule_assistant.modules.issues.placement import meeting_sort_key, overlapping_index_pairs
 from src.schedule_assistant.modules.issues.schemas import (
     CapacityIssue,
     GroupIssue,
@@ -89,27 +89,60 @@ class IssueChecker:
     ) -> bool:
         return bool(start_a <= start_b <= end_a or start_b <= start_a <= end_b)
 
+    _PE_COURSE = "Elective course on Physical Education"
+
     @staticmethod
     def _instructor_key_set(instructor: str | list[str] | None) -> frozenset[str]:
         return frozenset(value.strip().lower() for value in meeting_instructor_ids(instructor))
 
     @staticmethod
-    def _is_same_logical_meeting(meeting1: ScheduledMeeting, meeting2: ScheduledMeeting) -> bool:
+    def _same_meeting_identity(meeting1: ScheduledMeeting, meeting2: ScheduledMeeting) -> bool:
         if meeting1.course_name.strip().lower() != meeting2.course_name.strip().lower():
             return False
         if (meeting1.room or "").strip().lower() != (meeting2.room or "").strip().lower():
             return False
-        if IssueChecker._instructor_key_set(meeting1.instructor) != IssueChecker._instructor_key_set(
+        return IssueChecker._instructor_key_set(meeting1.instructor) == IssueChecker._instructor_key_set(
             meeting2.instructor,
-        ):
-            return False
-        return meetings_overlap(meeting1, meeting2)
+        )
 
     @staticmethod
     def is_online_room(room: str | None) -> bool:
         if room is None:
             return False
         return room == "ONLINE"
+
+    @staticmethod
+    def _meeting_index_by_id(meetings: list[ScheduledMeeting]) -> dict[int, int]:
+        return {id(meeting): index for index, meeting in enumerate(meetings)}
+
+    def _overlapping_conflict_pairs(
+        self,
+        indexed_meetings: list[tuple[int, ScheduledMeeting]],
+        *,
+        count_touching: bool = False,
+        skip_pe: bool = False,
+    ) -> list[tuple[int, int]]:
+        """Overlapping index pairs that are not the same logical meeting."""
+        candidates = indexed_meetings
+        if skip_pe:
+            candidates = [
+                (index, meeting) for index, meeting in indexed_meetings if meeting.course_name != self._PE_COURSE
+            ]
+        if len(candidates) < 2:
+            return []
+
+        by_index = {index: meeting for index, meeting in candidates}
+        pairs: list[tuple[int, int]] = []
+        for ind1, ind2 in overlapping_index_pairs(candidates, count_touching=count_touching):
+            meeting1 = by_index[ind1]
+            meeting2 = by_index[ind2]
+            if meeting1 is meeting2:
+                continue
+            # Pair already overlaps; same identity means duplicate listing, not a conflict.
+            if self._same_meeting_identity(meeting1, meeting2):
+                continue
+            pairs.append((ind1, ind2) if ind1 < ind2 else (ind2, ind1))
+        return pairs
 
     def check_for_room_issue(
         self,
@@ -162,25 +195,18 @@ class IssueChecker:
     ) -> list[GroupIssue] | list[RoomIssue]:
         graph = UndirectedGraph(len(meetings))
         key_by_edge: dict[tuple[int, int], str] = {}
+        index_by_id = self._meeting_index_by_id(meetings)
 
         for key, key_meetings in slots_by_key.items():
-            if len(key_meetings) == 1:
+            if len(key_meetings) < 2:
                 continue
-
-            for i, (ind1, meeting1) in enumerate(key_meetings):
-                if meeting1.course_name == "Elective course on Physical Education":
-                    continue
-                for j in range(i + 1, len(key_meetings)):
-                    ind2, meeting2 = key_meetings[j]
-                    if meeting2.course_name == "Elective course on Physical Education":
-                        continue
-                    if meeting1 is meeting2:
-                        continue
-                    if self._is_same_logical_meeting(meeting1, meeting2):
-                        continue
-                    if meetings_overlap(meeting1, meeting2, count_touching=count_touching):
-                        graph.add_edge(ind1, ind2)
-                        key_by_edge[(min(ind1, ind2), max(ind1, ind2))] = key
+            for ind1, ind2 in self._overlapping_conflict_pairs(
+                key_meetings,
+                count_touching=count_touching,
+                skip_pe=True,
+            ):
+                graph.add_edge(ind1, ind2)
+                key_by_edge[(ind1, ind2)] = key
 
         connected_components = graph.get_connected_components()
         meeting_groups = graph.get_multi_vertex_groups(meetings, connected_components)
@@ -190,9 +216,9 @@ class IssueChecker:
         for meeting_group in meeting_groups:
             conflicting_keys: set[str] = set()
             for i, meeting1 in enumerate(meeting_group):
+                meeting1_idx = index_by_id[id(meeting1)]
                 for meeting2 in meeting_group[i + 1 :]:
-                    meeting1_idx = meetings.index(meeting1)
-                    meeting2_idx = meetings.index(meeting2)
+                    meeting2_idx = index_by_id[id(meeting2)]
                     edge_key = (min(meeting1_idx, meeting2_idx), max(meeting1_idx, meeting2_idx))
                     if edge_key in key_by_edge:
                         conflicting_keys.add(key_by_edge[edge_key])
@@ -278,25 +304,18 @@ class IssueChecker:
 
         graph = UndirectedGraph(len(meetings))
         student_by_edge: dict[tuple[int, int], str] = {}
+        index_by_id = self._meeting_index_by_id(meetings)
 
         for student, student_meetings in student_to_slots.items():
-            if len(student_meetings) == 1:
+            if len(student_meetings) < 2:
                 continue
-
-            for i, (ind1, meeting1) in enumerate(student_meetings):
-                if meeting1.course_name == "Elective course on Physical Education":
-                    continue
-                for j in range(i + 1, len(student_meetings)):
-                    ind2, meeting2 = student_meetings[j]
-                    if meeting2.course_name == "Elective course on Physical Education":
-                        continue
-                    if meeting1 is meeting2:
-                        continue
-                    if self._is_same_logical_meeting(meeting1, meeting2):
-                        continue
-                    if meetings_overlap(meeting1, meeting2, count_touching=count_touching):
-                        graph.add_edge(ind1, ind2)
-                        student_by_edge[(min(ind1, ind2), max(ind1, ind2))] = student
+            for ind1, ind2 in self._overlapping_conflict_pairs(
+                student_meetings,
+                count_touching=count_touching,
+                skip_pe=True,
+            ):
+                graph.add_edge(ind1, ind2)
+                student_by_edge[(ind1, ind2)] = student
 
         connected_components = graph.get_connected_components()
         meeting_groups = graph.get_multi_vertex_groups(meetings, connected_components)
@@ -305,9 +324,9 @@ class IssueChecker:
         for meeting_group in meeting_groups:
             conflicting_students: set[str] = set()
             for i, meeting1 in enumerate(meeting_group):
+                meeting1_idx = index_by_id[id(meeting1)]
                 for meeting2 in meeting_group[i + 1 :]:
-                    meeting1_idx = meetings.index(meeting1)
-                    meeting2_idx = meetings.index(meeting2)
+                    meeting2_idx = index_by_id[id(meeting2)]
                     edge_key = (min(meeting1_idx, meeting2_idx), max(meeting1_idx, meeting2_idx))
                     if edge_key in student_by_edge:
                         conflicting_students.add(student_by_edge[edge_key])
@@ -353,15 +372,13 @@ class IssueChecker:
 
         for instructor, occupation in occupancies.items():
             occupation_meetings = occupation.teaching_meetings + occupation.studying_meetings
+            indexed = list(enumerate(occupation_meetings))
+            if len(indexed) < 2:
+                continue
 
             graph = UndirectedGraph(len(occupation_meetings))
-            for i, meeting1 in enumerate(occupation_meetings):
-                for j in range(i + 1, len(occupation_meetings)):
-                    meeting2 = occupation_meetings[j]
-                    if self._is_same_logical_meeting(meeting1, meeting2):
-                        continue
-                    if meetings_overlap(meeting1, meeting2, count_touching=count_touching):
-                        graph.add_edge(i, j)
+            for ind1, ind2 in self._overlapping_conflict_pairs(indexed, count_touching=count_touching):
+                graph.add_edge(ind1, ind2)
 
             connected_components = graph.get_connected_components()
             index_groups = graph.get_multi_vertex_groups(list(range(len(occupation_meetings))), connected_components)

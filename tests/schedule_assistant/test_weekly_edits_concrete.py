@@ -220,6 +220,27 @@ def test_meetings_expand_weekly_overrides_and_cancellations() -> None:
     )
 
 
+def test_meetings_overlap_ignores_tzinfo_on_times() -> None:
+    msk = dtm.timezone(dtm.timedelta(hours=3))
+    naive = ScheduledMeeting(
+        course_name="A",
+        component_tag="lec",
+        placement=OccurrencePlacement(date=dtm.date(2026, 9, 22)),
+        start_time=dtm.time(9, 0),
+        end_time=dtm.time(10, 30),
+        room="108",
+    )
+    aware = ScheduledMeeting(
+        course_name="B",
+        component_tag="lec",
+        placement=OccurrencePlacement(date=dtm.date(2026, 9, 22)),
+        start_time=dtm.time(9, 0, tzinfo=msk),
+        end_time=dtm.time(10, 30, tzinfo=msk),
+        room="108",
+    )
+    assert meetings_overlap(naive, aware)
+
+
 def test_meetings_overlap_detects_moved_weekly_occurrence() -> None:
     weekly = ScheduledMeeting(
         course_name="A",

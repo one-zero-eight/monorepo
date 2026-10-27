@@ -1,5 +1,6 @@
 import datetime as dtm
-from collections.abc import Iterator
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
 
 from src.schedule_assistant.modules.issues.schemas import OccurrencePlacement, ScheduledMeeting, WeeklyPatternPlacement
 from src.schedule_assistant.modules.schedule_config.schemas import TermConfig, WeeklyPatternSlot
@@ -72,6 +73,17 @@ def meetings_overlap(
     end_date: dtm.date | None = None,
     starting_day: Weekday | None = None,
 ) -> bool:
+    placement1 = meeting1.placement
+    placement2 = meeting2.placement
+    if isinstance(placement1, OccurrencePlacement) and isinstance(placement2, OccurrencePlacement):
+        if placement1.date != placement2.date:
+            return False
+        if start_date is not None and placement1.date < start_date:
+            return False
+        if end_date is not None and placement1.date > end_date:
+            return False
+        return _times_overlap(meeting1, meeting2, count_touching=count_touching)
+
     # Without an explicit query, include both semester windows and moved dates.
     # Unbounded patterns repeat within 14 days; sample a cycle beyond all edits.
     bounds: list[dtm.date] = []
@@ -104,21 +116,69 @@ def meetings_overlap(
     )
 
 
+def _clock_time(value: dtm.time) -> dtm.time:
+    """Compare schedule times by clock fields only (ignore tzinfo)."""
+    if value.tzinfo is None:
+        return value
+    return value.replace(tzinfo=None)
+
+
 def _times_overlap(
     meeting1: ScheduledMeeting,
     meeting2: ScheduledMeeting,
     *,
     count_touching: bool = False,
 ) -> bool:
-    start_a, end_a = meeting1.start_time, meeting1.end_time
-    start_b, end_b = meeting2.start_time, meeting2.end_time
+    start_a, end_a = _clock_time(meeting1.start_time), _clock_time(meeting1.end_time)
+    start_b, end_b = _clock_time(meeting2.start_time), _clock_time(meeting2.end_time)
     if count_touching:
         return start_a <= end_b and start_b <= end_a
     return start_a < end_b and start_b < end_a
 
 
+def overlapping_index_pairs(
+    indexed_meetings: Sequence[tuple[int, ScheduledMeeting]],
+    *,
+    count_touching: bool = False,
+) -> Iterator[tuple[int, int]]:
+    """Yield index pairs that overlap.
+
+    Occurrence meetings are partitioned by date (O(sum_d n_d^2) instead of O(n^2)
+    across the whole semester). Weekly patterns fall back to full expansion.
+    """
+    by_date: dict[dtm.date, list[tuple[int, ScheduledMeeting]]] = defaultdict(list)
+    patterns: list[tuple[int, ScheduledMeeting]] = []
+    for index, meeting in indexed_meetings:
+        placement = meeting.placement
+        if isinstance(placement, OccurrencePlacement):
+            by_date[placement.date].append((index, meeting))
+        else:
+            patterns.append((index, meeting))
+
+    for day_meetings in by_date.values():
+        for i, (ind1, meeting1) in enumerate(day_meetings):
+            for ind2, meeting2 in day_meetings[i + 1 :]:
+                if _times_overlap(meeting1, meeting2, count_touching=count_touching):
+                    yield ind1, ind2
+
+    if not patterns:
+        return
+
+    for i, (ind1, meeting1) in enumerate(patterns):
+        for ind2, meeting2 in patterns[i + 1 :]:
+            if meetings_overlap(meeting1, meeting2, count_touching=count_touching):
+                yield ind1, ind2
+
+    occurrences = [item for day_meetings in by_date.values() for item in day_meetings]
+    for ind1, meeting1 in patterns:
+        for ind2, meeting2 in occurrences:
+            if meetings_overlap(meeting1, meeting2, count_touching=count_touching):
+                yield ind1, ind2
+
+
 def meeting_sort_key(meeting: ScheduledMeeting) -> tuple[str | None, dtm.time]:
     placement = meeting.placement
+    start = _clock_time(meeting.start_time)
     if isinstance(placement, OccurrencePlacement):
-        return (placement.date.isoformat(), meeting.start_time)
-    return (placement.weekday.value, meeting.start_time)
+        return (placement.date.isoformat(), start)
+    return (placement.weekday.value, start)
