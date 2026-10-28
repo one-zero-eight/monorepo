@@ -74,9 +74,7 @@ def _session_is_placed(
 ) -> bool:
     if term is None:
         return bool(session.weekly_pattern) or bool(session.dates_pattern)
-    window = resolve_session_window(
-        term, list(session.audience or component_groups), session.active, block_id=session.block_id, sections=sections
-    )
+    window = resolve_session_window(term, list(session.audience or component_groups), session.active, sections=sections)
     if window is None:
         return False
     if any(window.start_date <= occurrence.date <= window.end_date for occurrence in session.dates_pattern or []):

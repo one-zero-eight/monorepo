@@ -52,7 +52,9 @@ class TermBlock(SettingBaseModel):
     id: str
     "Stable block identifier referenced by session series"
     name: str
-    "Human-readable teaching block name"
+    "English teaching block display name"
+    name_ru: str | None = None
+    "Russian teaching block display name"
     start_date: dtm.date
     "Inclusive block start date"
     end_date: dtm.date
@@ -71,7 +73,7 @@ class TermConfig(SettingBaseModel):
     semester: DateRange
     "Single teaching period (start and end dates inclusive)"
     blocks: list[TermBlock] = Field(default_factory=list)
-    "Named inclusive teaching windows resolved live by session block_id"
+    "Named inclusive teaching windows; session active may reference one as {block: <id>}"
     days: list[Weekday] = [
         Weekday.MONDAY,
         Weekday.TUESDAY,
@@ -191,7 +193,9 @@ class SectionConfig(SettingBaseModel):
     code: str
     "Section identifier"
     name: str
-    "Section display name"
+    "English section display name"
+    name_ru: str | None = None
+    "Russian section display name"
     default_layout: Literal["groups", "compact_groups", "calendar"] | None = None
     "Default timetable layout when opening this section (groups, compact groups, or calendar)"
     programs: list[SectionProgram] = []
@@ -229,8 +233,6 @@ class WeeklyPatternSlotEdit(SettingBaseModel):
     "Optional room id; defaults to the pattern room"
     instructor: str | list[str] | None = None
     "Optional instructor id(s); defaults to the pattern instructor"
-    notes: str | None = None
-    "Public notes: None inherits course notes; an empty string suppresses them"
 
 
 class WeeklyAlternation(SettingBaseModel):
@@ -272,8 +274,16 @@ class SessionOccurrence(SettingBaseModel):
     "Room id (None or empty if unknown)"
     instructor: str | list[str] | None = None
     "Instructor id(s) for this meeting"
-    notes: str | None = None
-    "Public notes: None inherits course notes; an empty string suppresses them"
+
+
+class BlockRef(SettingBaseModel):
+    """Teaching window equal to the current dates of a term block."""
+
+    block: str
+    "Term block id"
+
+
+type SessionActiveWindow = TermConfig.DateRange | BlockRef
 
 
 class ComponentSessionSeries(SettingBaseModel):
@@ -281,10 +291,8 @@ class ComponentSessionSeries(SettingBaseModel):
 
     audience: list[str] = []
     "Student group ids for this session series (subset of component audience)"
-    block_id: str | None = None
-    "Term block whose current dates define the teaching window; mutually exclusive with active"
-    active: TermConfig.DateRange | None = None
-    "Custom inclusive teaching window for series without block_id; null uses the audience semester"
+    active: SessionActiveWindow | None = None
+    "Explicit inclusive dates or a term block; null uses the audience semester"
     weekly_pattern: list[WeeklyPatternSlot] | None = None
     "Fixed weekly slots for core courses"
     dates_pattern: list[SessionOccurrence] | None = None
@@ -346,7 +354,7 @@ class CourseConfig(SettingBaseModel):
     short_name_ru: str | None = None
     "Short Russian display name"
     notes: str = ""
-    "Public notes inherited by meetings without their own override"
+    "Public notes shown on every meeting of the course"
     moodle_url: str | None = None
     "Optional Moodle course URL"
     instructors: list[CourseInstructor] = Field(default_factory=list)

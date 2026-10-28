@@ -5,6 +5,7 @@ from typing import Any
 
 from src.schedule_assistant.modules.schedule_config.schemas import (
     CourseConfig,
+    SessionActiveWindow,
     TermConfig,
     WeeklyPatternSlot,
     WeeklyPatternSlotEdit,
@@ -45,7 +46,6 @@ class _Occurrence:
     end_time: dtm.time | None
     room: str | None
     instructor: str | list[str] | None
-    notes: str | None
 
     @property
     def cancelled(self) -> bool:
@@ -90,26 +90,18 @@ def _signature_from_occurrence(occurrence: _Occurrence) -> _BaseSignature | None
 
 
 def _pattern_dates(
-    slot: WeeklyPatternSlot,
-    term: TermConfig,
-    audiences: list[str],
-    active: TermConfig.DateRange | None,
-    block_id: str | None,
+    slot: WeeklyPatternSlot, term: TermConfig, audiences: list[str], active: SessionActiveWindow | None
 ) -> list[dtm.date]:
-    window = resolve_session_window(term, audiences, active, block_id=block_id)
+    window = resolve_session_window(term, audiences, active)
     if window is None or (term.days and slot.weekday not in term.days):
         return []
     return active_weekly_dates(window, slot.weekday, term.starting_day, slot.alternation)
 
 
 def _expand_slot(
-    slot: WeeklyPatternSlot,
-    term: TermConfig,
-    audiences: list[str],
-    active: TermConfig.DateRange | None,
-    block_id: str | None,
+    slot: WeeklyPatternSlot, term: TermConfig, audiences: list[str], active: SessionActiveWindow | None
 ) -> list[_Occurrence]:
-    window = resolve_session_window(term, audiences, active, block_id=block_id)
+    window = resolve_session_window(term, audiences, active)
     if window is None or (term.days and slot.weekday not in term.days):
         return []
     return [
@@ -120,7 +112,6 @@ def _expand_slot(
             end_time=resolved.occurrence.end_time if resolved.occurrence else None,
             room=resolved.occurrence.room if resolved.occurrence else None,
             instructor=resolved.occurrence.instructor if resolved.occurrence else None,
-            notes=resolved.occurrence.notes if resolved.occurrence else None,
         )
         for resolved in expand_weekly_slot(slot, window, term.starting_day)
     ]
@@ -150,11 +141,10 @@ def _rebuild_slot(
     term: TermConfig,
     audiences: list[str],
     original: WeeklyPatternSlot,
-    active: TermConfig.DateRange | None,
-    block_id: str | None,
+    active: SessionActiveWindow | None,
 ) -> WeeklyPatternSlot | None:
     candidate = _slot_from_signature(signature).model_copy(update={"alternation": original.alternation})
-    candidate_dates = _pattern_dates(candidate, term, audiences, active, block_id)
+    candidate_dates = _pattern_dates(candidate, term, audiences, active)
     dates_by_week = {
         week_start_for_date(pattern_date, term.starting_day): pattern_date for pattern_date in candidate_dates
     }
@@ -180,8 +170,6 @@ def _rebuild_slot(
             edit_payload["room"] = occurrence.room
         if _instructor_key(occurrence.instructor) != _instructor_key(candidate.instructor):
             edit_payload["instructor"] = occurrence.instructor
-        if occurrence.notes is not None:
-            edit_payload["notes"] = occurrence.notes
         if len(edit_payload) > 1:
             edits.append(WeeklyPatternSlotEdit.model_validate(edit_payload))
 
@@ -203,7 +191,6 @@ def _semantic_key(occurrences: list[_Occurrence]) -> Counter[tuple[Any, ...]]:
             occurrence.end_time,
             occurrence.room,
             _instructor_key(occurrence.instructor),
-            occurrence.notes,
         )
         for occurrence in occurrences
         if not occurrence.cancelled
@@ -214,12 +201,10 @@ def canonicalize_weekly_slot(
     slot: WeeklyPatternSlot,
     term: TermConfig,
     audiences: list[str],
-    active: TermConfig.DateRange | None = None,
-    *,
-    block_id: str | None = None,
+    active: SessionActiveWindow | None = None,
 ) -> WeeklyPatternSlot:
     slot = slot.model_copy(update={"alternation": normalize_alternation(slot.alternation, term.starting_day)})
-    occurrences = _expand_slot(slot, term, audiences, active, block_id)
+    occurrences = _expand_slot(slot, term, audiences, active)
     if not occurrences:
         return slot
 
@@ -239,10 +224,10 @@ def canonicalize_weekly_slot(
     candidates: list[tuple[int, bool, int, str, WeeklyPatternSlot]] = []
     before_key = _semantic_key(occurrences)
     for signature in candidate_signatures:
-        candidate = _rebuild_slot(signature, occurrences, term, audiences, slot, active, block_id)
+        candidate = _rebuild_slot(signature, occurrences, term, audiences, slot, active)
         if candidate is None:
             continue
-        if _semantic_key(_expand_slot(candidate, term, audiences, active, block_id)) != before_key:
+        if _semantic_key(_expand_slot(candidate, term, audiences, active)) != before_key:
             continue
         candidates.append(
             (
@@ -288,9 +273,7 @@ def canonicalize_courses(
                 audiences = list(session.audience or component.audience)
                 weekly_pattern = []
                 for slot in session.weekly_pattern or []:
-                    normalized_slot = canonicalize_weekly_slot(
-                        slot, term, audiences, session.active, block_id=session.block_id
-                    )
+                    normalized_slot = canonicalize_weekly_slot(slot, term, audiences, session.active)
                     if normalized_slot != slot:
                         course_slots_changed += 1
                         edits_before += len(slot.edits or [])

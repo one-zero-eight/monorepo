@@ -33,15 +33,11 @@ def count_meetings_by_instructor(
     for course in courses:
         for component in course.components:
             for session in component.sessions or []:
-                window = resolve_session_window(
-                    term, list(session.audience or component.audience), session.active, block_id=session.block_id
-                )
+                window = resolve_session_window(term, list(session.audience or component.audience), session.active)
                 if window is None:
                     continue
                 for occurrence in session.dates_pattern or []:
-                    if (session.active is None and session.block_id is None) or (
-                        window.start_date <= occurrence.date <= window.end_date
-                    ):
+                    if session.active is None or (window.start_date <= occurrence.date <= window.end_date):
                         bump(occurrence.instructor)
                 for slot in session.weekly_pattern or []:
                     if term.days and slot.weekday not in term.days:

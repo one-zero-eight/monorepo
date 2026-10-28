@@ -10,9 +10,7 @@ def scheduling_targets(
 ) -> list[tuple[list[str], int | None, int]]:
     """Select weekly work without inventing slots for concrete-date series."""
     groups = expand_groups(component.audience, selector_map)
-    has_series_windows = any(
-        session.active is not None or session.block_id is not None for session in component.sessions or []
-    )
+    has_series_windows = any(session.active is not None for session in component.sessions or [])
     if not has_series_windows:
         if component.sessions and all(
             session.dates_pattern and not session.weekly_pattern for session in component.sessions

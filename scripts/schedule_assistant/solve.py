@@ -1467,8 +1467,7 @@ def solve_schedule(
             for audience, session_index, slot_count in scheduling_targets(cls, selector_map):
                 session = cls.sessions[session_index] if session_index is not None else None
                 active = session.active if session is not None else None
-                block_id = session.block_id if session is not None else None
-                window = resolve_session_window(cfg.term, audience, active, block_id=block_id)
+                window = resolve_session_window(cfg.term, audience, active)
                 if window is None:
                     continue
                 source_dates = {
@@ -1716,9 +1715,7 @@ def solve_schedule(
                     )
                 )
             solved_series = {session_index for _, session_index in instances_map if session_index is not None}
-            has_series_windows = any(
-                session.active is not None or session.block_id is not None for session in cls_cfg.sessions or []
-            )
+            has_series_windows = any(session.active is not None for session in cls_cfg.sessions or [])
             sessions.extend(
                 session
                 for index, session in enumerate(cls_cfg.sessions or [])

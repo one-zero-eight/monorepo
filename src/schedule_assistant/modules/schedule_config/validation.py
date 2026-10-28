@@ -3,6 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 from src.schedule_assistant.modules.schedule_config.schemas import (
+    BlockRef,
     ComponentSessionSeries,
     CourseConfig,
     CoursesConfig,
@@ -249,8 +250,7 @@ def _validate_weekly_slot_edits(
 
         if edit.cancel:
             has_override = any(
-                value is not None
-                for value in (edit.date, edit.start_time, edit.end_time, edit.room, edit.instructor, edit.notes)
+                value is not None for value in (edit.date, edit.start_time, edit.end_time, edit.room, edit.instructor)
             )
             if has_override:
                 errors.append(f"{edit_path}: cancel cannot be combined with field overrides")
@@ -262,7 +262,6 @@ def _validate_weekly_slot_edits(
             and edit.end_time is None
             and edit.room is None
             and edit.instructor is None
-            and edit.notes is None
         )
         if is_noop:
             errors.append(f"{edit_path}: edit must cancel or override at least one field")
@@ -557,26 +556,23 @@ def _validate_session_window(
     path: str,
 ) -> list[str]:
     # Unbound series preserve audience behavior, including dates outside term.semester.
-    if session.active is None and session.block_id is None:
+    if session.active is None:
         return []
-    errors: list[str] = []
-    field = "block_id" if session.block_id is not None else "active"
-    if session.block_id is not None and session.active is not None:
-        return [f"{path}.block_id and active are mutually exclusive"]
     if ctx.term is None:
-        return [f"{path}.{field} requires term configuration"]
+        return [f"{path}.active requires term configuration"]
     term = ctx.term
-    if session.block_id is not None and session.block_id not in {block.id for block in term.blocks}:
-        return [f"{path}.block_id references unknown block {session.block_id!r}"]
-    active = session.active
-    if active is not None:
-        if active.start_date > active.end_date:
-            errors.append(f"{path}.active.start_date must be on or before end_date")
-        if not term.semester.start_date <= active.start_date <= active.end_date <= term.semester.end_date:
-            errors.append(f"{path}.active must be inside term.semester")
-    window = resolve_session_window(term, audiences, active, block_id=session.block_id, sections=ctx.sections)
+    errors: list[str] = []
+    from src.schedule_assistant.modules.schedule_config.session_boundaries import resolve_active_range
+
+    try:
+        resolved = resolve_active_range(term, session.active)
+    except ValueError as exc:
+        return [f"{path}.active: {exc}"]
+    if not term.semester.start_date <= resolved.start_date <= resolved.end_date <= term.semester.end_date:
+        errors.append(f"{path}.active must resolve inside term.semester")
+    window = resolve_session_window(term, audiences, session.active, sections=ctx.sections)
     if window is None:
-        errors.append(f"{path}.{field} has an empty intersection with the audience semester")
+        errors.append(f"{path}.active has an empty intersection with the audience semester")
         return errors
     for index, occurrence in enumerate(session.dates_pattern or []):
         if not window.start_date <= occurrence.date <= window.end_date:
@@ -744,7 +740,7 @@ def validate_courses(config: CoursesConfig, ctx: ValidationContext) -> list[str]
                                 slot,
                                 ctx.term,
                                 errors,
-                                validate_dates=session.active is None and session.block_id is None,
+                                validate_dates=session.active is None,
                             )
                             for edit_index, edit in enumerate(slot.edits):
                                 edit_path = f"{slot_path}.edits[{edit_index}]"
@@ -764,10 +760,11 @@ def validate_term_config(term: TermConfig, ctx: ValidationContext) -> list[str]:
     if ctx.term is not None:
         removed_blocks = {block.id for block in ctx.term.blocks} - {block.id for block in term.blocks}
         referenced_blocks = {
-            session.block_id
+            session.active.block
             for course in ctx.courses.courses
             for component in course.components
             for session in component.sessions or []
+            if isinstance(session.active, BlockRef)
         }
         errors.extend(
             f"Cannot remove term block {block_id!r}: still referenced by session series"

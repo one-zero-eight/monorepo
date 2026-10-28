@@ -34,6 +34,7 @@ def timetable_config() -> ScheduleConfig:
                 SectionConfig(
                     code="core",
                     name="Core courses",
+                    name_ru="Основные курсы",
                     default_layout="groups",
                     programs=[
                         SectionConfig.SectionProgram(
@@ -108,9 +109,11 @@ def timetable_config() -> ScheduleConfig:
                                         instructor="teacher@innopolis.ru",
                                         alternation=WeeklyAlternation(anchor_week=dtm.date(2026, 9, 7)),
                                         edits=[
-                                            WeeklyPatternSlotEdit(select_week=dtm.date(2026, 9, 7), notes=""),
+                                            WeeklyPatternSlotEdit(select_week=dtm.date(2026, 9, 7), cancel=True),
                                             WeeklyPatternSlotEdit(
-                                                select_week=dtm.date(2026, 9, 21), notes="Read chapter 2"
+                                                select_week=dtm.date(2026, 9, 21),
+                                                start_time=dtm.time(10, 40),
+                                                end_time=dtm.time(12, 10),
                                             ),
                                         ],
                                     )
@@ -120,19 +123,16 @@ def timetable_config() -> ScheduleConfig:
                                         date=dtm.date(2026, 9, 8),
                                         start_time=dtm.time(9),
                                         end_time=dtm.time(10, 30),
-                                        notes=None,
                                     ),
                                     SessionOccurrence(
                                         date=dtm.date(2026, 9, 15),
                                         start_time=dtm.time(9),
                                         end_time=dtm.time(10, 30),
-                                        notes="",
                                     ),
                                     SessionOccurrence(
                                         date=dtm.date(2026, 9, 22),
                                         start_time=dtm.time(9),
                                         end_time=dtm.time(10, 30),
-                                        notes="Read chapter 3",
                                     ),
                                 ],
                             )
@@ -195,6 +195,7 @@ async def test_timetable_is_anonymous_and_sanitized(fastapi_test_client: AsyncCl
     assert "TEST@TEST.COM" not in response.text
     assert data["term"]["sections"][0]["programs"][0]["tracks"][0]["groups"] == ["G1"]
     assert data["term"]["sections"][0]["default_layout"] == "groups"
+    assert data["term"]["sections"][0]["name_ru"] == "Основные курсы"
     assert data["rooms"] == [{"id": "108", "name": "Room 108", "capacity": 30}]
     assert data["instructors"][0] == {
         "id": "teacher@innopolis.ru",
@@ -211,8 +212,8 @@ async def test_timetable_is_anonymous_and_sanitized(fastapi_test_client: AsyncCl
     assert course["instructors"] == [{"id": "teacher@innopolis.ru", "role": "Lecturer"}]
     session = course["components"][0]["sessions"][0]
     assert "notes" not in session
-    assert [item["notes"] for item in session["dates_pattern"]] == [None, "", "Read chapter 3"]
-    assert [item["notes"] for item in session["weekly_pattern"][0]["edits"]] == ["", "Read chapter 2"]
+    assert all("notes" not in item for item in session["dates_pattern"])
+    assert all("notes" not in item for item in session["weekly_pattern"][0]["edits"])
     assert PublicTimetable.model_validate(data).model_dump() == PublicTimetable.model_validate(stored).model_dump()
     assert schedule_data_repo.get_assembled().students_groups[0].students
     assert schedule_data_repo.get_assembled().instructors[0].slot_preferences

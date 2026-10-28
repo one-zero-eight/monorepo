@@ -10,6 +10,7 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     CourseConfig,
     CoursesConfig,
     SectionsConfig,
+    SessionActiveWindow,
     SessionOccurrence,
     TermConfig,
     WeeklyPatternSlot,
@@ -87,7 +88,7 @@ def _meeting_from_occurrence(
         end_time=occurrence.end_time,
         room=occurrence.room,
         instructor=occurrence.instructor,
-        notes=occurrence.notes if occurrence.notes is not None else course.notes,
+        notes=course.notes,
     )
 
 
@@ -100,10 +101,9 @@ def _meeting_from_weekly_slot(
     *,
     term: TermConfig | None = None,
     audiences: list[str] | None = None,
-    active: TermConfig.DateRange | None = None,
-    block_id: str | None = None,
+    active: SessionActiveWindow | None = None,
 ) -> ScheduledMeeting:
-    window = resolve_session_window(term, audiences or [], active, block_id=block_id) if term is not None else active
+    window = resolve_session_window(term, audiences or [], active) if term is not None else None
     return _base_meeting(
         course=course,
         component_tag=component_tag,
@@ -134,10 +134,9 @@ def _meetings_from_weekly_slot_concrete(
     *,
     term: TermConfig,
     audiences: list[str],
-    active: TermConfig.DateRange | None = None,
-    block_id: str | None = None,
+    active: SessionActiveWindow | None = None,
 ) -> list[ScheduledMeeting]:
-    window = resolve_session_window(term, audiences, active, block_id=block_id)
+    window = resolve_session_window(term, audiences, active)
     if window is None or (term.days and slot.weekday not in term.days):
         return []
 
@@ -187,7 +186,7 @@ def meetings_from_schedule_config(
                     )
                 for slot in session.weekly_pattern or []:
                     if term is not None and (
-                        resolve_session_window(term, audiences, session.active, block_id=session.block_id) is None
+                        resolve_session_window(term, audiences, session.active) is None
                         or (term.days and slot.weekday not in term.days)
                     ):
                         continue
@@ -202,7 +201,6 @@ def meetings_from_schedule_config(
                                 term=term,
                                 audiences=audiences,
                                 active=session.active,
-                                block_id=session.block_id,
                             )
                         )
                     else:
@@ -216,7 +214,6 @@ def meetings_from_schedule_config(
                                 term=term,
                                 audiences=audiences,
                                 active=session.active,
-                                block_id=session.block_id,
                             )
                         )
     return meetings

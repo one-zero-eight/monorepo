@@ -20,6 +20,7 @@ class PublicDateRange(PublicTimetableModel):
 class PublicTermBlock(PublicDateRange):
     id: str
     name: str
+    name_ru: str | None = None
 
 
 class PublicTimeSlot(PublicTimetableModel):
@@ -45,6 +46,7 @@ class PublicProgram(PublicTimetableModel):
 class PublicSection(PublicTimetableModel):
     code: str
     name: str
+    name_ru: str | None = None
     default_layout: Literal["groups", "compact_groups", "calendar"] | None = None
     programs: list[PublicProgram] = Field(default_factory=list)
 
@@ -91,8 +93,6 @@ class PublicWeeklyPatternSlotEdit(PublicTimetableModel):
     end_time: dtm.time | None = None
     room: str | None = None
     instructor: str | list[str] | None = None
-    notes: str | None = None
-    "Null inherits course notes; an empty string suppresses them."
 
 
 class PublicWeeklyPatternSlot(PublicTimetableModel):
@@ -111,16 +111,16 @@ class PublicSessionOccurrence(PublicTimetableModel):
     end_time: dtm.time
     room: str | None = None
     instructor: str | list[str] | None = None
-    notes: str | None = None
-    "Null inherits course notes; an empty string suppresses them."
+
+
+class PublicBlockRef(PublicTimetableModel):
+    block: str
 
 
 class PublicComponentSessionSeries(PublicTimetableModel):
     audience: list[str] = Field(default_factory=list)
-    block_id: str | None = None
-    "Reference to a term block; use its current dates intersected with audience semester."
-    active: PublicDateRange | None = None
-    "Custom dates only, for series without a block_id."
+    active: PublicDateRange | PublicBlockRef | None = None
+    "Explicit dates or a term block; null uses the audience semester."
     weekly_pattern: list[PublicWeeklyPatternSlot] | None = None
     dates_pattern: list[PublicSessionOccurrence] | None = None
 
@@ -141,12 +141,12 @@ class PublicCourse(PublicTimetableModel):
     color: str | None = None
     section_code: str
     blocks: list[str] | None = None
-    "Distinct session block_id values, derived at read time; null if none are bound."
+    "Distinct block ids referenced by session active windows; null if none."
     short_name: str | None = None
     name_ru: str | None = None
     short_name_ru: str | None = None
     notes: str = ""
-    "Public notes inherited by meetings without their own override."
+    "Public notes shown on every meeting of the course."
     moodle_url: str | None = None
     "Optional Moodle course URL."
     instructors: list[PublicCourseInstructor] = Field(default_factory=list)

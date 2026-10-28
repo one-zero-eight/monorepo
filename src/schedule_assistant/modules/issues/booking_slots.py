@@ -417,9 +417,7 @@ def build_bookable_slots(
                 audiences = _session_audiences(component, session)
                 if not audiences:
                     continue
-                window = resolve_session_window(
-                    term, audiences, session.active, block_id=session.block_id, sections=sections
-                )
+                window = resolve_session_window(term, audiences, session.active, sections=sections)
                 if window is None:
                     continue
                 group_codes = tuple(sorted(expand_group_tokens(audiences, selector_map)))

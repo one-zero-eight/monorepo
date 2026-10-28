@@ -42,7 +42,7 @@ class ScheduledMeeting(ScheduleAssistantSchema):
     groups: tuple[str, ...] = ()
     students_number: int | None = None
     notes: str = ""
-    "Resolved public meeting notes, including series inheritance."
+    "Public course notes shown on this meeting."
 
     @model_validator(mode="after")
     def validate_time(self) -> Self:

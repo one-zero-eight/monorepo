@@ -42,7 +42,6 @@ def _weekly_counts_for_audience(
             term,
             list(session.audience or component_groups),
             session.active,
-            block_id=session.block_id,
             sections=sections,
         )
         if window is None:

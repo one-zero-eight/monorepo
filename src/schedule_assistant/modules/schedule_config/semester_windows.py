@@ -5,8 +5,10 @@ import datetime as dtm
 from src.schedule_assistant.modules.schedule_config.schemas import (
     SectionConfig,
     SectionsConfig,
+    SessionActiveWindow,
     TermConfig,
 )
+from src.schedule_assistant.modules.schedule_config.session_boundaries import resolve_active_range
 
 
 def _section_list(source: SectionsConfig | TermConfig | list[SectionConfig]) -> list[SectionConfig]:
@@ -87,25 +89,18 @@ def resolve_audience_semester(
 def resolve_session_window(
     term: TermConfig,
     audiences: list[str],
-    active: TermConfig.DateRange | None,
+    active: SessionActiveWindow | None,
     *,
-    block_id: str | None = None,
     audience_to_program: dict[str, str] | None = None,
     program_semesters: dict[str, TermConfig.DateRange] | None = None,
     sections: SectionsConfig | None = None,
 ) -> TermConfig.DateRange | None:
-    """Intersect the referenced term block or custom dates with audience dates.
+    """Intersect resolved active bounds with audience dates.
 
-    Without either binding, preserve program overrides verbatim, including
-    dates outside the default term semester. Invalid bindings are never ignored.
+    Without active, preserve program overrides verbatim, including dates outside
+    the default term semester. Invalid selectors are never ignored.
     """
-    if block_id is not None:
-        if active is not None:
-            raise ValueError("block_id and active are mutually exclusive")
-        block = next((block for block in term.blocks if block.id == block_id), None)
-        if block is None:
-            raise ValueError(f"Unknown term block {block_id!r}")
-        active = TermConfig.DateRange(start_date=block.start_date, end_date=block.end_date)
+    resolved_active = resolve_active_range(term, active) if active is not None else None
     window = resolve_audience_semester(
         term,
         audiences,
@@ -113,10 +108,10 @@ def resolve_session_window(
         program_semesters=program_semesters,
         sections=sections,
     )
-    if active is None or window is None:
+    if resolved_active is None or window is None:
         return window
-    start = max(window.start_date, active.start_date)
-    end = min(window.end_date, active.end_date)
+    start = max(window.start_date, resolved_active.start_date)
+    end = min(window.end_date, resolved_active.end_date)
     if start > end:
         return None
     return TermConfig.DateRange(start_date=start, end_date=end)
