@@ -101,8 +101,8 @@ def test_postgres_connection_settings(monkeypatch, in_docker, explicit_url):
     assistant_url = f"postgresql+psycopg://postgres:postgres@{host}:5432/schedule_assistant"
     timer_url = f"postgresql+asyncpg://postgres:postgres@{host}:5432/timer"
     schedule = {}
+    assistant = {"booking": {"api_key": "test-booking-key"}}
     timer = {}
-    assistant = {"api_key": "test-key", "booking": {"api_key": "test-booking-key"}}
     if explicit_url:
         schedule_url = "postgresql+asyncpg://custom:secret@db.example:5433/custom_schedule"
         assistant_url = "postgresql+psycopg://custom:secret@db.example:5433/custom_assistant"
