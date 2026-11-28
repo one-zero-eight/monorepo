@@ -49,6 +49,12 @@ class CreateReservation(BaseSchema):
     when_available: str | None = None
     comments: str | None = None
 
+    @model_validator(mode="after")
+    def return_date_must_be_future(self):
+        if self.return_date < dtm.datetime.now(dtm.UTC).date():
+            raise ValueError("return_date must be not later than today")
+        return self
+
 
 class UpdateReservation(BaseSchema):
     tg_alias: str | None = None
@@ -59,7 +65,7 @@ class UpdateReservation(BaseSchema):
 
 class UpdateReservationAdmin(BaseSchema):
     status: ReservationStatus | None = None
-    borrower_name: str | None = None
+    admin_comment: str | None = None
     return_date: dtm.date | None = None
 
 
@@ -101,7 +107,7 @@ async def read(id: PydanticObjectId) -> BoardGame | None:
 
 
 async def read_all() -> list[BoardGame]:
-    return await BoardGame.all().to_list()
+    return await BoardGame.find_all().sort("title").to_list()
 
 
 async def update(id: PydanticObjectId, update_data: UpdateBoardGame) -> BoardGame | None:
@@ -257,7 +263,7 @@ async def create_reservation_for_game(
     existing = await Reservation.find_one(
         Reservation.board_game_id == str(game.id),
         Reservation.user_innohassle_id == user_innohassle_id,
-        Reservation.status == ReservationStatus.RESERVED,
+        {"status": {"$in": [s.value for s in ACTIVE_STATUSES]}},
     )
     if existing:
         raise ReservationConflictError("You already have an active reservation for this board game")
@@ -312,23 +318,14 @@ async def delete_user_reservation(id: PydanticObjectId, user_innohassle_id: str)
 # --------------------------------------------------------------------------- #
 
 
-async def update_reservation_admin(
-    id: PydanticObjectId,
-    status: ReservationStatus | None,
-    borrower_name: str | None,
-    return_date: dtm.date | None,
-) -> Reservation | None:
+async def update_reservation_admin(id: PydanticObjectId, data: UpdateReservationAdmin) -> Reservation | None:
     reservation = await Reservation.get(id)
     if reservation is None:
         return None
 
-    if status:
-        reservation.status = status
-        if status == ReservationStatus.TAKEN and borrower_name is not None:
-            reservation.borrower_name = borrower_name
-
-    if return_date:
-        reservation.return_date = return_date
+    update_dict = data.model_dump(exclude_unset=True)
+    for field, value in update_dict.items():
+        setattr(reservation, field, value)
 
     await reservation.save()
     return reservation

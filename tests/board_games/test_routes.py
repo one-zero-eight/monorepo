@@ -1,6 +1,7 @@
 from io import BytesIO
 from urllib.parse import urlsplit
 
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -50,6 +51,119 @@ def test_admin_can_upload_board_game_photo(
     assert photo_url.path.startswith(f"/{board_games_client.app.state.minio_store.bucket_name}/")
     assert photo_url.path.count("/") == 2
     assert photo_url.path.endswith("-512")
+
+
+@pytest.mark.parametrize("extra_bytes", [0, 1])
+def test_admin_photo_upload_enforces_byte_limit(
+    board_games_client: TestClient,
+    superadmin_headers: dict[str, str],
+    user_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    extra_bytes: int,
+):
+    make_admin(board_games_client, superadmin_headers)
+    created = board_games_client.post(
+        "/admin/board-games",
+        json={"title": "Oversized Photo"},
+        headers=user_headers,
+    )
+    assert created.status_code == 200
+
+    image_buffer = BytesIO()
+    Image.new("RGB", (16, 16), "blue").save(image_buffer, format="PNG")
+    image_bytes = image_buffer.getvalue()
+    monkeypatch.setattr(settings, "max_photo_size_bytes", len(image_bytes))
+    response = board_games_client.post(
+        f"/admin/board-games/{created.json()['id']}/photo",
+        files={"photo_file": ("photo.png", image_bytes + b"x" * extra_bytes, "image/png")},
+        headers=user_headers,
+    )
+
+    if extra_bytes == 0:
+        assert response.status_code == 200
+        assert response.json()["has_photo"] is True
+        return
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == f"Photo is too large; maximum size is {len(image_bytes)} bytes"
+    minio_store = board_games_client.app.state.minio_store
+    assert list(minio_store.client.list_objects(minio_store.bucket_name)) == []
+
+
+@pytest.mark.parametrize("dimensions, max_pixels", [((20, 20), 100), ((16384, 1), 20_000_000)])
+def test_admin_photo_upload_rejects_large_dimensions(
+    board_games_client: TestClient,
+    superadmin_headers: dict[str, str],
+    user_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    dimensions: tuple[int, int],
+    max_pixels: int,
+):
+    make_admin(board_games_client, superadmin_headers)
+    created = board_games_client.post(
+        "/admin/board-games",
+        json={"title": "Large Dimensions"},
+        headers=user_headers,
+    )
+    assert created.status_code == 200
+
+    monkeypatch.setattr(settings, "max_photo_pixels", max_pixels)
+    image_buffer = BytesIO()
+    Image.new("RGB", dimensions, "blue").save(image_buffer, format="PNG")
+    response = board_games_client.post(
+        f"/admin/board-games/{created.json()['id']}/photo",
+        files={"photo_file": ("photo.png", image_buffer.getvalue(), "image/png")},
+        headers=user_headers,
+    )
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Image dimensions are too large"
+    minio_store = board_games_client.app.state.minio_store
+    assert list(minio_store.client.list_objects(minio_store.bucket_name)) == []
+
+
+def test_failed_photo_replacement_removes_partial_upload(
+    board_games_client: TestClient,
+    superadmin_headers: dict[str, str],
+    user_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    make_admin(board_games_client, superadmin_headers)
+    created = board_games_client.post(
+        "/admin/board-games",
+        json={"title": "Photo Replacement"},
+        headers=user_headers,
+    )
+    assert created.status_code == 200
+    game_id = created.json()["id"]
+
+    image_buffer = BytesIO()
+    Image.new("RGB", (800, 600), "blue").save(image_buffer, format="PNG")
+    files = {"photo_file": ("photo.png", image_buffer.getvalue(), "image/png")}
+    uploaded = board_games_client.post(f"/admin/board-games/{game_id}/photo", files=files, headers=user_headers)
+    assert uploaded.status_code == 200
+    old_photo = board_games_client.get(f"/board-games/{game_id}/photo", follow_redirects=False)
+    assert old_photo.status_code == 307
+
+    minio_store = board_games_client.app.state.minio_store
+    old_objects = {obj.object_name for obj in minio_store.client.list_objects(minio_store.bucket_name)}
+    assert len(old_objects) == 2
+    put_object = minio_store.client.put_object
+
+    def fail_thumbnail_upload(**kwargs):
+        if kwargs["object_name"].endswith("-512"):
+            raise OSError("Thumbnail upload failed")
+        return put_object(**kwargs)
+
+    monkeypatch.setattr(minio_store.client, "put_object", fail_thumbnail_upload)
+    replacement = board_games_client.post(f"/admin/board-games/{game_id}/photo", files=files, headers=user_headers)
+
+    assert replacement.status_code == 500
+    assert replacement.json()["detail"] == "Failed to store image"
+    assert {obj.object_name for obj in minio_store.client.list_objects(minio_store.bucket_name)} == old_objects
+    photo = board_games_client.get(f"/board-games/{game_id}/photo", follow_redirects=False)
+    assert photo.status_code == 307
+    assert photo.headers["location"] == old_photo.headers["location"]
 
 
 def test_photo_file_id_can_only_be_set_through_upload(
@@ -167,7 +281,52 @@ def test_user_can_see_available_games_and_reserve(
     assert listed_admin_after_reservation.json()[0]["available_in_storage"] == 1
 
 
-def test_admin_can_lend_reservation_and_see_borrower(
+def test_taken_reservation_blocks_another_copy_until_returned(
+    board_games_client: TestClient,
+    superadmin_headers: dict[str, str],
+    user_headers: dict[str, str],
+):
+    make_admin(board_games_client, superadmin_headers)
+    created = board_games_client.post(
+        "/admin/board-games",
+        json={"title": "Multiple Copies", "total_copies": 2},
+        headers=user_headers,
+    )
+    assert created.status_code == 200
+    game_id = created.json()["id"]
+    reservation_body = {"tg_alias": "@test_user_one", "return_date": "2026-06-30"}
+    reservation = board_games_client.post(
+        f"/board-games/{game_id}/reservations", json=reservation_body, headers=user_headers
+    )
+    assert reservation.status_code == 200
+    reservation_id = reservation.json()["id"]
+    lent = board_games_client.patch(
+        f"/admin/reservations/{reservation_id}",
+        json={"status": "taken"},
+        headers=user_headers,
+    )
+    assert lent.status_code == 200
+    assert lent.json()["admin_comment"] is None
+
+    duplicate = board_games_client.post(
+        f"/board-games/{game_id}/reservations", json=reservation_body, headers=user_headers
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"] == "You already have an active reservation for this board game"
+
+    returned = board_games_client.patch(
+        f"/admin/reservations/{reservation_id}", json={"status": "returned"}, headers=user_headers
+    )
+    assert returned.status_code == 200
+    new_reservation = board_games_client.post(
+        f"/board-games/{game_id}/reservations", json=reservation_body, headers=user_headers
+    )
+    assert new_reservation.status_code == 200
+    assert new_reservation.json()["status"] == "reserved"
+    assert new_reservation.json()["id"] != reservation_id
+
+
+def test_admin_can_lend_reservation_and_see_admin_comment(
     board_games_client: TestClient,
     superadmin_headers: dict[str, str],
     user_headers: dict[str, str],
@@ -196,12 +355,12 @@ def test_admin_can_lend_reservation_and_see_borrower(
 
     lent = board_games_client.patch(
         f"/admin/reservations/{reservation_id}",
-        json={"status": "taken", "borrower_name": "Test User One"},
+        json={"status": "taken", "admin_comment": "Test User One"},
         headers=user_headers,
     )
     assert lent.status_code == 200
     assert lent.json()["status"] == "taken"
-    assert lent.json()["borrower_name"] == "Test User One"
+    assert lent.json()["admin_comment"] == "Test User One"
 
     edit_taken = board_games_client.patch(
         f"/users/me/reservations/{reservation_id}",
@@ -225,7 +384,7 @@ def test_admin_can_lend_reservation_and_see_borrower(
 
     returned = board_games_client.patch(
         f"/admin/reservations/{reservation_id}",
-        json={"status": "returned", "borrower_name": None},
+        json={"status": "returned"},
         headers=user_headers,
     )
     assert returned.status_code == 200
@@ -243,7 +402,7 @@ def test_admin_can_lend_reservation_and_see_borrower(
 
     reservations = board_games_client.get("/users/me/reservations", params={"how": "all"}, headers=user_headers)
     assert reservations.status_code == 200
-    assert reservations.json()[0]["borrower_name"] == "Test User One"
+    assert reservations.json()[0]["admin_comment"] == "Test User One"
 
     edit_returned = board_games_client.patch(
         f"/users/me/reservations/{reservation_id}",
