@@ -183,6 +183,7 @@ class SqlUserRepository:
                     "room_bookings_hidden": hide
                     if target == TargetForExport.ROOM_BOOKINGS
                     else User.room_bookings_hidden,
+                    "ai_calendar_hidden": hide if target == TargetForExport.AI_CALENDAR else User.ai_calendar_hidden,
                 }
             )
             .returning(User)

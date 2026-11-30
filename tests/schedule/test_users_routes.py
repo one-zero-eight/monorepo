@@ -121,6 +121,23 @@ def test_set_moodle(schedule_client: TestClient, user_headers: dict[str, str]):
     assert body["moodle_calendar_authtoken"] == "secret-token"
 
 
+def test_hide_ai_calendar(schedule_client: TestClient, user_headers: dict[str, str]):
+    me_response = schedule_client.get("/users/me", headers=user_headers)
+    assert me_response.json()["ai_calendar_hidden"] is False
+
+    hide_response = schedule_client.post("/users/me/ai-calendar/hide", params={"hide": True}, headers=user_headers)
+    assert hide_response.status_code == 200
+    assert hide_response.json()["ai_calendar_hidden"] is True
+
+    me_response = schedule_client.get("/users/me", headers=user_headers)
+    body = me_response.json()
+    assert body["ai_calendar_hidden"] is True
+    assert body["room_bookings_hidden"] is False
+
+    show_response = schedule_client.post("/users/me/ai-calendar/hide", params={"hide": False}, headers=user_headers)
+    assert show_response.json()["ai_calendar_hidden"] is False
+
+
 def test_schedule_access_key_flow(schedule_client: TestClient, user_headers: dict[str, str]):
     schedule_client.get("/users/me", headers=user_headers)
     resource_path = "/users/me/all.ics"

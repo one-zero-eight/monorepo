@@ -66,6 +66,7 @@ def _user() -> ViewUser:
         moodle_hidden=False,
         events_hidden=False,
         room_bookings_hidden=False,
+        ai_calendar_hidden=False,
     )
 
 

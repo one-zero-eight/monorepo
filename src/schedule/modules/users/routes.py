@@ -138,7 +138,7 @@ async def hide_target(
     user_id: CurrentUserIdDep, target: TargetForExport, users: UserRepoDep, hide: bool = True
 ) -> ViewUser:
     """
-    Hide music room, sports or moodle from current user
+    Hide music room, sports, moodle, events, room bookings or AI calendar from current user
     """
 
     updated_user = await users.set_hidden(user_id=user_id, target=target, hide=hide)

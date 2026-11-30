@@ -14,6 +14,7 @@ class TargetForExport(StrEnum):
     MOODLE = "moodle"
     ROOM_BOOKINGS = "room-bookings"
     EVENTS = "events"
+    AI_CALENDAR = "ai-calendar"
 
 
 class CreateUser(BaseModel):
@@ -44,6 +45,7 @@ class ViewUser(BaseModel):
     moodle_hidden: bool
     events_hidden: bool
     room_bookings_hidden: bool
+    ai_calendar_hidden: bool
     moodle_userid: int | None = None
     moodle_calendar_authtoken: str | None = None
 

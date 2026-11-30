@@ -115,6 +115,7 @@ def test_room_booking_requires_linked_account(schedule_client: TestClient, monke
         moodle_hidden=False,
         events_hidden=False,
         room_bookings_hidden=False,
+        ai_calendar_hidden=False,
     )
     assert schedule_client.portal is not None
     with pytest.raises(HTTPException) as error:
