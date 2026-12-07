@@ -50,9 +50,9 @@ class CreateReservation(BaseSchema):
     comments: str | None = None
 
     @model_validator(mode="after")
-    def return_date_must_be_future(self):
+    def return_date_must_be_today_or_later(self):
         if self.return_date < dtm.datetime.now(dtm.UTC).date():
-            raise ValueError("return_date must be not later than today")
+            raise ValueError("return_date must be today or later")
         return self
 
 

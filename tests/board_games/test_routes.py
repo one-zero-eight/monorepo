@@ -1,3 +1,4 @@
+import datetime as dtm
 from io import BytesIO
 from urllib.parse import urlsplit
 
@@ -220,9 +221,13 @@ def test_user_can_see_available_games_and_reserve(
     assert listed_admin.status_code == 200
     assert listed_admin.json()[0]["available_in_storage"] == 1
 
+    today = dtm.datetime.now(dtm.UTC).date()
+    return_date = (today + dtm.timedelta(days=1)).isoformat()
+    updated_return_date = (today + dtm.timedelta(days=7)).isoformat()
+
     missing_telegram = board_games_client.post(
         f"/board-games/{game_id}/reservations",
-        json={"return_date": "2026-06-30"},
+        json={"return_date": return_date},
         headers=user_headers,
     )
     assert missing_telegram.status_code == 422
@@ -238,8 +243,8 @@ def test_user_can_see_available_games_and_reserve(
         f"/board-games/{game_id}/reservations",
         json={
             "tg_alias": "@test_user_one",
-            "return_date": "2026-06-30",
-            "when_available": "after June 30",
+            "return_date": return_date,
+            "when_available": "tomorrow evening",
             "comments": "Please keep the box complete",
         },
         headers=user_headers,
@@ -247,8 +252,8 @@ def test_user_can_see_available_games_and_reserve(
     assert reserved.status_code == 200
     assert reserved.json()["status"] == "reserved"
     assert reserved.json()["tg_alias"] == "@test_user_one"
-    assert reserved.json()["return_date"] == "2026-06-30"
-    assert reserved.json()["when_available"] == "after June 30"
+    assert reserved.json()["return_date"] == return_date
+    assert reserved.json()["when_available"] == "tomorrow evening"
     assert reserved.json()["comments"] == "Please keep the box complete"
     reservation_id = reserved.json()["id"]
 
@@ -256,7 +261,7 @@ def test_user_can_see_available_games_and_reserve(
         f"/users/me/reservations/{reservation_id}",
         json={
             "tg_alias": "@changed_user",
-            "return_date": "2026-07-10",
+            "return_date": updated_return_date,
             "when_available": "next week",
             "comments": "Updated note",
         },
@@ -264,13 +269,13 @@ def test_user_can_see_available_games_and_reserve(
     )
     assert edited.status_code == 200
     assert edited.json()["tg_alias"] == "@changed_user"
-    assert edited.json()["return_date"] == "2026-07-10"
+    assert edited.json()["return_date"] == updated_return_date
     assert edited.json()["when_available"] == "next week"
     assert edited.json()["comments"] == "Updated note"
 
     unavailable = board_games_client.post(
         f"/board-games/{game_id}/reservations",
-        json={"tg_alias": "@test_user_one", "return_date": "2026-06-30"},
+        json={"tg_alias": "@test_user_one", "return_date": return_date},
         headers=user_headers,
     )
     assert unavailable.status_code == 409
@@ -294,7 +299,8 @@ def test_taken_reservation_blocks_another_copy_until_returned(
     )
     assert created.status_code == 200
     game_id = created.json()["id"]
-    reservation_body = {"tg_alias": "@test_user_one", "return_date": "2026-06-30"}
+    return_date = (dtm.datetime.now(dtm.UTC).date() + dtm.timedelta(days=1)).isoformat()
+    reservation_body = {"tg_alias": "@test_user_one", "return_date": return_date}
     reservation = board_games_client.post(
         f"/board-games/{game_id}/reservations", json=reservation_body, headers=user_headers
     )
@@ -341,9 +347,10 @@ def test_admin_can_lend_reservation_and_see_admin_comment(
     assert created.json()["has_photo"] is False
     assert "photo_file_id" not in created.json()
     game_id = created.json()["id"]
+    return_date = (dtm.datetime.now(dtm.UTC).date() + dtm.timedelta(days=1)).isoformat()
     reservation = board_games_client.post(
         f"/board-games/{game_id}/reservations",
-        json={"tg_alias": "@test_user_one", "return_date": "2026-06-30"},
+        json={"tg_alias": "@test_user_one", "return_date": return_date},
         headers=user_headers,
     )
     reservation_id = reservation.json()["id"]
