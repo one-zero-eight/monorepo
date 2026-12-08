@@ -5,9 +5,9 @@
 
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Self
+from typing import Any, Annotated, Self
 
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter
 
 from src.clients.room_booking.exceptions import (
     ApiError,
@@ -20,10 +20,17 @@ from src.clients.room_booking.http_methods import HttpMethods
 from src.clients.room_booking.models import (
     AccessToRoom,
     AttendeeDetails,
-    BmpBatchCancelRequest,
-    BmpBatchRequest,
-    BmpReconcileRequest,
-    BmpSpecialistListAutoBookingsParams,
+    BmpBooking,
+    BmpCreateRequest,
+    BmpCreated,
+    BmpDeleteRequest,
+    BmpDeleted,
+    BmpRoomRelease,
+    BmpRoomWindow,
+    BmpSpecialistListBookingsParams,
+    BmpStatus,
+    BmpUpdateRequest,
+    BmpUpdated,
     Booking,
     BookingsBookingsParams,
     BookingsDeleteBookingByEntryIdParams,
@@ -32,17 +39,13 @@ from src.clients.room_booking.models import (
     BookingsGetUserBookingsParams,
     BookingsMyBookingsParams,
     CanBookResponse,
-    CancelAllAutoBookingsResult,
-    CancelExtraBookingRequest,
     CreateBookingRequest,
     HTTPValidationError,
     PatchBookingRequest,
-    ReconcileBookingResult,
     Room,
     RoomsRoomBookingsRouteParams,
     RoomsRoomCanBookRouteParams,
     RoomsRoomsParams,
-    ScopedCancelBookingRequest,
     UptimeSchema,
 )
 from src.clients.room_booking.serialization import (
@@ -81,25 +84,23 @@ class RoomBookingClient:
     async def __aexit__(self, *exc_info: object) -> None:
         await self.aclose()
 
-    async def bmp_specialist_list_auto_bookings(
+    async def bmp_specialist_list_bookings(
         self,
-        start: datetime | None = None,
-        end: datetime | None = None,
+        start: datetime,
+        end: datetime,
         *,
         timeout: float | None = None,
-    ) -> list[Booking]:
+    ) -> list[BmpBooking]:
         try:
-            path = "/bmp/auto-bookings/"
+            path = "/bmp/bookings"
 
-            params = BmpSpecialistListAutoBookingsParams(
+            params = BmpSpecialistListBookingsParams(
                 start=start,
                 end=end,
             )
             query: list[tuple[str, str]] = []
-            if params.start is not None:
-                query.extend(serialize_query("start", params.start))
-            if params.end is not None:
-                query.extend(serialize_query("end", params.end))
+            query.extend(serialize_query("start", params.start))
+            query.extend(serialize_query("end", params.end))
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
@@ -126,21 +127,9 @@ class RoomBookingClient:
 
         try:
             if response.status_code == 200:
-                return TypeAdapter(list[Booking]).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
+                return TypeAdapter(list[BmpBooking]).validate_python(response.json())
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 429:
-                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -152,14 +141,14 @@ class RoomBookingClient:
             )
             raise validation_error from error
 
-    async def bmp_specialist_create_auto_booking(
+    async def bmp_specialist_create_bookings(
         self,
-        body: CreateBookingRequest,
+        body: Annotated[list[BmpCreateRequest], Field(min_length=1, max_length=50)],
         *,
         timeout: float | None = None,
-    ) -> Booking:
+    ) -> list[BmpCreated]:
         try:
-            path = "/bmp/auto-bookings/"
+            path = "/bmp/bookings"
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
@@ -168,7 +157,7 @@ class RoomBookingClient:
 
             body_arguments: dict[str, Any] = {}
             body_arguments["json"] = serialize_json_body(
-                body, CreateBookingRequest
+                body, Annotated[list[BmpCreateRequest], Field(min_length=1, max_length=50)]
             )
             if body_arguments["json"] is None:
                 body_arguments = {"content": b"null"}
@@ -194,25 +183,10 @@ class RoomBookingClient:
 
         try:
             if response.status_code == 200:
-                return Booking.model_validate(response.json())
-            if response.status_code == 400:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
+                return TypeAdapter(list[BmpCreated]).validate_python(response.json())
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 429:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -223,69 +197,14 @@ class RoomBookingClient:
             )
             raise validation_error from error
 
-    async def bmp_specialist_cancel_all_auto_bookings(
+    async def bmp_specialist_delete_bookings(
         self,
+        body: Annotated[list[BmpDeleteRequest], Field(min_length=1, max_length=50)],
         *,
         timeout: float | None = None,
-    ) -> CancelAllAutoBookingsResult:
+    ) -> list[BmpDeleted]:
         try:
-            path = "/bmp/auto-bookings/"
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.DELETE,
-                url=f"{self._base_url}{path}",
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return CancelAllAutoBookingsResult.model_validate(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 429:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def bmp_specialist_batch_auto_bookings(
-        self,
-        body: BmpBatchRequest,
-        *,
-        timeout: float | None = None,
-    ) -> Any:
-        try:
-            path = "/bmp/auto-bookings/batch"
+            path = "/bmp/bookings/delete"
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
@@ -294,7 +213,7 @@ class RoomBookingClient:
 
             body_arguments: dict[str, Any] = {}
             body_arguments["json"] = serialize_json_body(
-                body, BmpBatchRequest
+                body, Annotated[list[BmpDeleteRequest], Field(min_length=1, max_length=50)]
             )
             if body_arguments["json"] is None:
                 body_arguments = {"content": b"null"}
@@ -320,21 +239,9 @@ class RoomBookingClient:
 
         try:
             if response.status_code == 200:
-                return TypeAdapter(Any).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
+                return TypeAdapter(list[BmpDeleted]).validate_python(response.json())
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 429:
-                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -346,14 +253,14 @@ class RoomBookingClient:
             )
             raise validation_error from error
 
-    async def bmp_specialist_batch_cancel_auto_bookings(
+    async def bmp_specialist_room_release(
         self,
-        body: BmpBatchCancelRequest,
+        body: Annotated[list[BmpRoomWindow], Field(min_length=1, max_length=500)],
         *,
         timeout: float | None = None,
-    ) -> CancelAllAutoBookingsResult:
+    ) -> list[BmpRoomRelease]:
         try:
-            path = "/bmp/auto-bookings/batch"
+            path = "/bmp/bookings/released"
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
@@ -362,75 +269,7 @@ class RoomBookingClient:
 
             body_arguments: dict[str, Any] = {}
             body_arguments["json"] = serialize_json_body(
-                body, BmpBatchCancelRequest
-            )
-            if body_arguments["json"] is None:
-                body_arguments = {"content": b"null"}
-            set_header(headers, "Content-Type", "application/json", default=True)
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.DELETE,
-                url=f"{self._base_url}{path}",
-                headers=headers,
-                **body_arguments,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return CancelAllAutoBookingsResult.model_validate(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 429:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def bmp_specialist_cancel_scoped_auto_booking(
-        self,
-        body: ScopedCancelBookingRequest,
-        *,
-        timeout: float | None = None,
-    ) -> ReconcileBookingResult:
-        try:
-            path = "/bmp/auto-bookings/cancel"
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
-
-            body_arguments: dict[str, Any] = {}
-            body_arguments["json"] = serialize_json_body(
-                body, ScopedCancelBookingRequest
+                body, Annotated[list[BmpRoomWindow], Field(min_length=1, max_length=500)]
             )
             if body_arguments["json"] is None:
                 body_arguments = {"content": b"null"}
@@ -456,21 +295,9 @@ class RoomBookingClient:
 
         try:
             if response.status_code == 200:
-                return ReconcileBookingResult.model_validate(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
+                return TypeAdapter(list[BmpRoomRelease]).validate_python(response.json())
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 429:
-                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -482,14 +309,14 @@ class RoomBookingClient:
             )
             raise validation_error from error
 
-    async def bmp_specialist_cancel_extra_auto_booking(
+    async def bmp_specialist_booking_status(
         self,
-        body: CancelExtraBookingRequest,
+        body: Annotated[list[str], Field(min_length=1, max_length=50)],
         *,
         timeout: float | None = None,
-    ) -> Any:
+    ) -> list[BmpStatus]:
         try:
-            path = "/bmp/auto-bookings/cancel-extra"
+            path = "/bmp/bookings/status"
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
@@ -498,7 +325,7 @@ class RoomBookingClient:
 
             body_arguments: dict[str, Any] = {}
             body_arguments["json"] = serialize_json_body(
-                body, CancelExtraBookingRequest
+                body, Annotated[list[str], Field(min_length=1, max_length=50)]
             )
             if body_arguments["json"] is None:
                 body_arguments = {"content": b"null"}
@@ -524,21 +351,9 @@ class RoomBookingClient:
 
         try:
             if response.status_code == 200:
-                return TypeAdapter(Any).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
+                return TypeAdapter(list[BmpStatus]).validate_python(response.json())
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 429:
-                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -550,14 +365,14 @@ class RoomBookingClient:
             )
             raise validation_error from error
 
-    async def bmp_specialist_reconcile_auto_bookings(
+    async def bmp_specialist_update_bookings(
         self,
-        body: BmpReconcileRequest,
+        body: Annotated[list[BmpUpdateRequest], Field(min_length=1, max_length=50)],
         *,
         timeout: float | None = None,
-    ) -> list[ReconcileBookingResult]:
+    ) -> list[BmpUpdated]:
         try:
-            path = "/bmp/auto-bookings/reconcile"
+            path = "/bmp/bookings/update"
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
@@ -566,7 +381,7 @@ class RoomBookingClient:
 
             body_arguments: dict[str, Any] = {}
             body_arguments["json"] = serialize_json_body(
-                body, BmpReconcileRequest
+                body, Annotated[list[BmpUpdateRequest], Field(min_length=1, max_length=50)]
             )
             if body_arguments["json"] is None:
                 body_arguments = {"content": b"null"}
@@ -592,205 +407,9 @@ class RoomBookingClient:
 
         try:
             if response.status_code == 200:
-                return TypeAdapter(list[ReconcileBookingResult]).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
+                return TypeAdapter(list[BmpUpdated]).validate_python(response.json())
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 429:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def bmp_specialist_get_auto_booking(
-        self,
-        outlook_booking_id: str,
-        *,
-        timeout: float | None = None,
-    ) -> Booking:
-        try:
-            path = "/bmp/auto-bookings/{outlook_booking_id}"
-            path = path.replace(
-                "{outlook_booking_id}", serialize_path("outlook_booking_id", outlook_booking_id)
-            )
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.GET,
-                url=f"{self._base_url}{path}",
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return Booking.model_validate(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 429:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def bmp_specialist_delete_auto_booking(
-        self,
-        outlook_booking_id: str,
-        *,
-        timeout: float | None = None,
-    ) -> Any:
-        try:
-            path = "/bmp/auto-bookings/{outlook_booking_id}"
-            path = path.replace(
-                "{outlook_booking_id}", serialize_path("outlook_booking_id", outlook_booking_id)
-            )
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.DELETE,
-                url=f"{self._base_url}{path}",
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(Any).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 429:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def bmp_specialist_get_bmp_item_test(
-        self,
-        item_id: str,
-        *,
-        timeout: float | None = None,
-    ) -> str:
-        try:
-            path = "/bmp/items/{item_id}"
-            path = path.replace("{item_id}", serialize_path("item_id", item_id))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "text/plain, application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.GET,
-                url=f"{self._base_url}{path}",
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return response.text
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 429:
-                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)

@@ -1,7 +1,7 @@
 import datetime as dtm
 from typing import Any
 
-from sqlalchemy import JSON, Date, DateTime, Integer, LargeBinary, String
+from sqlalchemy import JSON, Boolean, Date, DateTime, Integer, LargeBinary, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -109,29 +109,19 @@ class DistributionUploadRow(Base):
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
-class BookingOperationRow(Base):
-    __tablename__ = "booking_operations"
+class BookingJobRow(Base):
+    """A booking or cancellation job of the operator: its state and every booking in it."""
 
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    reservation_key: Mapped[str | None] = mapped_column(String, unique=True, nullable=True)
-    task_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
-    item: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
-    created_at: Mapped[dtm.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    updated_at: Mapped[dtm.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-
-
-class BookingTaskRow(Base):
-    __tablename__ = "booking_tasks"
+    __tablename__ = "booking_jobs"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     kind: Mapped[str] = mapped_column(String, nullable=False)
-    status: Mapped[str] = mapped_column(String, nullable=False)
-    sent: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    done: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    current: Mapped[str | None] = mapped_column(String, nullable=True)
-    items: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
-    result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    stop_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    items: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
     error: Mapped[str | None] = mapped_column(String, nullable=True)
-    created_at: Mapped[dtm.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    paused_until: Mapped[dtm.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[dtm.datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     updated_at: Mapped[dtm.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[dtm.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

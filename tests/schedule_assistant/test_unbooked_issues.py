@@ -92,7 +92,7 @@ async def test_unbooked_issue_when_no_matching_booking() -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_unbooked_issue_when_booking_matches() -> None:
+async def test_booking_matches_and_only_foreign_room_event_conflicts(monkeypatch: pytest.MonkeyPatch) -> None:
     courses = CoursesConfig(
         courses=[
             CourseConfig(
@@ -122,21 +122,25 @@ async def test_no_unbooked_issue_when_booking_matches() -> None:
     )
     checker = _checker(courses)
     mock_client = AsyncMock()
-    mock_client.get_all_bookings.return_value = [
-        BookingDTO.model_validate(
-            {
-                "room_id": "107",
-                "title": "Schedule Assistant IU Auto: Algorithms (lec)",
-                "start": "2026-06-08T14:20:00+03:00",
-                "end": "2026-06-08T15:50:00+03:00",
-                "categories": ["Auto", "core", "G1", "Algorithms"],
-                "uid": "algorithms-lecture",
-                "organizer_mailbox": "bmp@example.org",
-                "outlook_booking_id": "organizer-lecture",
-            },
-        ),
-    ]
-    mock_client.get_auto_bookings.return_value = mock_client.get_all_bookings.return_value
+    organizer = BookingDTO.model_validate(
+        {
+            "room_id": "107",
+            "title": "Auto: Algorithms (lec)",
+            "start": "2026-06-08T14:20:00+03:00",
+            "end": "2026-06-08T15:50:00+03:00",
+            "categories": ["Auto", "core", "G1", "Algorithms"],
+            "uid": "algorithms-lecture",
+            "organizer_mailbox": "bmp@example.org",
+            "outlook_booking_id": "organizer-lecture",
+        }
+    )
+    room_copy = organizer.model_copy(update={"outlook_booking_id": None, "categories": None, "source": "room"})
+    other = room_copy.model_copy(update={"uid": "another-meeting", "title": "External meeting"})
+    mock_client.get_all_bookings.return_value = [room_copy, other]
+    mock_client.get_auto_bookings.return_value = [organizer]
+    monkeypatch.setattr(
+        "src.schedule_assistant.modules.issues.checker.utcnow", lambda: dtm.datetime(2026, 6, 1, tzinfo=dtm.UTC)
+    )
 
     with patch("src.schedule_assistant.modules.issues.checker.booking_client", mock_client):
         bookings = await checker._load_booking_snapshot(
@@ -144,6 +148,10 @@ async def test_no_unbooked_issue_when_booking_matches() -> None:
             end_date=dtm.date(2026, 8, 2),
             now=dtm.datetime(2026, 6, 1, tzinfo=dtm.timezone(dtm.timedelta(hours=3))),
         )
-        issues = checker.check_for_unbooked_issue(bookings=bookings)
+        unbooked = checker.check_for_unbooked_issue(bookings=bookings)
+        conflicts = checker.check_for_outlook_issue(bookings=bookings)
 
-    assert issues == []
+    assert unbooked == []
+    [conflict] = conflicts
+    assert conflict.outlook_event_title == "External meeting"
+    assert conflict.outlook_info == [other]

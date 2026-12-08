@@ -220,7 +220,7 @@ async def authenticated_client(fastapi_app: FastAPI) -> AsyncGenerator[AsyncClie
 
 @pytest.fixture(scope="function")
 def mock_booking_client():
-    from src.schedule_assistant.modules.bookings.client import BookingDTO, CancelAutoBookingsResult, RoomDTO
+    from src.schedule_assistant.modules.bookings.client import BookingDTO, RoomDTO
 
     mock_client = AsyncMock()
 
@@ -265,12 +265,10 @@ def mock_booking_client():
         ),
     ]
     mock_client.get_auto_bookings.return_value = []
-    mock_client.cancel_auto_bookings_batch.return_value = CancelAutoBookingsResult(cancelled=[], failed={})
-    mock_client.cancel_auto_booking.return_value = None
-    mock_client.cancel_extra_booking.return_value = None
 
     with (
         patch("src.schedule_assistant.modules.bookings.client.booking_client", mock_client),
         patch("src.schedule_assistant.modules.bookings.service.booking_client", mock_client),
+        patch("src.schedule_assistant.modules.bookings.jobs.booking_client", mock_client),
     ):
         yield mock_client

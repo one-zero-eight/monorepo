@@ -1,19 +1,17 @@
-import asyncio
 import datetime as dtm
 from unittest.mock import AsyncMock
 
-import httpx
 import pytest
 from httpx import AsyncClient
 
-from src.schedule_assistant.modules.bookings.client import BmpStreamEvent, BmpStreamEventKind, BookingDTO
+from src.schedule_assistant.modules.bookings.client import BookingDTO
 from src.schedule_assistant.modules.bookings.review import (
     build_review_index,
     collect_booking_payloads,
     slot_label,
     split_payloads_around_conflicts,
 )
-from src.schedule_assistant.modules.bookings.schemas import BookingEvidence, BookingItemResultStatus, ConflictMode
+from src.schedule_assistant.modules.bookings.schemas import ConflictMode
 from src.schedule_assistant.modules.issues.booking_slots import build_bookable_slots
 from src.schedule_assistant.modules.issues.booking_window import (
     BOOKING_FETCH_MAX_DAYS,
@@ -173,17 +171,14 @@ def _booking(
             "outlook_booking_id": outlook_booking_id,
             "organizer_mailbox": "bmp@test.invalid",
             "room_response": "Accept",
-            "room_presence": "present",
-            "checked_at": "2026-06-01T09:00:00Z",
             "can_cancel": bool(outlook_booking_id),
         }
     )
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scope", ["series", "occurrence"])
 async def test_extra_series_retaining_teaching_dates_cannot_be_cancelled(
-    authenticated_client, bookings_repo, mock_booking_client, monkeypatch, scope
+    authenticated_client, bookings_repo, mock_booking_client, monkeypatch
 ):
     from tests.schedule_assistant.test_booking_recurrence_coverage import as_dto
 
@@ -208,12 +203,9 @@ async def test_extra_series_retaining_teaching_dates_cannot_be_cancelled(
     assert response.status_code == 200
     extra = response.json()["extra_auto_bookings"][0]
     assert extra["can_cancel"] is False
-    cancellation = await authenticated_client.post(
-        "/bookings/cancel-extra",
-        json={"extra_ids": [extra["extra_id"]], "scope": scope, "occurrence_date": "2026-06-08"},
-    )
+    cancellation = await authenticated_client.post("/bookings/jobs/cancel", json={"extra_ids": [extra["extra_id"]]})
     assert cancellation.status_code == 409
-    mock_booking_client.cancel_booking_intent.assert_not_called()
+    mock_booking_client.delete_bookings.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -298,7 +290,10 @@ async def test_review_caps_booking_fetch_to_ews_limit(
     start, end = mock_booking_client.get_all_bookings.await_args.args
     assert start == dtm.datetime(2026, 8, 24, 0, 0, tzinfo=MSK)
     assert end - start <= dtm.timedelta(days=BOOKING_FETCH_MAX_DAYS)
-    assert mock_booking_client.get_auto_bookings.await_args.args == (start, end)
+    assert mock_booking_client.get_auto_bookings.await_args.args == (
+        start,
+        dtm.datetime.combine(dtm.date(2026, 12, 24), dtm.time.max, tzinfo=MSK),
+    )
 
 
 def test_unknown_room_is_not_bookable() -> None:
@@ -415,170 +410,6 @@ def test_split_weekly_slot_omits_conflict_dates() -> None:
         start = dtm.date.fromisoformat(recurrence["start_date"])
         until = dtm.date.fromisoformat(recurrence["until_date"])
         assert not (start <= dtm.date(2026, 6, 15) <= until)
-
-
-async def _wait_task(client: AsyncClient, task_id: str) -> dict:
-    body: dict = {}
-    for _ in range(100):
-        poll = await client.get(f"/bookings/tasks/{task_id}")
-        assert poll.status_code == 200
-        body = poll.json()
-        if body["status"] in {"done", "error"}:
-            return body
-        await asyncio.sleep(0.05)
-    raise AssertionError(f"task {task_id} did not finish: {body}")
-
-
-@pytest.mark.asyncio
-async def test_batch_and_cancel_proxy_room_booking(
-    authenticated_client: AsyncClient,
-    bookings_repo: ScheduleConfigRepository,
-    mock_booking_client: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
-    _seed(bookings_repo, courses=_occurrence_courses())
-    mock_booking_client.get_all_bookings.return_value = []
-    mock_booking_client.get_auto_bookings.return_value = []
-
-    submitted: list = []
-
-    async def fake_stream(payloads):
-        submitted.append(payloads)
-        title = str(payloads[0].get("title") or "")
-        yield BmpStreamEvent(event=BmpStreamEventKind.STARTED, total=1)
-        yield BmpStreamEvent(event=BmpStreamEventKind.SENT, indexes=["0"])
-        yield BmpStreamEvent(
-            event=BmpStreamEventKind.ITEM,
-            index="0",
-            status=BookingItemResultStatus.OK,
-            title=title,
-        )
-        yield BmpStreamEvent(event=BmpStreamEventKind.DONE)
-
-    mock_booking_client.stream_auto_bookings_batch = fake_stream
-
-    review = (await authenticated_client.get("/bookings/review")).json()
-    slot_id = review["programs"][0]["courses"][0]["components"][0]["slots"][0]["slot_id"]
-    response = await authenticated_client.post("/bookings/batch", json={"slot_ids": [slot_id], "conflict_modes": {}})
-    assert response.status_code == 200
-    started = response.json()
-    assert started["kind"] == "book"
-    body = await _wait_task(authenticated_client, started["task_id"])
-    assert body["status"] == "done"
-    assert body["sent"] == 1
-    assert body["done"] == 1
-    assert body["items"][0]["status"] == "ok"
-    assert body["items"][0]["title"] == "Algorithms (lec)"
-    assert len(submitted) == 1
-    assert submitted[0][0]["title"] == "Algorithms (lec)"
-    assert submitted[0][0]["room_id"] == "107"
-
-    mock_booking_client.get_auto_bookings.return_value = [
-        _booking(
-            title="Auto: Ghost course (lec)",
-            start="2026-06-09T09:00:00+03:00",
-            end="2026-06-09T10:30:00+03:00",
-            categories=["Auto", "core", "BS", "Ghost course"],
-            outlook_booking_id="extra-1",
-        )
-    ]
-    extra_review = (await authenticated_client.get("/bookings/review")).json()
-    extra_id = extra_review["extra_auto_bookings"][0]["extra_id"]
-    mock_booking_client.cancel_booking_intent.return_value = BookingEvidence(
-        outlook_booking_id="extra-1",
-        organizer_mailbox="bmp@test.invalid",
-        room_id="107",
-        organizer_presence="absent",
-        room_presence="present",
-        checked_at=dtm.datetime.now(dtm.UTC),
-    )
-    mock_booking_client.reconcile_auto_bookings.return_value = []
-    cancel_response = await authenticated_client.post(
-        "/bookings/cancel-extra", json={"extra_ids": [extra_id], "scope": "series"}
-    )
-    assert cancel_response.status_code == 200
-    cancel_body = await _wait_task(authenticated_client, cancel_response.json()["task_id"])
-    assert cancel_body["status"] == "done"
-    assert cancel_body["cancel"]["cancelled"] == []
-    assert cancel_body["items"][0]["outcome"] == "cancel_requested"
-    assert mock_booking_client.cancel_booking_intent.await_args.args[0]["outlook_booking_id"] == "extra-1"
-    assert mock_booking_client.cancel_booking_intent.await_args.args[0]["scope"] == "series"
-
-
-@pytest.mark.asyncio
-async def test_batch_stays_unknown_when_only_title_time_match_after_stream_drop(
-    authenticated_client: AsyncClient,
-    bookings_repo: ScheduleConfigRepository,
-    mock_booking_client: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
-    _seed(bookings_repo, courses=_occurrence_courses())
-    mock_booking_client.get_all_bookings.return_value = []
-    captured: list[dict] = []
-
-    async def fake_stream(payloads):
-        captured.extend(payloads)
-        raise httpx.RemoteProtocolError(
-            "peer closed connection without sending complete message body (incomplete chunked read)"
-        )
-        yield
-
-    async def fake_auto_bookings(*_args, **_kwargs):
-        if not captured:
-            return []
-        payload = captured[0]
-        return [
-            _booking(
-                title=f"Auto: {payload['title']}",
-                start=str(payload["start"]),
-                end=str(payload["end"]),
-                room_id=str(payload["room_id"]),
-                categories=list(payload.get("categories") or []),
-            )
-        ]
-
-    mock_booking_client.stream_auto_bookings_batch = fake_stream
-    mock_booking_client.get_auto_bookings.side_effect = fake_auto_bookings
-
-    review = (await authenticated_client.get("/bookings/review")).json()
-    slot_id = review["programs"][0]["courses"][0]["components"][0]["slots"][0]["slot_id"]
-    response = await authenticated_client.post("/bookings/batch", json={"slot_ids": [slot_id], "conflict_modes": {}})
-    assert response.status_code == 200
-    body = await _wait_task(authenticated_client, response.json()["task_id"])
-    assert body["status"] == "done"
-    assert "incomplete chunked read" in body["error"]
-    assert body["items"][0]["status"] == "error"
-    assert body["items"][0]["outcome"] == "unknown"
-
-
-@pytest.mark.asyncio
-async def test_batch_does_not_leave_pending_when_stream_drops_unmatched(
-    authenticated_client: AsyncClient,
-    bookings_repo: ScheduleConfigRepository,
-    mock_booking_client: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
-    _seed(bookings_repo, courses=_occurrence_courses())
-    mock_booking_client.get_all_bookings.return_value = []
-    mock_booking_client.get_auto_bookings.return_value = []
-
-    async def fake_stream(_payloads):
-        raise httpx.RemoteProtocolError("incomplete chunked read")
-        yield
-
-    mock_booking_client.stream_auto_bookings_batch = fake_stream
-
-    review = (await authenticated_client.get("/bookings/review")).json()
-    slot_id = review["programs"][0]["courses"][0]["components"][0]["slots"][0]["slot_id"]
-    response = await authenticated_client.post("/bookings/batch", json={"slot_ids": [slot_id], "conflict_modes": {}})
-    assert response.status_code == 200
-    body = await _wait_task(authenticated_client, response.json()["task_id"])
-    assert body["status"] == "done"
-    assert body["items"][0]["status"] == "error"
-    assert "incomplete chunked read" in (body["items"][0]["error"] or "")
 
 
 def test_collect_payloads_skips_conflicts_by_default() -> None:

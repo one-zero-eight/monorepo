@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,8 +8,8 @@ from fastapi.testclient import TestClient
 def mock_list_auto_bookings(monkeypatch: pytest.MonkeyPatch):
     from src.room_booking.modules.bmp import routes as bmp_routes
 
-    mock = AsyncMock(return_value=[])
-    monkeypatch.setattr(bmp_routes.bmp_repository, "list_auto_bookings", mock)
+    mock = MagicMock(return_value=[])
+    monkeypatch.setattr(bmp_routes.bmp_repository, "list_bookings", mock)
     return mock
 
 
@@ -38,22 +38,25 @@ def test_rooms_with_api_key(room_booking_client: TestClient, api_key_headers: di
     assert response.status_code == 200
 
 
+BMP_LIST = "/bmp/bookings?start=2026-09-01T00:00:00%2B03:00&end=2026-09-02T00:00:00%2B03:00"
+
+
 def test_bmp_requires_api_key(room_booking_client: TestClient):
-    response = room_booking_client.get("/bmp/auto-bookings/")
+    response = room_booking_client.get(BMP_LIST)
     assert response.status_code == 401
 
 
 def test_bmp_rejects_jwt(room_booking_client: TestClient, user_headers: dict[str, str]):
-    response = room_booking_client.get("/bmp/auto-bookings/", headers=user_headers)
+    response = room_booking_client.get(BMP_LIST, headers=user_headers)
     assert response.status_code == 401
 
 
 def test_bmp_accepts_api_key(
     room_booking_client: TestClient,
     api_key_headers: dict[str, str],
-    mock_list_auto_bookings: AsyncMock,
+    mock_list_auto_bookings: MagicMock,
 ):
-    response = room_booking_client.get("/bmp/auto-bookings/", headers=api_key_headers)
+    response = room_booking_client.get(BMP_LIST, headers=api_key_headers)
     assert response.status_code == 200
     assert response.json() == []
-    mock_list_auto_bookings.assert_awaited_once()
+    mock_list_auto_bookings.assert_called_once()

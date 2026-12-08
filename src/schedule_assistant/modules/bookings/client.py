@@ -1,32 +1,33 @@
 import datetime as dtm
-from collections.abc import AsyncGenerator
-from enum import StrEnum
 from typing import Any, Literal
-from urllib.parse import urljoin
+from zoneinfo import ZoneInfo
 
 import httpx
 from pydantic import Field
 
 from src.clients.room_booking import (
-    BmpBatchCancelRequest,
-    BmpReconcileRequest,
-    CancelExtraBookingRequest,
-    ReconcileBookingEntry,
+    BmpBooking,
+    BmpCreated,
+    BmpCreateRequest,
+    BmpDeleted,
+    BmpDeleteRequest,
+    BmpRoomRelease,
+    BmpRoomWindow,
+    BmpStatus,
+    BmpUpdated,
+    BmpUpdateRequest,
     RoomBookingClient,
-    ScopedCancelBookingRequest,
 )
 from src.schedule_assistant.config import settings
-from src.schedule_assistant.modules.bookings.schemas import BookingEvidence, BookingItemResultStatus
 from src.schedule_assistant.schema_base import ScheduleAssistantSchema
 
-HTTP_TIMEOUT_SECONDS = 300.0
-# Read timeout is per-chunk of bytes. BMP sends `ping` while idle, but proxies
-# may swallow those; keep this aligned with the booking task wall clock.
-STREAM_TIMEOUT = httpx.Timeout(connect=30.0, read=3600.0, write=120.0, pool=30.0)
+MSK = ZoneInfo("Europe/Moscow")
+HTTP_TIMEOUT_SECONDS = 120.0
+"BMP requests take about a second; listing every Auto booking takes about ten"
 
 
-class BookingDTO(BookingEvidence):
-    """Booking description"""
+class BookingDTO(ScheduleAssistantSchema):
+    """A booking in Outlook: from a room's calendar, or an Auto booking organized by BMP."""
 
     event_id: str | None = None
     "ID of the event"
@@ -36,22 +37,37 @@ class BookingDTO(BookingEvidence):
     "Start time of booking"
     end_time: dtm.datetime = Field(validation_alias="end")
     "End time of booking"
+    room_id: str | None = None
     categories: list[str] | None = None
     "Outlook categories on the calendar item"
     recurrence: str | None = None
     "EWS recurrence XML for recurring masters"
+    operation_id: str | None = None
+    uid: str | None = None
+    organizer_mailbox: str | None = None
     outlook_booking_id: str | None = None
-    "ID of outlook booking in service account calendar. Only set if we can manage the booking."
+    "BMP booking id; only set when we can manage the booking"
     outlook_entry_id: str | None = None
     "Hex Entry Id from Outlook free/busy. Set when we cannot manage the booking."
+    room_response: Literal["Accept", "Tentative", "Decline", "Unknown", "NoResponseReceived", "Organizer"] | None = None
     busy_type: str | None = None
     source: Literal["organizer", "room", "free_busy"] = "organizer"
     source_item_id: str | None = None
     change_key: str | None = None
     attendees: list[dict[str, Any]] | None = None
+    can_cancel: bool = False
+    series_booking_id: str | None = None
+    occurrence_original_start: dtm.datetime | None = None
     recurrence_complete: bool = Field(default_factory=lambda data: not bool(data.get("recurrence")))
     deleted_occurrences: list[str] = Field(default_factory=list)
     modified_occurrences: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def booking_as_dict(booking: BookingDTO) -> dict[str, Any]:
+    data = booking.model_dump(mode="json")
+    data["start"] = data.pop("start_time")
+    data["end"] = data.pop("end_time")
+    return data
 
 
 class RoomDTO(ScheduleAssistantSchema):
@@ -73,37 +89,59 @@ class RoomDTO(ScheduleAssistantSchema):
     "Prohibit to book during working hours. True = this room is available only at night 19:00-8:00, or full day on weekends."
 
 
-class BmpStreamEventKind(StrEnum):
-    STARTED = "started"
-    SENT = "sent"
-    ITEM = "item"
-    DONE = "done"
-    PING = "ping"
+def _msk(value: dtm.datetime) -> str:
+    return value.astimezone(MSK).isoformat()
 
 
-class BmpStreamEvent(BookingEvidence):
-    event: BmpStreamEventKind
-    total: int | None = None
-    indexes: list[str] | None = None
-    index: str | None = None
-    status: BookingItemResultStatus | None = None
-    title: str | None = None
-    error: str | None = None
-    booking: BookingEvidence | None = None
-    items: list[BookingEvidence] = Field(default_factory=list)
-
-
-class CancelAutoBookingsResult(ScheduleAssistantSchema):
-    cancelled: list[str]
-    failed: dict[str, str]
+def auto_booking_dtos(booking: BmpBooking) -> list[BookingDTO]:
+    """Read an edited occurrence as a separate slot; it can have a different room than the series."""
+    master = BookingDTO.model_validate(
+        {
+            "title": booking.title,
+            "start": booking.start,
+            "end": booking.end,
+            "room_id": booking.room_id,
+            "categories": booking.categories,
+            "recurrence": booking.recurrence,
+            "operation_id": booking.operation_id,
+            "uid": booking.uid,
+            "outlook_booking_id": booking.booking_id,
+            "room_response": booking.room_response,
+            # Cancelling a master also deletes its edited occurrences, which may be in other rooms.
+            "can_cancel": not booking.modified_occurrences,
+            # BMP reads the whole series, so its occurrences are known exactly.
+            "recurrence_complete": True,
+            "deleted_occurrences": [_msk(start) for start in booking.deleted_occurrences]
+            + [_msk(item.original_start) for item in booking.modified_occurrences],
+        }
+    )
+    return [
+        master,
+        *[
+            master.model_copy(
+                update={
+                    "start_time": item.start,
+                    "end_time": item.end,
+                    "room_id": item.room_id,
+                    "room_response": item.room_response,
+                    "outlook_booking_id": item.booking_id,
+                    "series_booking_id": booking.booking_id,
+                    "occurrence_original_start": item.original_start,
+                    "recurrence": None,
+                    "deleted_occurrences": [],
+                    "can_cancel": False,
+                }
+            )
+            for item in booking.modified_occurrences
+        ],
+    ]
 
 
 class BookingClient:
     def __init__(self, url: str, api_key: str) -> None:
         self.url = url if url.endswith("/") else f"{url}/"
-        self._headers = {"Authorization": f"Bearer {api_key}"}
-        self._http_client: httpx.AsyncClient | None = None
         self._api_key = api_key
+        self._http_client: httpx.AsyncClient | None = None
 
     @property
     def http_client(self) -> httpx.AsyncClient:
@@ -117,7 +155,7 @@ class BookingClient:
             self.http_client,
             base_url=self.url,
             credentials={"Bearer": self._api_key},
-            timeout=5.0,
+            timeout=HTTP_TIMEOUT_SECONDS,
         )
 
     async def aclose(self) -> None:
@@ -125,95 +163,34 @@ class BookingClient:
             await self._http_client.aclose()
             self._http_client = None
 
-    async def get_room_bookings(
-        self,
-        room_id: str,
-        start: dtm.datetime,
-        end: dtm.datetime,
-    ) -> list[BookingDTO]:
-        bookings = await self.api.rooms_room_bookings_route(room_id, start, end)
-        # Preserve domain defaults and enrichment rather than applying generated defaults.
-        return [BookingDTO.model_validate(booking.model_dump(exclude_unset=True)) for booking in bookings]
-
     async def get_all_bookings(
-        self,
-        start: dtm.datetime,
-        end: dtm.datetime,
+        self, start: dtm.datetime, end: dtm.datetime, *, room_ids: list[str] | None = None
     ) -> list[BookingDTO]:
-        bookings = await self.api.bookings_bookings(
-            start=start, end=end, include_red=True, timeout=HTTP_TIMEOUT_SECONDS
-        )
+        bookings = await self.api.bookings_bookings(start=start, end=end, include_red=True, room_ids=room_ids)
         return [BookingDTO.model_validate(booking.model_dump(exclude_unset=True)) for booking in bookings]
 
     async def get_rooms(self) -> list[RoomDTO]:
         rooms = await self.api.rooms_rooms(include_red=True)
         return [RoomDTO.model_validate(room.model_dump(exclude_unset=True)) for room in rooms]
 
-    async def get_auto_bookings(
-        self,
-        start: dtm.datetime,
-        end: dtm.datetime,
-    ) -> list[BookingDTO]:
-        bookings = await self.api.bmp_specialist_list_auto_bookings(start=start, end=end, timeout=HTTP_TIMEOUT_SECONDS)
-        return [BookingDTO.model_validate(booking.model_dump(exclude_unset=True)) for booking in bookings]
+    async def get_auto_bookings(self, start: dtm.datetime, end: dtm.datetime) -> list[BookingDTO]:
+        bookings = await self.api.bmp_specialist_list_bookings(start, end)
+        return [row for booking in bookings for row in auto_booking_dtos(booking)]
 
-    async def stream_auto_bookings_batch(self, bookings: list[dict[str, Any]]) -> AsyncGenerator[BmpStreamEvent]:
-        async with self.http_client.stream(
-            "POST",
-            urljoin(self.url, "bmp/auto-bookings/batch"),
-            headers=self._headers,
-            json={"bookings": bookings},
-            timeout=STREAM_TIMEOUT,
-        ) as response:
-            response.raise_for_status()
-            async for line in response.aiter_lines():
-                if not line.strip():
-                    continue
-                yield BmpStreamEvent.model_validate_json(line)
+    async def create_bookings(self, requests: list[dict[str, Any]]) -> list[BmpCreated]:
+        return await self.api.bmp_specialist_create_bookings([BmpCreateRequest.model_validate(r) for r in requests])
 
-    async def reconcile_auto_bookings(self, entries: list[dict[str, Any]]) -> list[BookingEvidence]:
-        evidence = await self.api.bmp_specialist_reconcile_auto_bookings(
-            BmpReconcileRequest(entries=[ReconcileBookingEntry.model_validate(entry) for entry in entries]),
-            timeout=HTTP_TIMEOUT_SECONDS,
-        )
-        return [BookingEvidence.model_validate(entry.model_dump(exclude_unset=True)) for entry in evidence]
+    async def booking_status(self, booking_ids: list[str]) -> list[BmpStatus]:
+        return await self.api.bmp_specialist_booking_status(booking_ids)
 
-    async def cancel_booking_intent(self, payload: dict[str, Any]) -> BookingEvidence:
-        evidence = await self.api.bmp_specialist_cancel_scoped_auto_booking(
-            ScopedCancelBookingRequest.model_validate(payload), timeout=HTTP_TIMEOUT_SECONDS
-        )
-        return BookingEvidence.model_validate(evidence.model_dump(exclude_unset=True))
+    async def room_release(self, windows: list[BmpRoomWindow]) -> list[BmpRoomRelease]:
+        return await self.api.bmp_specialist_room_release(windows)
 
-    async def cancel_auto_booking(self, outlook_booking_id: str) -> None:
-        await self.api.bmp_specialist_delete_auto_booking(outlook_booking_id, timeout=HTTP_TIMEOUT_SECONDS)
+    async def update_bookings(self, requests: list[BmpUpdateRequest]) -> list[BmpUpdated]:
+        return await self.api.bmp_specialist_update_bookings(requests)
 
-    async def cancel_auto_bookings_batch(self, outlook_booking_ids: list[str]) -> CancelAutoBookingsResult:
-        result = await self.api.bmp_specialist_batch_cancel_auto_bookings(
-            BmpBatchCancelRequest(outlook_booking_ids=outlook_booking_ids), timeout=HTTP_TIMEOUT_SECONDS
-        )
-        return CancelAutoBookingsResult.model_validate(result.model_dump(exclude_unset=True))
-
-    async def cancel_extra_booking(
-        self,
-        *,
-        room_id: str,
-        start: str,
-        end: str,
-        title: str,
-        outlook_booking_id: str | None = None,
-        outlook_entry_id: str | None = None,
-    ) -> None:
-        await self.api.bmp_specialist_cancel_extra_auto_booking(
-            CancelExtraBookingRequest(
-                room_id=room_id,
-                start=dtm.datetime.fromisoformat(start),
-                end=dtm.datetime.fromisoformat(end),
-                title=title,
-                outlook_booking_id=outlook_booking_id or None,
-                outlook_entry_id=outlook_entry_id or None,
-            ),
-            timeout=HTTP_TIMEOUT_SECONDS,
-        )
+    async def delete_bookings(self, requests: list[BmpDeleteRequest]) -> list[BmpDeleted]:
+        return await self.api.bmp_specialist_delete_bookings(requests)
 
 
 booking_client: BookingClient = BookingClient(

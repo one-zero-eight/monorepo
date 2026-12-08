@@ -1,8 +1,8 @@
 import datetime as dtm
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import Field
+from pydantic import Field, computed_field
 
 from src.schedule_assistant.schema_base import ScheduleAssistantSchema
 
@@ -15,62 +15,12 @@ class ConflictMode(StrEnum):
 
 class ReviewKind(StrEnum):
     READY = "ready"
+    UPDATE = "update"
     BOOKED = "booked"
     CONFLICT = "conflict"
     PENDING_APPROVAL = "pending_approval"
     UNKNOWN = "unknown"
     DECLINED = "declined"
-    CANCELLING = "cancelling"
-
-
-class BookingOutcome(StrEnum):
-    SUBMITTED = "submitted"
-    PENDING_APPROVAL = "pending_approval"
-    ACCEPTED = "accepted"
-    DECLINED = "declined"
-    UNKNOWN = "unknown"
-    CANCEL_REQUESTED = "cancel_requested"
-    CANCELLED = "cancelled"
-
-
-class BookingEvidence(ScheduleAssistantSchema):
-    operation_id: str | None = None
-    outlook_booking_id: str | None = None
-    uid: str | None = None
-    organizer_mailbox: str | None = None
-    room_id: str | None = None
-    room_response: Literal["Accept", "Tentative", "Decline", "Unknown", "NoResponseReceived"] | None = "Unknown"
-    room_presence: Literal["present", "absent", "unknown"] = "unknown"
-    organizer_presence: Literal["present", "absent", "unknown"] = "unknown"
-    checked_at: dtm.datetime | None = None
-    message_body: str | None = None
-    can_cancel: bool = False
-    evidence: list[str] = Field(default_factory=list)
-    cancellation_status: Literal["cancelling", "cancelled", "requires_review"] | None = None
-
-
-class BookingItemResultStatus(StrEnum):
-    OK = "ok"
-    ERROR = "error"
-
-
-class BookingTaskKind(StrEnum):
-    BOOK = "book"
-    CANCEL = "cancel"
-
-
-class BookingTaskStatus(StrEnum):
-    QUEUED = "queued"
-    RUNNING = "running"
-    DONE = "done"
-    ERROR = "error"
-
-
-class BookingTaskItemStatus(StrEnum):
-    PENDING = "pending"
-    SENT = "sent"
-    OK = "ok"
-    ERROR = "error"
 
 
 class ConflictHit(ScheduleAssistantSchema):
@@ -112,10 +62,9 @@ class ReviewSlot(ScheduleAssistantSchema):
     conflicts: list[ConflictHit] = Field(default_factory=list)
     "Overlapping foreign Outlook bookings"
     room_response: str = "Unknown"
-    room_presence: Literal["present", "absent", "unknown"] = "unknown"
-    checked_at: dtm.datetime | None = None
-    message_body: str | None = None
+    "The room's answer to the matching Auto bookings, when they agree"
     booking_ids: list[str] = Field(default_factory=list)
+    "BMP booking ids of the matching Auto bookings"
     recurrence_start: str | None = None
     recurrence_end: str | None = None
     occurrence_dates: list[str] = Field(default_factory=list)
@@ -148,11 +97,12 @@ class ReviewProgram(ScheduleAssistantSchema):
     courses: list[ReviewCourse]
 
 
-class ExtraAutoBooking(BookingEvidence):
+class ExtraAutoBooking(ScheduleAssistantSchema):
     extra_id: str
-    "Stable id used to cancel this extra booking"
+    "Stable id of this extra booking in the review"
     label: str
     "Human-readable extra booking line"
+    room_id: str
     start: dtm.datetime
     "Booking start"
     end: dtm.datetime
@@ -160,94 +110,150 @@ class ExtraAutoBooking(BookingEvidence):
     title: str
     "Outlook title"
     outlook_booking_id: str | None = None
-    "BMP calendar item id when we can manage the booking"
-    outlook_entry_id: str | None = None
-    "Room-calendar entry id fallback"
+    "BMP booking id when we can manage the booking"
+    room_response: str | None = None
+    can_cancel: bool = False
+    "True only if the booking is fully known and has no matching teaching dates"
+
+
+class BookingUpdate(ScheduleAssistantSchema):
+    update_id: str
+    slot_id: str
+    title: str
+    before: str
+    after: str
 
 
 class BookingReview(ScheduleAssistantSchema):
     programs: list[ReviewProgram]
     extra_auto_bookings: list[ExtraAutoBooking] = Field(default_factory=list)
+    updates: list[BookingUpdate] = Field(default_factory=list)
 
 
-class BatchBookRequest(ScheduleAssistantSchema):
+class BookJobRequest(ScheduleAssistantSchema):
     slot_ids: list[str]
     "Selected slot ids from the review tree"
     conflict_modes: dict[str, ConflictMode] = Field(default_factory=dict)
     "Per-slot action for conflict rows: skip, book, or split"
 
 
-class BatchBookItemResult(BookingEvidence):
-    index: str
-    "Index in the submitted batch"
-    outcome: BookingOutcome = BookingOutcome.UNKNOWN
-    status: BookingItemResultStatus
-    title: str | None = None
-    "Booking title that was submitted"
+class CancelJobRequest(ScheduleAssistantSchema):
+    extra_ids: list[str] = Field(min_length=1)
+    "Extra Auto bookings to cancel, whole series"
+
+
+class UpdateJobRequest(ScheduleAssistantSchema):
+    update_ids: list[str] = Field(min_length=1)
+    "Changes selected from the current booking review"
+
+
+class JobKind(StrEnum):
+    BOOK = "book"
+    CANCEL = "cancel"
+    UPDATE = "update"
+
+
+class JobStatus(StrEnum):
+    RUNNING = "running"
+    "Sending, or waiting for the pause that Exchange asked for"
+    DONE = "done"
+    STOPPED = "stopped"
+    "The operator stopped it; queued bookings were not sent"
+    FAILED = "failed"
+    "The job itself broke; see error"
+
+
+class JobItemState(StrEnum):
+    QUEUED = "queued"
+    SENDING = "sending"
+    "Sent to room-booking; the answer has not come back yet"
+    BOOKED = "booked"
+    "Booked in Outlook. The room answers minutes later; its answer is in the booking review"
+    CANCELLED = "cancelled"
+    "Cancelled in Outlook; see `release` for the room"
+    UPDATED = "updated"
+    "The existing organizer meeting was updated in Outlook; see `release` for the vacated room times"
+    SKIPPED = "skipped"
+    "Not sent because the job was stopped"
+    ERROR = "error"
+
+
+class RoomAnswer(StrEnum):
+    WAITING = "waiting"
+    "The room has not answered yet"
+    ACCEPTED = "accepted"
+    PENDING_APPROVAL = "pending_approval"
+    "The room answered Tentative: a person still has to approve it"
+    DECLINED = "declined"
+    NO_ANSWER = "no_answer"
+    "No answer long after the job ended"
+
+
+class ReleaseState(StrEnum):
+    PENDING = "pending"
+    "Not checked yet, or the room still shows a vacated time as busy"
+    RELEASED = "released"
+    "Every vacated time is free in the room's availability"
+    HELD = "held"
+    "Still busy long after the change: Exchange did not apply it to the room calendar"
+
+
+class RoomWindow(ScheduleAssistantSchema):
+    room_id: str
+    start: dtm.datetime
+    end: dtm.datetime
+
+
+class BookingJobItem(ScheduleAssistantSchema):
+    index: int
+    title: str
+    "What is booked or cancelled, as the operator sees it"
+    room_id: str | None
+    start: dtm.datetime | None
+    end: dtm.datetime | None
+    recurring: bool = False
+    state: JobItemState = JobItemState.QUEUED
+    booking_id: str | None = None
+    "BMP booking id once booked, or the booking being cancelled"
     error: str | None = None
-    "Error message when status is error"
+    sent_at: dtm.datetime | None = None
+    updated_at: dtm.datetime | None = None
+    request: dict[str, Any] = Field(default_factory=dict)
+    "Book jobs: the create request sent to room-booking, with its operation id"
+    answer: RoomAnswer | None = None
+    "The room's answer to a created or updated booking; None when there is nothing to answer"
+    answer_checked_at: dtm.datetime | None = None
+    vacated: list[RoomWindow] = Field(default_factory=list)
+    "Future room times that this update or cancellation frees"
+    release: ReleaseState | None = None
+    "Whether the rooms are free at the vacated times; None when nothing is vacated or it was not sent"
+    held: list[RoomWindow] = Field(default_factory=list)
+    "Vacated times still busy at the last check"
+    release_checked_at: dtm.datetime | None = None
 
 
-class BatchBookResponse(ScheduleAssistantSchema):
-    submitted: int
-    "Number of payloads sent to BMP"
-    results: list[BatchBookItemResult]
-
-
-class CancelExtraRequest(ScheduleAssistantSchema):
-    scope: Literal["series", "occurrence"]
-    occurrence_date: dtm.date | None = None
-    extra_ids: list[str]
-    "Extra auto-booking ids from the review tree"
-
-
-class CancelExtraResponse(ScheduleAssistantSchema):
-    cancelled: list[str]
-    "Successfully cancelled extra ids or outlook ids"
-    failed: dict[str, str]
-    "Map of extra id → error"
-    cancel_requested: list[str] = Field(default_factory=list)
-    "Cancellation requests awaiting verified removal"
-
-
-class CancelBookingRequest(ScheduleAssistantSchema):
-    operation_ids: list[str] = Field(default_factory=list)
-    booking_ids: list[str] = Field(default_factory=list)
-    scope: Literal["series", "occurrence"]
-    occurrence_date: dtm.date | None = None
-
-
-class BookingTaskItem(BookingEvidence):
-    index: str
-    "Index in the submitted batch, or extra_id for cancel"
-    title: str | None = None
-    "Human-readable slot or extra label"
-    status: BookingTaskItemStatus
-    "Transport progress only; room outcome is independent"
-    outcome: BookingOutcome = BookingOutcome.UNKNOWN
-    slot_ids: list[str] = Field(default_factory=list)
-    payload: dict[str, Any] = Field(default_factory=dict)
-    history: list[dict[str, Any]] = Field(default_factory=list)
-    cancellation_scope: Literal["series", "occurrence"] | None = None
-    occurrence_date: dtm.date | None = None
-    source_operation_id: str | None = None
+class BookingJob(ScheduleAssistantSchema):
+    job_id: str
+    kind: JobKind
+    status: JobStatus
+    stop_requested: bool
+    "Stop was pressed; the job ends after the request in progress"
+    created_by: str | None = None
+    created_at: dtm.datetime
+    updated_at: dtm.datetime
+    finished_at: dtm.datetime | None = None
     error: str | None = None
-    "Error message when status is error"
+    paused_until: dtm.datetime | None = None
+    "Exchange asked to pause; sending resumes at this time"
+    items: list[BookingJobItem]
 
+    @computed_field
+    @property
+    def counts(self) -> dict[JobItemState, int]:
+        "Number of items in each state; every state is present"
+        return {state: sum(item.state == state for item in self.items) for state in JobItemState}
 
-class BookingTask(ScheduleAssistantSchema):
-    task_id: str
-    kind: BookingTaskKind
-    status: BookingTaskStatus
-    sent: int = 0
-    "Invites sent; room outcome is tracked separately"
-    done: int = 0
-    "Items that already finished (ok or error)"
-    total: int = 0
-    current: str | None = None
-    "Title of the last updated item"
-    items: list[BookingTaskItem] = Field(default_factory=list)
-    error: str | None = None
-    "Task-level failure"
-    book: BatchBookResponse | None = None
-    cancel: CancelExtraResponse | None = None
+    @computed_field
+    @property
+    def total(self) -> int:
+        return len(self.items)

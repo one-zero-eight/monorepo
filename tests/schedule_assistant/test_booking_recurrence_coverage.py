@@ -4,10 +4,7 @@ import pytest
 
 from src.schedule_assistant.modules.bookings.client import BookingDTO
 from src.schedule_assistant.modules.bookings.match import (
-    booking_coverage,
-    detect_payload_conflicts,
-    find_extra_auto_bookings,
-    find_matching_auto_booking,
+    BookingMatcher,
     iter_booking_occurrences,
     iter_payload_occurrences,
 )
@@ -39,7 +36,6 @@ def booking(**changes) -> dict:
         "organizer_mailbox": "organizer@example.com",
         "outlook_booking_id": "master-1",
         "room_response": "Tentative",
-        "room_presence": "present",
         "recurrence_complete": True,
     }
     data.update(changes)
@@ -48,15 +44,15 @@ def booking(**changes) -> dict:
 
 def test_single_occurrence_does_not_cover_whole_series() -> None:
     own = booking(recurrence=None)
-    result = booking_coverage(payload(), [own])
+    result = BookingMatcher([own]).coverage(payload())
     assert {start.date().isoformat() for start, _ in result.covered} == {"2026-09-11"}
     assert {start.date().isoformat() for start, _ in result.missing} == {"2026-09-18", "2026-09-25"}
-    assert find_matching_auto_booking(payload(), [own]) is None
+    assert not result.complete
 
 
 def test_interval_start_and_exceptions_change_exact_coverage() -> None:
     own = booking(recurrence={**payload()["recurrence"], "interval": 2})
-    assert {start.day for start, _ in booking_coverage(payload(), [own]).missing} == {18}
+    assert {start.day for start, _ in BookingMatcher([own]).coverage(payload()).missing} == {18}
     own = booking(
         deleted_occurrences=["2026-09-18T12:40:00+03:00"],
         modified_occurrences=[
@@ -67,10 +63,10 @@ def test_interval_start_and_exceptions_change_exact_coverage() -> None:
             }
         ],
     )
-    assert {start.day for start, _ in booking_coverage(payload(), [own]).missing} == {18, 25}
+    assert {start.day for start, _ in BookingMatcher([own]).coverage(payload()).missing} == {18, 25}
     assert {start.day for start, _ in iter_booking_occurrences(own)} == {11, 26}
     late = booking(recurrence={**payload()["recurrence"], "start_date": "2026-09-18"})
-    assert find_matching_auto_booking(payload(), [late]) is None
+    assert not BookingMatcher([late]).coverage(payload()).complete
 
 
 def test_xml_interval_and_incomplete_recurrence_are_not_assumed_weekly() -> None:
@@ -82,7 +78,7 @@ def test_xml_interval_and_incomplete_recurrence_are_not_assumed_weekly() -> None
     )
     assert {start.day for start, _ in iter_booking_occurrences(own)} == {11, 25}
     own["recurrence_complete"] = False
-    result = booking_coverage(payload(), [own])
+    result = BookingMatcher([own]).coverage(payload())
     assert result.uncertain
     assert not result.covered
 
@@ -90,17 +86,57 @@ def test_xml_interval_and_incomplete_recurrence_are_not_assumed_weekly() -> None
 def test_same_course_conflict_requires_uid_not_title_or_time() -> None:
     own = booking()
     other = booking(uid="other-series", outlook_booking_id="other-master", recurrence=None)
-    assert detect_payload_conflicts(payload(), [other], auto_bookings=[own])
     room_copy = booking(title="Organizer name", recurrence=None, outlook_booking_id="room-copy")
-    assert not detect_payload_conflicts(payload(), [room_copy], auto_bookings=[own])
+    matcher = BookingMatcher([own], [other, room_copy])
+    [(_, _, conflicts)] = matcher.conflicts(payload(), matcher.coverage(payload()))
+    assert conflicts == [other]
+
     room_copy["organizer_mailbox"] = "different@example.com"
-    assert detect_payload_conflicts(payload(), [room_copy], auto_bookings=[own])
+    matcher = BookingMatcher([own], [room_copy])
+    [(_, _, conflicts)] = matcher.conflicts(payload(), matcher.coverage(payload()))
+    assert conflicts == [room_copy]
 
 
 def test_excess_tail_is_reported_even_when_requested_dates_are_covered() -> None:
-    own = booking(recurrence={**payload()["recurrence"], "until_date": "2026-12-25"})
-    assert find_matching_auto_booking(payload(), [own]) == own
-    assert find_extra_auto_bookings([own], [payload()]) == [own]
+    own = booking(recurrence={**payload()["recurrence"], "until_date": "2026-12-25"}, can_cancel=True)
+    matcher = BookingMatcher([own])
+    coverage = matcher.coverage(payload())
+    assert coverage.complete
+    assert matcher.extra_bookings([coverage]) == [("id:organizer@example.com:master-1", own, False)]
+
+
+def test_series_can_cover_separate_slots_without_becoming_extra() -> None:
+    matcher = BookingMatcher([booking()])
+    slots = [
+        {
+            **payload(),
+            "recurrence": None,
+            "start": f"2026-09-{day}T12:40:00+03:00",
+            "end": f"2026-09-{day}T14:10:00+03:00",
+        }
+        for day in (11, 18, 25)
+    ]
+    coverages = [matcher.coverage(slot) for slot in slots]
+    assert all(coverage.complete for coverage in coverages)
+    assert matcher.extra_bookings(coverages) == []
+
+
+def test_unsupported_series_is_never_cancellable_from_review() -> None:
+    own = booking(recurrence="<t:MonthlyRecurrence/>", can_cancel=True)
+    matcher = BookingMatcher([own])
+    coverage = matcher.coverage(payload())
+    assert coverage.uncertain
+    assert matcher.extra_bookings([coverage]) == [("id:organizer@example.com:master-1", own, False)]
+
+
+def test_extra_occurrence_of_own_room_copy_can_still_conflict() -> None:
+    own = booking(recurrence={**payload()["recurrence"], "until_date": "2026-09-11"})
+    room_series = booking()
+    matcher = BookingMatcher([own], [room_series])
+    coverage = matcher.coverage(payload())
+    assert {start.day for start, _ in coverage.covered} == {11}
+    conflicts = matcher.conflicts(payload(), coverage)
+    assert [start.day for start, _, _ in conflicts] == [18, 25]
 
 
 def zubkova_slots():
@@ -210,13 +246,12 @@ def test_zubkova_209_four_slots_only_first_last_pending() -> None:
     ("response", "kind"),
     [("Accept", "booked"), ("Tentative", "pending_approval"), ("Unknown", "unknown"), ("Decline", "declined")],
 )
-def test_review_keeps_room_response_separate_from_presence(response, kind) -> None:
+def test_review_kind_follows_room_response(response, kind) -> None:
     slot = zubkova_slots()[0]
     own = as_dto(booking(**slot.payload, room_response=response))
     index = build_review_index([slot], auto_bookings=[own], existing_bookings=[])
     row = index.tree.programs[0].courses[0].components[0].slots[0]
     assert row.review_kind == kind
-    assert row.room_presence == "present"
     assert row.covered_dates == row.occurrence_dates
     assert not collect_booking_payloads(index, [slot.slot_id], {})
 
@@ -242,20 +277,13 @@ def test_missing_master_exception_metadata_is_unknown() -> None:
     assert row.missing_dates == row.occurrence_dates
 
 
-def test_accepted_but_absent_room_is_unknown_not_booked() -> None:
-    slot = zubkova_slots()[0]
-    own = as_dto(booking(**slot.payload, room_response="Accept", room_presence="absent"))
-    index = build_review_index([slot], auto_bookings=[own], existing_bookings=[])
-    assert index.slots[slot.slot_id].review_kind == "unknown"
-
-
 def test_excess_series_retaining_teaching_dates_cannot_cancel_master() -> None:
     slot = zubkova_slots()[0]
     data = booking(**slot.payload, can_cancel=True)
     data["recurrence"] = {**data["recurrence"], "until_date": "2026-10-02"}
     index = build_review_index([slot], auto_bookings=[as_dto(data)], existing_bookings=[])
-    assert len(index.extras) == 1
-    assert next(iter(index.extras.values()))["can_cancel"] is False
+    [extra] = index.tree.extra_auto_bookings
+    assert extra.can_cancel is False
 
 
 def test_split_preserves_biweekly_anchor_and_exact_exception_dates() -> None:

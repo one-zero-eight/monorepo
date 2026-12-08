@@ -61,6 +61,7 @@ class BookableSlot:
     program_name: str = ""
     component_id: str = ""
     slot_id: str = ""
+    previous_placement: tuple[str, dtm.datetime, dtm.datetime] | None = None
 
 
 def _normalize_room(room: str | None) -> str | None:
@@ -348,6 +349,13 @@ def _slots_from_weekly_pattern(
                 program_name=program_name,
                 component_id=component_id,
                 slot_id=f"{component_id}#c{component_index}#w{pattern_index}#e{resolved_date.isoformat()}",
+                previous_placement=(
+                    base_room,
+                    dtm.datetime.combine(resolved.source_date, pattern.start_time, tzinfo=MSK),
+                    dtm.datetime.combine(resolved.source_date, pattern.end_time, tzinfo=MSK),
+                )
+                if base_room
+                else None,
             )
         )
 

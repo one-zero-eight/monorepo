@@ -46,8 +46,8 @@ $defs:
     type: object
   BmpExchange:
     additionalProperties: false
-    description: Dedicated BMP mailbox; bookings go to the default calendar with Auto
-      markers.
+    description: 'Dedicated BMP mailbox: it organizes the Auto bookings of Schedule
+      Assistant in its default calendar.'
     properties:
       username:
         description: BMP account email
@@ -266,6 +266,14 @@ $defs:
       bmp:
         $ref: '#/$defs/BmpExchange'
         description: Dedicated BMP account and Auto calendar
+      traffic_dir:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Save every EWS request and response (full SOAP XML) under this
+          directory. Local test stands only
+        title: Traffic Dir
     required:
     - username
     - password
@@ -928,12 +936,6 @@ $defs:
         type: integer
       exchange:
         $ref: '#/$defs/Exchange'
-      bmp_batch_confirm_timeout_s:
-        default: 180
-        description: Seconds to wait for each room meeting response during BMP batch
-          booking confirm
-        title: Bmp Batch Confirm Timeout S
-        type: integer
     required:
     - api_key
     - exchange

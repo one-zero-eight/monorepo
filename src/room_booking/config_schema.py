@@ -34,7 +34,7 @@ class AccessToRoom(BaseSchema):
 
 
 class BmpExchange(BaseSchema):
-    """Dedicated BMP mailbox; bookings go to the default calendar with Auto markers."""
+    """Dedicated BMP mailbox: it organizes the Auto bookings of Schedule Assistant in its default calendar."""
 
     username: str
     "BMP account email"
@@ -55,6 +55,8 @@ class Exchange(BaseSchema):
     "URL of the EWS callback for push subscription"
     bmp: BmpExchange
     "Dedicated BMP account and Auto calendar"
+    traffic_dir: str | None = None
+    "Save every EWS request and response (full SOAP XML) under this directory. Local test stands only"
 
 
 class RoomBookingSettings(ServiceSettingsBase):
@@ -70,5 +72,3 @@ class RoomBookingSettings(ServiceSettingsBase):
     "TTL for the recently-canceled booking IDs cache in seconds (skip cancel if already canceled within this window)"
     exchange: Exchange
     "Exchange (Outlook) integration settings"
-    bmp_batch_confirm_timeout_s: int = 180
-    "Seconds to wait for each room meeting response during BMP batch booking confirm"

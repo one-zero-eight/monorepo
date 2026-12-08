@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src.schedule_assistant.modules.bookings.match import (
-    booking_coverage,
+    BookingMatcher,
     extra_booking_candidate_key,
     is_schedule_assistant_auto_title,
     iter_booking_occurrences,
@@ -85,16 +85,20 @@ def prepare_repair(
     series = []
     for booking in auto_bookings:
         actual = set(iter_booking_occurrences(booking))
-        candidates = [slot for slot in slots if booking_coverage(slot.payload, [booking]).bookings]
-        expected = {
-            occurrence for slot in candidates for occurrence in booking_coverage(slot.payload, [booking]).expected
-        }
+        matcher = BookingMatcher([booking])
+        matches = [
+            (slot, matcher.coverage(slot.payload))
+            for slot in slots
+            if slot.payload.get("room_id") == booking.get("room_id")
+        ]
+        candidates = [(slot, coverage) for slot, coverage in matches if coverage.matches]
+        expected = {occurrence for _, coverage in candidates for occurrence in coverage.expected}
         retained = actual & expected
         excess = actual - expected
         managed = bool(booking.get("outlook_booking_id") and booking.get("organizer_mailbox") and booking.get("uid"))
         auto = is_schedule_assistant_auto_title(str(booking.get("title") or ""))
         complete = booking.get("recurrence_complete", not bool(booking.get("recurrence"))) and bool(actual)
-        component_ids = {slot.component_id for slot in candidates}
+        component_ids = {slot.component_id for slot, _ in candidates}
         action = "keep" if not excess else "review_excess"
         if not auto or not managed or not complete or len(component_ids) != 1:
             action = "manual_review"

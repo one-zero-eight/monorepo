@@ -1,8 +1,4 @@
-from src.schedule_assistant.modules.bookings.match import (
-    find_extra_auto_bookings,
-    payload_matches_auto_booking,
-)
-from src.schedule_assistant.modules.issues.booking_match import booking_matches_payload, slot_has_matching_booking
+from src.schedule_assistant.modules.bookings.match import BookingMatcher
 
 
 def _payload() -> dict:
@@ -22,9 +18,10 @@ def test_booking_matches_payload_by_auto_title() -> None:
         "title": "Schedule Assistant IU Auto: Algorithms (lec)",
         "start": "2026-06-08T14:20:00+03:00",
         "end": "2026-06-08T15:50:00+03:00",
-        "categories": ["Auto", "core", "BS_Y1", "Algorithms"],
+        "categories": ["Auto"],
     }
-    assert booking_matches_payload(booking, payload)
+    assert BookingMatcher([booking]).coverage(payload).complete
+    assert not BookingMatcher([{**booking, "title": "Auto: Other course (lec)"}]).coverage(payload).complete
 
 
 def test_booking_matches_payload_by_categories_and_time() -> None:
@@ -37,7 +34,7 @@ def test_booking_matches_payload_by_categories_and_time() -> None:
         "categories": ["Auto", "core", "BS_Y1", "Algorithms"],
         "recurrence": None,
     }
-    assert booking_matches_payload(booking, payload)
+    assert BookingMatcher([booking]).coverage(payload).complete
 
 
 def test_room_title_without_stable_identity_does_not_prove_ownership() -> None:
@@ -51,21 +48,17 @@ def test_room_title_without_stable_identity_does_not_prove_ownership() -> None:
             "categories": ["Auto", "core", "BS_Y1", "Algorithms"],
         },
     ]
-    assert not slot_has_matching_booking(payload, auto_bookings=[], existing_bookings=existing)
+    matcher = BookingMatcher([], existing)
+    coverage = matcher.coverage(payload)
+    assert not coverage.complete
+    assert matcher.conflicts(payload, coverage)
+    assert not matcher.extra_bookings([coverage])
 
 
-def test_slot_has_no_matching_booking() -> None:
-    payload = _payload()
-    existing = [
-        {
-            "room_id": "107",
-            "title": "Other course (lec)",
-            "start": "2026-06-08T14:20:00+03:00",
-            "end": "2026-06-08T15:50:00+03:00",
-            "categories": ["core", "BS_Y1", "Other course"],
-        },
-    ]
-    assert not slot_has_matching_booking(payload, auto_bookings=[], existing_bookings=existing)
+def test_same_categories_do_not_merge_lab_audiences() -> None:
+    payload = {**_payload(), "title": "Algorithms (lab, G1)"}
+    booking = {**payload, "title": "Auto: Algorithms (lab, G2)"}
+    assert not BookingMatcher([booking]).coverage(payload).complete
 
 
 def test_weekly_payload_matches_single_calendar_instance() -> None:
@@ -89,7 +82,9 @@ def test_weekly_payload_matches_single_calendar_instance() -> None:
         "end": "2026-06-15T15:50:00+03:00",
         "categories": ["Auto", "core", "BS_Y1", "Algorithms"],
     }
-    assert booking_matches_payload(booking, payload)
+    coverage = BookingMatcher([booking]).coverage(payload)
+    assert {start.day for start, _ in coverage.covered} == {15}
+    assert not coverage.complete
 
 
 def test_cyrillic_course_category_removed_by_exchange_still_matches() -> None:
@@ -120,8 +115,10 @@ def test_cyrillic_course_category_removed_by_exchange_still_matches() -> None:
         "recurrence_complete": True,
     }
 
-    assert payload_matches_auto_booking(payload, booking)
-    assert find_extra_auto_bookings([booking], [payload]) == []
+    matcher = BookingMatcher([booking])
+    coverage = matcher.coverage(payload)
+    assert coverage.complete
+    assert not matcher.extra_bookings([coverage])
 
 
 def test_sanitized_categories_require_exact_title() -> None:
@@ -152,5 +149,7 @@ def test_sanitized_categories_require_exact_title() -> None:
         "recurrence_complete": True,
     }
 
-    assert not payload_matches_auto_booking(payload, booking)
-    assert find_extra_auto_bookings([booking], [payload]) == [booking]
+    matcher = BookingMatcher([booking])
+    coverage = matcher.coverage(payload)
+    assert not coverage.complete
+    assert matcher.extra_bookings([coverage]) == [("id:booking-1", booking, False)]

@@ -6,6 +6,7 @@ private.pem
 public.pem
 service_account.json
 src/maps/static/*.pdf
+.playwright-cli/
 src/schedule/predefined/*
 !src/schedule/predefined/.gitkeep
 

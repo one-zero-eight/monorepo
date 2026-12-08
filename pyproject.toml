@@ -31,6 +31,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "httpxgen==0.3.0",
+    "playwright>=1.65.3", # ~163 MiB, visible OWA windows of the booking stand
     "prek>=0.5.3", # ~14.0 MiB
     "pytest>=9.1.1", # ~1.3 MiB
     "pytest-asyncio>=1.4.0", # ~45 KiB

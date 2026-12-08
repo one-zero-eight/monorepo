@@ -11,19 +11,15 @@ from pydantic import ValidationError
 
 from src.schedule_assistant.modules.bookings.client import BookingDTO
 from src.schedule_assistant.modules.bookings.match import (
-    booking_coverage,
-    find_extra_auto_bookings,
-    find_matching_auto_booking,
+    BookingMatcher,
     iter_booking_occurrences,
     iter_payload_occurrences,
-    payload_matches_auto_booking,
 )
 from src.schedule_assistant.modules.bookings.review import (
     build_review_index,
     collect_booking_payloads,
     split_payloads_around_conflicts,
 )
-from src.schedule_assistant.modules.issues.booking_match import slot_has_matching_booking
 from src.schedule_assistant.modules.issues.booking_slots import build_bookable_slots
 from src.schedule_assistant.modules.issues.checker import IssueChecker
 from src.schedule_assistant.modules.issues.per_week import per_week_issues_from_schedule_config
@@ -359,27 +355,25 @@ def test_booking_interval_phase_extra_detection_and_conflict_splitting() -> None
         "outlook_booking_id": "master",
         "recurrence_complete": True,
     }
-    assert payload_matches_auto_booking(slot.payload, own)
-    assert slot_has_matching_booking(slot.payload, auto_bookings=[own], existing_bookings=[])
+    assert BookingMatcher([own]).coverage(slot.payload).complete
     wrong = {**own, "recurrence": {**own["recurrence"], "interval": 1}}
-    assert not payload_matches_auto_booking(slot.payload, wrong)
-    assert find_matching_auto_booking(slot.payload, [wrong]) is None
-    assert not slot_has_matching_booking(slot.payload, auto_bookings=[wrong], existing_bookings=[])
-    assert booking_coverage(slot.payload, [wrong]).uncertain
-    assert find_extra_auto_bookings([wrong], [slot.payload]) == [wrong]
+    matcher = BookingMatcher([wrong])
+    coverage = matcher.coverage(slot.payload)
+    assert not coverage.complete
+    assert coverage.uncertain
+    assert [booking for _, booking, _ in matcher.extra_bookings([coverage])] == [wrong]
     opposite = {**own, "recurrence": {**own["recurrence"], "start_date": "2026-09-22"}}
-    assert not payload_matches_auto_booking(slot.payload, opposite)
+    assert not BookingMatcher([opposite]).coverage(slot.payload).complete
     assert not set(iter_booking_occurrences(opposite)) & set(original)
     recurrence = own["recurrence"]
     xml = f"<t:WeeklyRecurrence><t:Interval>2</t:Interval><t:DaysOfWeek>Tuesday</t:DaysOfWeek></t:WeeklyRecurrence><t:StartDate>{recurrence['start_date']}</t:StartDate><t:EndDate>{recurrence['until_date']}</t:EndDate>"
     assert iter_booking_occurrences({**own, "recurrence": xml}) == original
     weekly_xml = xml.replace("<t:Interval>2", "<t:Interval>1")
-    dto = BookingDTO.model_validate(
-        {**own, "recurrence": weekly_xml, "room_response": "Accept", "room_presence": "present", "can_cancel": True}
-    )
+    dto = BookingDTO.model_validate({**own, "recurrence": weekly_xml, "room_response": "Accept", "can_cancel": True})
     index = build_review_index([slot], auto_bookings=[dto], existing_bookings=[])
     assert not collect_booking_payloads(index, [slot.slot_id], {})
-    assert index.extras and all(not extra["can_cancel"] for extra in index.extras.values())
+    extras = index.tree.extra_auto_bookings
+    assert extras and all(not extra.can_cancel for extra in extras)
 
 
 @pytest.mark.asyncio

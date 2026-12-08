@@ -1,15 +1,13 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Query
+from fastapi import APIRouter
 
 from src.schedule_assistant.dependencies import ModeratorDep, ScheduleConfigRepoDep
-from src.schedule_assistant.modules.bookings import service
+from src.schedule_assistant.modules.bookings import jobs, service
 from src.schedule_assistant.modules.bookings.schemas import (
-    BatchBookRequest,
+    BookingJob,
     BookingReview,
-    BookingTask,
-    CancelBookingRequest,
-    CancelExtraRequest,
+    BookJobRequest,
+    CancelJobRequest,
+    UpdateJobRequest,
 )
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
@@ -20,39 +18,53 @@ async def get_booking_review(_moderator: ModeratorDep, config_repo: ScheduleConf
     return await service.get_booking_review(config_repo)
 
 
-@router.get("/tasks")
-async def list_booking_tasks(
-    _moderator: ModeratorDep, limit: Annotated[int, Query(ge=1, le=100)] = 100, offset: Annotated[int, Query(ge=0)] = 0
-) -> list[BookingTask]:
-    return service.list_tasks(limit=limit, offset=offset)
+@router.post("/jobs/book")
+async def start_book_job(
+    moderator: ModeratorDep, request: BookJobRequest, config_repo: ScheduleConfigRepoDep
+) -> BookingJob:
+    """Book the selected slots in the background. Only one job runs at a time."""
+    return await service.start_book_job(config_repo, request, moderator[0].email)
 
 
-@router.post("/tasks/{task_id}/reconcile")
-async def reconcile_booking_task(_moderator: ModeratorDep, task_id: str) -> BookingTask:
-    return await service.reconcile_booking_task(task_id)
+@router.post("/jobs/cancel")
+async def start_cancel_job(
+    moderator: ModeratorDep, request: CancelJobRequest, config_repo: ScheduleConfigRepoDep
+) -> BookingJob:
+    """Cancel extra Auto bookings (whole series) in the background. Only one job runs at a time."""
+    return await service.start_cancel_job(config_repo, request, moderator[0].email)
 
 
-@router.post("/cancel")
-async def cancel_bookings(
-    _moderator: ModeratorDep, request: CancelBookingRequest, config_repo: ScheduleConfigRepoDep
-) -> BookingTask:
-    return await service.start_cancel_booking(config_repo, request)
+@router.post("/jobs/update")
+async def start_update_job(
+    moderator: ModeratorDep, request: UpdateJobRequest, config_repo: ScheduleConfigRepoDep
+) -> BookingJob:
+    """Apply reviewed changes to existing Outlook meetings; never cancel or recreate their organizer bookings."""
+    return await service.start_update_job(config_repo, request, moderator[0].email)
 
 
-@router.get("/tasks/{task_id}")
-async def get_booking_task(_moderator: ModeratorDep, task_id: str) -> BookingTask:
-    return service.get_booking_task(task_id)
+@router.get("/jobs/current")
+async def get_current_booking_job(_moderator: ModeratorDep) -> BookingJob | None:
+    """The latest job, running or finished; None before the first one."""
+    return jobs.current_job()
 
 
-@router.post("/batch")
-async def batch_book_slots(
-    _moderator: ModeratorDep, request: BatchBookRequest, config_repo: ScheduleConfigRepoDep
-) -> BookingTask:
-    return await service.start_batch_book(config_repo, request)
+@router.get("/jobs/{job_id}")
+async def get_booking_job(_moderator: ModeratorDep, job_id: str) -> BookingJob:
+    return service.get_job(job_id)
 
 
-@router.post("/cancel-extra")
-async def cancel_extra_bookings(
-    _moderator: ModeratorDep, request: CancelExtraRequest, config_repo: ScheduleConfigRepoDep
-) -> BookingTask:
-    return await service.start_cancel_extra(config_repo, request)
+@router.post("/jobs/{job_id}/stop")
+async def stop_booking_job(_moderator: ModeratorDep, job_id: str) -> BookingJob:
+    """Stop sending: queued bookings are skipped, the ones already booked stay."""
+    return service.stop_job(job_id)
+
+
+@router.post("/jobs/{job_id}/check")
+async def check_booking_job(_moderator: ModeratorDep, job_id: str) -> BookingJob:
+    """Read what the rooms did after a finished job: their answers, and whether vacated times are free.
+
+    Rooms answer and apply moves or cancellations minutes after the job. Items wait (`answer: waiting`,
+    `release: pending`) until then; 20 minutes after the job ended they become `no_answer` or `held`.
+    Call it about once a minute while anything is waiting.
+    """
+    return await service.check_job(job_id)

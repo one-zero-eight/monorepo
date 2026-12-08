@@ -46,10 +46,41 @@ class AttendeeDetails(BaseModel):
     is_college: bool
 
 
-class BmpBatchCancelRequest(BaseModel):
+class RoomResponse(StrEnum):
+    ACCEPT = "Accept"
+    TENTATIVE = "Tentative"
+    DECLINE = "Decline"
+    UNKNOWN = "Unknown"
+    NORESPONSERECEIVED = "NoResponseReceived"
+    ORGANIZER = "Organizer"
+
+
+class BmpModifiedOccurrence(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    outlook_booking_ids: list[str]
+    room_id: str
+    start: datetime
+    end: datetime
+    booking_id: str
+    original_start: datetime
+    room_response: RoomResponse | None
+
+
+class BmpBooking(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    booking_id: str
+    uid: str | None
+    operation_id: str | None
+    room_id: str
+    title: str
+    start: datetime
+    end: datetime
+    categories: list[str]
+    recurrence: str | None
+    deleted_occurrences: list[datetime]
+    modified_occurrences: list[BmpModifiedOccurrence]
+    room_response: RoomResponse | None
 
 
 class Weekday(StrEnum):
@@ -72,45 +103,106 @@ class RecurrencePattern(BaseModel):
     interval: int = Field(1, ge=1.0)
 
 
-class CreateBookingRequest(BaseModel):
+class BmpCreateRequest(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    operation_id: (
-        Annotated[str, Field(min_length=1, max_length=200, pattern='^[A-Za-z0-9_.:-]+$')]
-    ) | None = None
+    operation_id: str = Field(
+        min_length=1, max_length=200, pattern='^[A-Za-z0-9_.:-]+$'
+    )
     room_id: str
     title: str
     start: datetime
     end: datetime
-    participant_emails: list[str] | None
     recurrence: RecurrencePattern | None = None
-    categories: list[str] | None = None
+    categories: list[str] = None
+    participant_emails: list[str] = None
     description: str | None = None
 
 
-class BmpBatchRequest(BaseModel):
+class BmpCreated(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    bookings: list[CreateBookingRequest]
-
-
-class ReconcileBookingEntry(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    operation_id: str | None = None
-    outlook_booking_id: str | None = None
+    operation_id: str
+    booking_id: str | None = None
     uid: str | None = None
-    organizer_mailbox: str | None = None
+    existed: bool = False
+    error: str | None = None
+
+
+class BmpDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    booking_id: str
+    occurrence_start: datetime | None = None
+
+
+class BmpDeleted(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    booking_id: str
+    occurrence_start: datetime | None = None
+    deleted: bool
+    error: str | None = None
+
+
+class BmpExpectedPlacement(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
     room_id: str
+    start: datetime
+    end: datetime
+    recurrence: str | None = None
+
+
+class BmpRoomRelease(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    room_id: str
+    start: datetime
+    end: datetime
+    released: bool | None
+    error: str | None = None
+
+
+class BmpRoomWindow(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    room_id: str
+    start: datetime
+    end: datetime
+
+
+class BmpStatus(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    booking_id: str
+    exists: bool
+    room_id: str | None = None
+    title: str | None = None
     start: datetime | None = None
     end: datetime | None = None
-    scope: Literal["series", "occurrence"] = "series"
+    room_response: RoomResponse | None = None
+    error: str | None = None
 
 
-class BmpReconcileRequest(BaseModel):
+class BmpUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    entries: list[ReconcileBookingEntry]
+    room_id: str
+    start: datetime
+    end: datetime
+    booking_id: str
+    expected: BmpExpectedPlacement
+    occurrence_start: datetime | None = None
+    recurrence: RecurrencePattern | None = None
+
+
+class BmpUpdated(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    booking_id: str
+    updated: bool
+    error: str | None = None
 
 
 class Presence(StrEnum):
@@ -153,22 +245,20 @@ class CanBookResponse(BaseModel):
     reason_why_cannot: str
 
 
-class CancelAllAutoBookingsResult(BaseModel):
+class CreateBookingRequest(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    cancelled: list[str]
-    failed: dict[str, str]
-
-
-class CancelExtraBookingRequest(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
+    operation_id: (
+        Annotated[str, Field(min_length=1, max_length=200, pattern='^[A-Za-z0-9_.:-]+$')]
+    ) | None = None
     room_id: str
+    title: str
     start: datetime
     end: datetime
-    title: str
-    outlook_booking_id: str | None = None
-    outlook_entry_id: str | None = None
+    participant_emails: list[str] | None
+    recurrence: RecurrencePattern | None = None
+    categories: list[str] | None = None
+    description: str | None = None
 
 
 class ValidationError(BaseModel):
@@ -195,28 +285,6 @@ class PatchBookingRequest(BaseModel):
     end: datetime | None
 
 
-class ReconcileBookingResult(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    operation_id: str | None = None
-    outlook_booking_id: str | None = None
-    uid: str | None = None
-    organizer_mailbox: str | None = None
-    room_id: str
-    status: Literal["ok", "error"] = "ok"
-    organizer_presence: Presence = Presence.UNKNOWN
-    room_presence: Presence = Presence.UNKNOWN
-    room_response: BookingStatus | None = None
-    checked_at: datetime
-    message_body: str | None = None
-    booking: Booking | None = None
-    evidence: list[str] = None
-    error: str | None = None
-    cancellation_status: (
-        Literal["cancelling", "cancelled", "requires_review"]
-    ) | None = None
-
-
 class Room(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -227,19 +295,6 @@ class Room(BaseModel):
     capacity: int | None = None
     access_level: Literal["yellow", "red", "special"] | None = None
     restrict_daytime: bool = False
-
-
-class ScopedCancelBookingRequest(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    operation_id: str | None = None
-    outlook_booking_id: str | None = None
-    uid: str | None = None
-    organizer_mailbox: str | None = None
-    room_id: str
-    start: datetime | None = None
-    end: datetime | None = None
-    scope: Literal["series", "occurrence"]
 
 
 class Status(BaseModel):
@@ -256,9 +311,9 @@ class UptimeSchema(BaseModel):
     uptime: list[Status]
 
 
-class BmpSpecialistListAutoBookingsParams(BaseModel):
-    start: datetime | None = None
-    end: datetime | None = None
+class BmpSpecialistListBookingsParams(BaseModel):
+    start: datetime
+    end: datetime
 
 
 class BookingsBookingsParams(BaseModel):

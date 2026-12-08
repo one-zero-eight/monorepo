@@ -1,17 +1,15 @@
 import datetime as dtm
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
-from src.schedule_assistant.modules.bookings.client import BookingDTO
+from src.schedule_assistant.modules.bookings.client import BookingDTO, booking_as_dict
 from src.schedule_assistant.modules.bookings.match import (
     BookingCoverage,
+    BookingMatcher,
+    Conflict,
     auto_recurrence_fields,
-    booking_coverage,
-    detect_payload_conflicts,
-    extra_booking_candidate_key,
-    find_extra_auto_bookings,
     iter_payload_occurrences,
     parse_booking_datetime,
     strip_auto_booking_title_prefix,
@@ -27,8 +25,9 @@ from src.schedule_assistant.modules.bookings.schemas import (
     ReviewProgram,
     ReviewSlot,
 )
-from src.schedule_assistant.modules.issues.booking_match import booking_as_dict
+from src.schedule_assistant.modules.bookings.updates import UpdatePlan, plan_updates
 from src.schedule_assistant.modules.issues.booking_slots import BookableSlot
+from src.schedule_assistant.utcnow import utcnow
 
 _WEEKDAY_NAME_RU = (
     "Понедельник",
@@ -55,16 +54,17 @@ _EVERY_WEEKDAY_RU = {
 class ReviewedSlot:
     slot: BookableSlot
     review_kind: ReviewKind | None
-    partially_booked: bool
-    conflicts: list[tuple[dtm.datetime, dtm.datetime, list[dict[str, Any]]]] = field(default_factory=list)
-    coverage: BookingCoverage = field(default_factory=BookingCoverage)
+    coverage: BookingCoverage
+    conflicts: list[Conflict]
 
 
 @dataclass
 class ReviewIndex:
     slots: dict[str, ReviewedSlot]
-    extras: dict[str, dict[str, Any]]
     tree: BookingReview
+    updates: dict[str, UpdatePlan]
+    extras: dict[str, dict[str, Any]]
+    "Outlook data of each extra booking, by extra_id"
 
 
 def _format_clock(clock: str) -> str:
@@ -129,44 +129,29 @@ def _component_label(component_tag: str, audiences: tuple[str, ...]) -> str:
     return f"{component_tag} · {audience_text}" if audience_text else component_tag
 
 
-def classify_slot(
-    slot: BookableSlot,
-    *,
-    auto_bookings: list[dict[str, Any]],
-    existing_bookings: list[dict[str, Any]],
-) -> ReviewedSlot:
-    payload = slot.payload
-    coverage = booking_coverage(payload, auto_bookings, existing_bookings)
+def _review_kind(coverage: BookingCoverage, conflicts: list[Conflict]) -> ReviewKind:
+    if conflicts:
+        return ReviewKind.CONFLICT
+    if not coverage.matches:
+        return ReviewKind.READY
+    if not coverage.complete:
+        return ReviewKind.UNKNOWN
+    responses = {booking.get("room_response") for booking in coverage.bookings}
+    if responses == {"Accept"}:
+        return ReviewKind.BOOKED
+    if "Decline" in responses:
+        return ReviewKind.DECLINED
+    if responses <= {"Accept", "Tentative"}:
+        return ReviewKind.PENDING_APPROVAL
+    return ReviewKind.UNKNOWN
+
+
+def _review_slot(slot: BookableSlot, matcher: BookingMatcher) -> ReviewedSlot:
+    coverage = matcher.coverage(slot.payload)
     if not slot.bookable:
-        return ReviewedSlot(slot=slot, review_kind=None, partially_booked=False, coverage=coverage)
-    conflicts = detect_payload_conflicts(payload, existing_bookings, auto_bookings=auto_bookings)
-    responses = {str(booking.get("room_response") or "unknown").casefold() for booking in coverage.bookings}
-    if any(booking.get("cancellation_status") == "cancelling" for booking in coverage.bookings):
-        kind = ReviewKind.CANCELLING
-    elif conflicts:
-        kind = ReviewKind.CONFLICT
-    elif any(booking.get("room_presence") == "absent" for booking in coverage.bookings):
-        kind = ReviewKind.DECLINED if responses & {"declined", "decline"} else ReviewKind.UNKNOWN
-    elif coverage.uncertain or (coverage.bookings and coverage.missing):
-        kind = ReviewKind.UNKNOWN
-    elif coverage.bookings:
-        if responses <= {"accepted", "accept"}:
-            kind = ReviewKind.BOOKED
-        elif responses & {"declined", "decline"}:
-            kind = ReviewKind.DECLINED
-        elif responses <= {"accepted", "accept", "tentative"}:
-            kind = ReviewKind.PENDING_APPROVAL
-        else:
-            kind = ReviewKind.UNKNOWN
-    else:
-        kind = ReviewKind.READY
-    return ReviewedSlot(
-        slot=slot,
-        review_kind=kind,
-        partially_booked=bool(coverage.covered),
-        conflicts=conflicts,
-        coverage=coverage,
-    )
+        return ReviewedSlot(slot, None, coverage, [])
+    conflicts = matcher.conflicts(slot.payload, coverage)
+    return ReviewedSlot(slot, _review_kind(coverage, conflicts), coverage, conflicts)
 
 
 def _can_split(slot: BookableSlot) -> bool:
@@ -194,9 +179,7 @@ def _to_review_slot(reviewed: ReviewedSlot) -> ReviewSlot:
     start_time, end_time = _slot_times(payload)
     coverage = reviewed.coverage
     bookings = coverage.bookings
-    responses = {booking.get("room_response") or "unknown" for booking in bookings}
-    presences = {booking.get("room_presence") or "unknown" for booking in bookings}
-    checked = [booking["checked_at"] for booking in bookings if booking.get("checked_at")]
+    responses = {booking.get("room_response") or "Unknown" for booking in bookings}
     booking_ids = sorted(
         {str(booking["outlook_booking_id"]) for booking in bookings if booking.get("outlook_booking_id")}
     )
@@ -212,16 +195,10 @@ def _to_review_slot(reviewed: ReviewedSlot) -> ReviewSlot:
         disabled_reason=slot.disabled_reason,
         recurring=isinstance(payload.get("recurrence"), dict),
         review_kind=reviewed.review_kind,
-        partially_booked=reviewed.partially_booked,
-        can_split=_can_split(slot) and reviewed.review_kind == ReviewKind.CONFLICT,
+        partially_booked=slot.bookable and bool(coverage.covered),
+        can_split=_can_split(slot) and reviewed.review_kind == ReviewKind.CONFLICT and not coverage.matches,
         conflicts=_conflict_hits(reviewed),
-        room_response=next(iter(responses)) if len(responses) == 1 else "unknown",
-        room_presence="present" if presences == {"present"} else "absent" if presences == {"absent"} else "unknown",
-        checked_at=min(checked) if len(checked) == len(bookings) and checked else None,
-        message_body="\n\n".join(
-            dict.fromkeys(str(booking["message_body"]) for booking in bookings if booking.get("message_body"))
-        )
-        or None,
+        room_response=next(iter(responses)) if len(responses) == 1 else "Unknown",
         booking_ids=booking_ids,
         recurrence_start=dates[0] if dates and _can_split(slot) else None,
         recurrence_end=dates[-1] if dates and _can_split(slot) else None,
@@ -250,28 +227,31 @@ def _extra_label(booking: dict[str, Any]) -> str:
     return f"{title} · {when}"
 
 
-def _extra_id(booking: dict[str, Any], index: int) -> str:
-    return extra_booking_candidate_key(booking) or f"extra|{index}"
-
-
 def build_review_index(
     slots: list[BookableSlot],
     *,
     auto_bookings: list[BookingDTO],
     existing_bookings: list[BookingDTO],
+    now: dtm.datetime | None = None,
 ) -> ReviewIndex:
-    auto_dicts = [booking_as_dict(booking) for booking in auto_bookings]
-    existing_dicts = [booking_as_dict(booking) for booking in existing_bookings]
-    slot_payloads = [slot.payload for slot in slots]
+    matcher = BookingMatcher(map(booking_as_dict, auto_bookings), map(booking_as_dict, existing_bookings))
 
     reviewed_by_id: dict[str, ReviewedSlot] = {}
     grouped: dict[str, dict[str, dict[str, list[ReviewedSlot]]]] = defaultdict(
         lambda: defaultdict(lambda: defaultdict(list))
     )
     for slot in slots:
-        reviewed = classify_slot(slot, auto_bookings=auto_dicts, existing_bookings=existing_dicts)
+        reviewed = _review_slot(slot, matcher)
         reviewed_by_id[slot.slot_id] = reviewed
         grouped[slot.program_name or "Unknown program"][slot.meeting.course_name][slot.component_id].append(reviewed)
+
+    updates, ambiguous, protected = plan_updates(
+        slots, auto_bookings, {slot_id: row.coverage for slot_id, row in reviewed_by_id.items()}, now=now or utcnow()
+    )
+    for slot_id in ambiguous:
+        reviewed_by_id[slot_id].review_kind = ReviewKind.UNKNOWN
+    for plan in updates:
+        reviewed_by_id[plan.review.slot_id].review_kind = ReviewKind.UPDATE
 
     programs: list[ReviewProgram] = []
     for program_name in sorted(grouped, key=str.casefold):
@@ -290,32 +270,30 @@ def build_review_index(
             courses.append(ReviewCourse(course_id=course_name, name=course_name, components=components))
         programs.append(ReviewProgram(program_id=program_name, name=program_name, courses=courses))
 
-    extras: dict[str, dict[str, Any]] = {}
-    extra_models: list[ExtraAutoBooking] = []
-    for index, booking in enumerate(
-        find_extra_auto_bookings(auto_dicts, slot_payloads, existing_bookings=existing_dicts)
-    ):
-        extra_id = _extra_id(booking, index)
-        retained = set().union(*(booking_coverage(payload, [booking]).covered for payload in slot_payloads))
-        extras[extra_id] = {**booking, "can_cancel": bool(booking.get("can_cancel")) and not retained}
-        extra_models.append(
-            ExtraAutoBooking(
-                extra_id=extra_id,
-                label=_extra_label(booking)
-                + (" · Требуется проверка лишних повторений; не отменять всю серию" if retained else ""),
-                room_id=str(booking.get("room_id") or ""),
-                start=parse_booking_datetime(str(booking["start"])),
-                end=parse_booking_datetime(str(booking["end"])),
-                title=str(booking.get("title") or ""),
-                outlook_booking_id=booking.get("outlook_booking_id"),
-                outlook_entry_id=booking.get("outlook_entry_id"),
-            )
+    extra_bookings = {
+        extra_id: (booking, can_cancel)
+        for extra_id, booking, can_cancel in matcher.extra_bookings(row.coverage for row in reviewed_by_id.values())
+        if booking.get("outlook_booking_id") not in protected
+    }
+    extras = [
+        ExtraAutoBooking(
+            extra_id=extra_id,
+            label=_extra_label(booking),
+            room_id=str(booking.get("room_id") or ""),
+            start=parse_booking_datetime(str(booking["start"])),
+            end=parse_booking_datetime(str(booking["end"])),
+            title=str(booking.get("title") or ""),
+            outlook_booking_id=booking.get("outlook_booking_id"),
+            room_response=booking.get("room_response"),
+            can_cancel=can_cancel,
         )
-
+        for extra_id, (booking, can_cancel) in extra_bookings.items()
+    ]
     return ReviewIndex(
         slots=reviewed_by_id,
-        extras=extras,
-        tree=BookingReview(programs=programs, extra_auto_bookings=extra_models),
+        tree=BookingReview(programs=programs, extra_auto_bookings=extras, updates=[plan.review for plan in updates]),
+        updates={plan.review.update_id: plan for plan in updates},
+        extras={extra_id: booking for extra_id, (booking, _) in extra_bookings.items()},
     )
 
 
@@ -361,19 +339,9 @@ def collect_booking_payloads(
     payloads: list[dict[str, Any]] = []
     for slot_id in slot_ids:
         reviewed = index.slots.get(slot_id)
-        if reviewed is None or not reviewed.slot.bookable:
+        if reviewed is None or reviewed.review_kind not in {ReviewKind.READY, ReviewKind.CONFLICT}:
             continue
-        if (
-            reviewed.review_kind
-            in {
-                ReviewKind.BOOKED,
-                ReviewKind.PENDING_APPROVAL,
-                ReviewKind.UNKNOWN,
-                ReviewKind.DECLINED,
-                ReviewKind.CANCELLING,
-            }
-            or reviewed.partially_booked
-        ):
+        if reviewed.coverage.matches:
             continue
         mode = str(conflict_modes.get(slot_id, ConflictMode.SKIP))
         if reviewed.review_kind == ReviewKind.CONFLICT:

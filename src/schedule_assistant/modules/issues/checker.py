@@ -1,16 +1,11 @@
 import datetime as dtm
 from collections import defaultdict
-from dataclasses import dataclass
-from typing import Any, Literal, overload
+from typing import Literal, overload
 
 from src.logging_ import logger
-from src.schedule_assistant.modules.bookings.client import BookingDTO, booking_client
-from src.schedule_assistant.modules.issues.booking_match import (
-    booking_as_dict,
-    detect_payload_conflicts,
-    slot_has_matching_booking,
-)
-from src.schedule_assistant.modules.issues.booking_slots import build_bookable_slots
+from src.schedule_assistant.modules.bookings.client import BookingDTO, booking_as_dict, booking_client
+from src.schedule_assistant.modules.bookings.match import BookingMatcher
+from src.schedule_assistant.modules.issues.booking_slots import BookableSlot, build_bookable_slots
 from src.schedule_assistant.modules.issues.booking_window import resolve_booking_fetch_window
 from src.schedule_assistant.modules.issues.issue_text import attach_issue_text
 from src.schedule_assistant.modules.issues.meetings import meeting_instructor_ids
@@ -31,16 +26,6 @@ from src.schedule_assistant.modules.schedule_config.schemas import CoursesConfig
 from src.schedule_assistant.utcnow import utcnow
 
 from .graph import UndirectedGraph
-
-
-@dataclass(frozen=True)
-class BookingSnapshot:
-    auto_bookings: tuple[dict[str, Any], ...]
-    existing_bookings: tuple[BookingDTO, ...]
-
-    @property
-    def existing_dicts(self) -> list[dict[str, Any]]:
-        return [booking_as_dict(booking) for booking in self.existing_bookings]
 
 
 class IssueChecker:
@@ -435,30 +420,16 @@ class IssueChecker:
         start_date: dtm.date,
         end_date: dtm.date,
         now: dtm.datetime | None = None,
-    ) -> BookingSnapshot:
+    ) -> BookingMatcher:
         window = resolve_booking_fetch_window(start_date, end_date, now=now)
         if window is None:
-            return BookingSnapshot(auto_bookings=(), existing_bookings=())
-        min_needed_time, max_needed_time = window
+            return BookingMatcher([])
+        start, end = window
+        room_bookings = await booking_client.get_all_bookings(start=start, end=end)
+        auto_bookings = await booking_client.get_auto_bookings(start=start, end=end)
+        return BookingMatcher(map(booking_as_dict, auto_bookings), map(booking_as_dict, room_bookings))
 
-        existing_bookings = await booking_client.get_all_bookings(
-            start=min_needed_time,
-            end=max_needed_time,
-        )
-        auto_bookings = [
-            booking_as_dict(booking)
-            for booking in await booking_client.get_auto_bookings(
-                start=min_needed_time,
-                end=max_needed_time,
-            )
-        ]
-
-        return BookingSnapshot(
-            auto_bookings=tuple(auto_bookings),
-            existing_bookings=tuple(existing_bookings),
-        )
-
-    def _bookable_slots(self) -> list:
+    def _bookable_slots(self) -> list[BookableSlot]:
         return build_bookable_slots(
             self.courses,
             self.sections,
@@ -466,17 +437,13 @@ class IssueChecker:
             self.valid_room_ids,
         )
 
-    def check_for_unbooked_issue(self, *, bookings: BookingSnapshot) -> list[UnbookedIssue]:
+    def check_for_unbooked_issue(self, *, bookings: BookingMatcher) -> list[UnbookedIssue]:
         issues: list[UnbookedIssue] = []
 
         for slot in self._bookable_slots():
             if not slot.bookable:
                 continue
-            if slot_has_matching_booking(
-                slot.payload,
-                auto_bookings=list(bookings.auto_bookings),
-                existing_bookings=bookings.existing_dicts,
-            ):
+            if bookings.coverage(slot.payload).complete:
                 continue
             issue = UnbookedIssue(
                 issue_type=IssueTypeEnum.UNBOOKED,
@@ -487,8 +454,9 @@ class IssueChecker:
 
         return issues
 
-    def check_for_outlook_issue(self, *, bookings: BookingSnapshot) -> list[OutlookIssue]:
-        existing_bookings = list(bookings.existing_bookings)
+    def check_for_outlook_issue(self, *, bookings: BookingMatcher) -> list[OutlookIssue]:
+        now = utcnow()
+        booking_dtos: dict[int, BookingDTO] = {}
         results = defaultdict(
             lambda: OutlookIssue(
                 issue_type=IssueTypeEnum.OUTLOOK,
@@ -501,15 +469,18 @@ class IssueChecker:
         for slot in self._bookable_slots():
             if not slot.bookable:
                 continue
-            for _start, _end, conflicts in detect_payload_conflicts(slot.payload, existing_bookings):
-                future_conflicts = [booking for booking in conflicts if booking.end_time >= utcnow()]
-                if not future_conflicts:
-                    continue
-                for booking in future_conflicts:
-                    normalized_title = booking.title.lower().strip()
-                    results[normalized_title].outlook_event_title = booking.title.strip()
-                    results[normalized_title].meetings.append(slot.meeting)
-                    results[normalized_title].outlook_info.append(booking)
+            coverage = bookings.coverage(slot.payload)
+            for _, _, conflicts in bookings.conflicts(slot.payload, coverage, after=now):
+                for data in conflicts:
+                    key = id(data)
+                    if key not in booking_dtos:
+                        booking_dtos[key] = BookingDTO.model_validate(data)
+                    booking = booking_dtos[key]
+                    title = booking.title.strip()
+                    issue = results[title.lower()]
+                    issue.outlook_event_title = title
+                    issue.meetings.append(slot.meeting)
+                    issue.outlook_info.append(booking)
 
         for outlook_issue in results.values():
             visited_meetings: set[int] = set()
@@ -576,7 +547,7 @@ class IssueChecker:
             student_issues = self.check_for_student_issue(meetings, count_touching=count_touching_student)
             logger.info(f"Found {len(student_issues)} student issues")
             issues.extend(student_issues)
-        booking_snapshot: BookingSnapshot | None = None
+        booking_snapshot: BookingMatcher | None = None
         if check_unbooked or check_outlook:
             booking_snapshot = await self._load_booking_snapshot(start_date=start_date, end_date=end_date)
         if check_unbooked and booking_snapshot is not None:

@@ -1,64 +1,41 @@
-import asyncio
 import datetime as dtm
-from collections.abc import Coroutine
-from typing import Any, Literal
+import uuid
+from collections.abc import Iterable
 
 import httpx
 from fastapi import HTTPException, status
 
 from src.clients.room_booking import ApiError, ResponseValidationError, TransportError
-from src.logging_ import logger
-from src.schedule_assistant.modules.bookings.client import BmpStreamEventKind, booking_client
-from src.schedule_assistant.modules.bookings.match import iter_booking_occurrences, iter_payload_occurrences
+from src.schedule_assistant.modules.bookings import jobs
+from src.schedule_assistant.modules.bookings.client import booking_as_dict, booking_client
+from src.schedule_assistant.modules.bookings.match import (
+    MSK,
+    Occurrence,
+    iter_booking_occurrences,
+    same_booking_identity,
+    strip_auto_booking_title_prefix,
+)
 from src.schedule_assistant.modules.bookings.review import ReviewIndex, build_review_index, collect_booking_payloads
 from src.schedule_assistant.modules.bookings.schemas import (
-    BatchBookRequest,
-    BookingEvidence,
-    BookingOutcome,
+    BookingJob,
+    BookingJobItem,
     BookingReview,
-    BookingTask,
-    BookingTaskItem,
-    BookingTaskItemStatus,
-    BookingTaskKind,
-    BookingTaskStatus,
-    CancelBookingRequest,
-    CancelExtraRequest,
+    BookJobRequest,
+    CancelJobRequest,
+    JobKind,
     ReviewKind,
+    RoomWindow,
+    UpdateJobRequest,
 )
-from src.schedule_assistant.modules.bookings.tasks import (
-    ReservationConflictError,
-    book_result_from_items,
-    cancel_result_from_items,
-    create_task,
-    get_operation,
-    get_task,
-    list_operations,
-    list_tasks,
-    payload_key,
-    save_task,
-    task_lock,
-)
+from src.schedule_assistant.modules.bookings.updates import UpdatePlan
 from src.schedule_assistant.modules.issues.booking_slots import build_bookable_slots
-from src.schedule_assistant.modules.issues.booking_window import resolve_booking_fetch_window
+from src.schedule_assistant.modules.issues.booking_window import BOOKING_FETCH_MAX_DAYS, resolve_booking_fetch_window
 from src.schedule_assistant.modules.schedule_config.repository import ScheduleConfigRepository
 from src.schedule_assistant.modules.schedule_config.schemas import TermConfig
+from src.schedule_assistant.modules.schedule_config.semester_windows import union_semester_window
 from src.schedule_assistant.utcnow import utcnow
 
-TASK_TIMEOUT_SECONDS = 3600
-_background_tasks: set[asyncio.Task[None]] = set()
-
-
-def _spawn(coro: Coroutine[Any, Any, None]) -> None:
-    task = asyncio.create_task(coro)
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
-
-
-async def stop_background_tasks() -> None:
-    tasks = list(_background_tasks)
-    for task in tasks:
-        task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+ROOM_BOOKING_ERRORS = (httpx.HTTPError, ApiError, TransportError, ResponseValidationError)
 
 
 def _require_term(config: ScheduleConfigRepository) -> TermConfig:
@@ -69,528 +46,240 @@ def _require_term(config: ScheduleConfigRepository) -> TermConfig:
 
 
 def _booking_window(term: TermConfig) -> tuple[dtm.datetime, dtm.datetime] | None:
-    from src.schedule_assistant.modules.schedule_config.semester_windows import union_semester_window
-
     window = union_semester_window(term)
     return resolve_booking_fetch_window(window.start_date, window.end_date)
 
 
-async def _load_review_index(config: ScheduleConfigRepository) -> ReviewIndex:
-    term = _require_term(config)
-    sections = config.get_sections()
-    courses = config.get_courses()
-    config_rooms = config.get_rooms()
-    try:
-        rooms = await booking_client.get_rooms()
-        known_room_ids = {room.id for room in config_rooms.rooms} | {room.id for room in rooms}
-        slots = build_bookable_slots(courses, sections, term, known_room_ids)
-        window = _booking_window(term)
-        if window is None:
-            index = build_review_index(slots, auto_bookings=[], existing_bookings=[])
-            for reviewed in index.slots.values():
-                reviewed.review_kind = ReviewKind.UNKNOWN
-            for program in index.tree.programs:
-                for course in program.courses:
-                    for component in course.components:
-                        for slot in component.slots:
-                            slot.review_kind = ReviewKind.UNKNOWN
-                            slot.bookable = False
-                            slot.disabled_reason = "Outside the checked booking window"
-            return index
-        start, end = window
-        existing_bookings = await booking_client.get_all_bookings(start, end)
-        auto_bookings = await booking_client.get_auto_bookings(start, end)
-    except (httpx.HTTPError, ApiError, TransportError, ResponseValidationError) as error:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to load booking evidence: {error}"
-        ) from error
-    index = build_review_index(slots, auto_bookings=auto_bookings, existing_bookings=existing_bookings)
-    for extra in index.tree.extra_auto_bookings:
-        evidence = BookingEvidence.model_validate(index.extras[extra.extra_id])
-        for field in BookingEvidence.model_fields:
-            setattr(extra, field, getattr(evidence, field))
-        extra.can_cancel = bool(evidence.can_cancel and extra.outlook_booking_id and extra.organizer_mailbox)
-    _overlay_operations(index)
-    return index
-
-
-def _overlay_operations(index: ReviewIndex) -> None:
-    """A missing calendar entry must not erase a durable pending/uncertain intent."""
-    by_slot: dict[str, list[BookingTaskItem]] = {}
-    operations = [item for item in list_operations() if item.cancellation_scope is None]
-    for operation in operations:
-        reserved_occurrences = list(iter_payload_occurrences(operation.payload))
-        for slot_id, reviewed in index.slots.items():
-            own_slot = slot_id in operation.slot_ids
-            overlaps = operation.room_id == reviewed.slot.payload.get("room_id") and any(
-                start < reserved_end and reserved_start < end
-                for start, end in iter_payload_occurrences(reviewed.slot.payload)
-                for reserved_start, reserved_end in reserved_occurrences
-            )
-            if own_slot or overlaps:
-                by_slot.setdefault(slot_id, []).append(operation)
+def _mark_outside_window(index: ReviewIndex) -> None:
+    for reviewed in index.slots.values():
+        if reviewed.review_kind != ReviewKind.UPDATE:
+            reviewed.review_kind = ReviewKind.UNKNOWN
     for program in index.tree.programs:
         for course in program.courses:
             for component in course.components:
                 for slot in component.slots:
-                    operations = by_slot.get(slot.slot_id, [])
-                    if not operations:
-                        continue
-                    outcomes = {item.outcome for item in operations}
-                    if BookingOutcome.CANCEL_REQUESTED in outcomes:
-                        kind = ReviewKind.CANCELLING
-                    elif BookingOutcome.UNKNOWN in outcomes or BookingOutcome.SUBMITTED in outcomes:
-                        kind = ReviewKind.UNKNOWN
-                    elif BookingOutcome.DECLINED in outcomes:
-                        kind = ReviewKind.DECLINED
-                    elif BookingOutcome.PENDING_APPROVAL in outcomes:
-                        kind = ReviewKind.PENDING_APPROVAL
-                    else:
-                        # Only review's full occurrence coverage can establish BOOKED.
-                        kind = slot.review_kind if slot.review_kind == ReviewKind.BOOKED else ReviewKind.UNKNOWN
-                    slot.review_kind = kind
-                    index.slots[slot.slot_id].review_kind = kind
-                    item = max(operations, key=lambda item: item.checked_at or dtm.datetime.min.replace(tzinfo=dtm.UTC))
-                    slot.room_response = item.room_response or "Unknown"
-                    slot.room_presence = item.room_presence
-                    slot.checked_at = item.checked_at
-                    slot.message_body = item.message_body
-                    slot.booking_ids = list(
-                        dict.fromkeys(
-                            [
-                                *slot.booking_ids,
-                                *[item.outlook_booking_id for item in operations if item.outlook_booking_id],
-                            ]
-                        )
-                    )
-                    slot.can_cancel = any(item.can_cancel for item in operations)
+                    if slot.review_kind != ReviewKind.UPDATE:
+                        slot.review_kind = ReviewKind.UNKNOWN
+                        slot.bookable = False
+                        slot.disabled_reason = "Outside the checked booking window"
+
+
+async def _load_review_index(config: ScheduleConfigRepository) -> ReviewIndex:
+    term = _require_term(config)
+    try:
+        rooms = await booking_client.get_rooms()
+        known_room_ids = {room.id for room in config.get_rooms().rooms} | {room.id for room in rooms}
+        slots = build_bookable_slots(config.get_courses(), config.get_sections(), term, known_room_ids)
+        window = _booking_window(term)
+        semester = union_semester_window(term)
+        auto_start = window[0] if window else dtm.datetime.combine(semester.start_date, dtm.time.min, tzinfo=MSK)
+        auto_end = dtm.datetime.combine(semester.end_date, dtm.time.max, tzinfo=MSK)
+        existing_bookings = await booking_client.get_all_bookings(*window) if window else []
+        auto_bookings = await booking_client.get_auto_bookings(auto_start, auto_end)
+    except ROOM_BOOKING_ERRORS as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to load bookings from room-booking: {error}"
+        ) from error
+    index = build_review_index(slots, auto_bookings=auto_bookings, existing_bookings=existing_bookings)
+    if window is None:
+        _mark_outside_window(index)
+    return index
 
 
 async def get_booking_review(config: ScheduleConfigRepository) -> BookingReview:
     return (await _load_review_index(config)).tree
 
 
-def get_booking_task(task_id: str) -> BookingTask:
-    task = get_task(task_id)
-    if task is None:
-        raise HTTPException(status_code=404, detail="Booking task not found")
-    return task
+def _job_running(job_id: str) -> HTTPException:
+    return HTTPException(
+        status_code=409, detail=f"Booking job {job_id} is still running; stop it or wait for it to end"
+    )
 
 
-def _reserve(kind: BookingTaskKind, items: list[BookingTaskItem]) -> tuple[BookingTask, bool]:
+def _begin_review() -> jobs.JobHead:
+    """Pin the booking history before reading Outlook so a concurrent job can't stale this review."""
+    head = jobs.review_head()
+    if head.running and head.job_id is not None:
+        raise _job_running(head.job_id)
+    return head
+
+
+def _vacated(room_id: str, times: Iterable[Occurrence]) -> list[RoomWindow]:
+    """Future room times that a change frees; the job checks later that the room has applied it."""
+    now = utcnow()
+    return [RoomWindow(room_id=room_id, start=start, end=end) for start, end in sorted(times) if start >= now]
+
+
+def _create(job_id: str, kind: JobKind, items: list[BookingJobItem], created_by: str, head: jobs.JobHead) -> BookingJob:
+    if not items:
+        raise HTTPException(status_code=400, detail="Nothing to send: every selected slot is booked or skipped")
     try:
-        return create_task(kind=kind, items=items), True
-    except ReservationConflictError as error:
-        if len(error.task_ids) == 1:
-            existing = get_booking_task(error.task_ids[0])
-            if {payload_key(item.payload) for item in existing.items} == {payload_key(item.payload) for item in items}:
-                return existing, False
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "message": "Some bookings already have reserved operations; reconcile them before retrying",
-                "task_ids": error.task_ids,
-            },
-        ) from error
+        return jobs.create_job(job_id, kind, items, created_by, expected_head=head)
+    except jobs.JobRunningError as error:
+        raise _job_running(error.job_id) from error
+    except jobs.BookingReviewOutdatedError as error:
+        raise HTTPException(409, "Another job started while reading Outlook. Refresh the booking review.") from error
 
 
-async def start_batch_book(config: ScheduleConfigRepository, request: BatchBookRequest) -> BookingTask:
-    # Recover the server-side task even when review now blocks the pending slots.
-    owners = {
-        owner
-        for item in list_operations()
-        if item.operation_id and set(item.slot_ids) & set(request.slot_ids)
-        if (operation := get_operation(item.operation_id)) is not None
-        for owner in [operation[1]]
-    }
-    if owners:
-        if len(owners) == 1:
-            existing = get_booking_task(next(iter(owners)))
-            if {slot_id for item in existing.items for slot_id in item.slot_ids} == set(request.slot_ids):
-                return existing
-        raise HTTPException(
-            status_code=409, detail={"message": "Slots already have booking operations", "task_ids": sorted(owners)}
-        )
+async def start_book_job(config: ScheduleConfigRepository, request: BookJobRequest, created_by: str) -> BookingJob:
+    head = _begin_review()
     index = await _load_review_index(config)
-    items: list[BookingTaskItem] = []
-    seen: set[str] = set()
+    job_id = uuid.uuid4().hex
+    items: list[BookingJobItem] = []
     for slot_id in dict.fromkeys(request.slot_ids):
-        reviewed = index.slots.get(slot_id)
-        if reviewed is None:
-            raise HTTPException(status_code=404, detail="Unknown booking slot")
-        if reviewed.review_kind not in {ReviewKind.READY, ReviewKind.CONFLICT}:
-            raise HTTPException(
-                status_code=409, detail="Slot has an existing or uncertain booking; reconcile before sending"
-            )
+        if slot_id not in index.slots:
+            raise HTTPException(status_code=404, detail=f"Unknown booking slot {slot_id}")
         for payload in collect_booking_payloads(index, [slot_id], request.conflict_modes):
-            key = payload_key(payload)
-            if key in seen:
-                continue
-            seen.add(key)
+            operation_id = f"sa.{job_id}.{len(items)}"
             items.append(
-                BookingTaskItem(
-                    index=str(len(items)),
-                    title=payload.get("title"),
-                    status=BookingTaskItemStatus.PENDING,
-                    payload=payload,
-                    slot_ids=[slot_id],
-                    room_id=payload.get("room_id"),
+                BookingJobItem(
+                    index=len(items),
+                    title=str(payload["title"]),
+                    room_id=payload["room_id"],
+                    start=dtm.datetime.fromisoformat(payload["start"]),
+                    end=dtm.datetime.fromisoformat(payload["end"]),
+                    recurring=payload.get("recurrence") is not None,
+                    request={**payload, "operation_id": operation_id},
                 )
             )
-    task, created = _reserve(BookingTaskKind.BOOK, items)
-    if created:
-        _spawn(_run_task(task.task_id))
-    return task
+    return _create(job_id, JobKind.BOOK, items, created_by, head)
 
 
-def _record(item: BookingTaskItem, outcome: BookingOutcome, *, action: str) -> None:
-    item.outcome = outcome
-    item.history.append(
-        {
-            "at": utcnow().isoformat(),
-            "action": action,
-            "outcome": outcome,
-            **{
-                key: getattr(item, key).isoformat()
-                if isinstance(getattr(item, key), dtm.datetime)
-                else getattr(item, key)
-                for key in BookingEvidence.model_fields
-            },
-        }
-    )
-
-
-def _apply_evidence(item: BookingTaskItem, evidence: BookingEvidence, *, cancelling: bool = False) -> None:
-    # Evidence from older reads must not overwrite a later room decision.
-    if evidence.checked_at and item.checked_at and evidence.checked_at < item.checked_at:
-        return
-    for field in evidence.model_fields_set:
-        if field in BookingEvidence.model_fields and field != "operation_id":
-            value = getattr(evidence, field)
-            if value is not None or field == "message_body":
-                setattr(item, field, value)
-    item.can_cancel = bool(item.outlook_booking_id and item.organizer_mailbox)
-    if cancelling:
-        outcome = BookingOutcome.CANCEL_REQUESTED
-        if evidence.checked_at and evidence.room_presence == "absent" and evidence.organizer_presence == "absent":
-            outcome = BookingOutcome.CANCELLED
-            item.can_cancel = False
-    else:
-        outcome = {
-            "Accept": BookingOutcome.ACCEPTED,
-            "Tentative": BookingOutcome.PENDING_APPROVAL,
-            "Decline": BookingOutcome.DECLINED,
-        }.get(item.room_response or "Unknown", BookingOutcome.UNKNOWN)
-    _record(item, outcome, action="evidence")
-
-
-def _complete(task: BookingTask) -> None:
-    task.done = sum(item.status in {BookingTaskItemStatus.OK, BookingTaskItemStatus.ERROR} for item in task.items)
-    task.status = BookingTaskStatus.DONE
-    if task.kind == BookingTaskKind.BOOK:
-        task.book = book_result_from_items(task.items)
-    else:
-        task.cancel = cancel_result_from_items(task.items)
-    save_task(task)
-
-
-async def _reconcile(task: BookingTask) -> None:
-    if not task.items:
-        _complete(task)
-        return
-    entries = [
-        {
-            "operation_id": item.payload.get("operation_id"),
-            "outlook_booking_id": item.outlook_booking_id,
-            "uid": item.uid,
-            "room_id": item.room_id,
-            "organizer_mailbox": item.organizer_mailbox,
-            "scope": item.cancellation_scope or "series",
-            "start": item.payload.get("start"),
-            "end": item.payload.get("end"),
-        }
-        for item in task.items
-    ]
-    try:
-        evidence_list = await booking_client.reconcile_auto_bookings(entries)
-        by_operation = {evidence.operation_id: evidence for evidence in evidence_list if evidence.operation_id}
-        for item in task.items:
-            if task.kind == BookingTaskKind.BOOK and item.outcome in {
-                BookingOutcome.CANCEL_REQUESTED,
-                BookingOutcome.CANCELLED,
-            }:
-                continue
-            evidence = by_operation.get(item.payload.get("operation_id") or "")
-            if evidence is None and not item.payload.get("operation_id"):
-                matches = [
-                    candidate
-                    for candidate in evidence_list
-                    if candidate.room_id == item.room_id
-                    and (
-                        (item.uid is not None and candidate.uid == item.uid)
-                        or (
-                            item.outlook_booking_id is not None
-                            and candidate.outlook_booking_id == item.outlook_booking_id
-                        )
-                    )
-                ]
-                evidence = matches[0] if len(matches) == 1 else None
-            if evidence is None:
-                item.error = item.error or "No correlated reconciliation evidence"
-                if item.outcome in {BookingOutcome.UNKNOWN, BookingOutcome.SUBMITTED}:
-                    _record(item, BookingOutcome.UNKNOWN, action="reconcile_missing")
-            else:
-                _apply_evidence(item, evidence, cancelling=task.kind == BookingTaskKind.CANCEL)
-                item.error = None
-            if item.status in {BookingTaskItemStatus.PENDING, BookingTaskItemStatus.SENT}:
-                item.status = (
-                    BookingTaskItemStatus.ERROR if item.outcome == BookingOutcome.UNKNOWN else BookingTaskItemStatus.OK
-                )
-    except (httpx.HTTPError, ApiError, TransportError, ResponseValidationError, ValueError) as error:
-        for item in task.items:
-            item.error = str(error)
-            if item.status in {BookingTaskItemStatus.PENDING, BookingTaskItemStatus.SENT}:
-                item.status = BookingTaskItemStatus.ERROR
-            # A failed read cannot prove absence or revoke a known room response.
-            if item.outcome == BookingOutcome.SUBMITTED:
-                _record(item, BookingOutcome.UNKNOWN, action="reconcile_failed")
-    _complete(task)
-
-
-async def reconcile_booking_task(task_id: str) -> BookingTask:
-    with task_lock(task_id) as acquired:
-        task = get_booking_task(task_id)
-        if acquired:
-            await _reconcile(task)
-    return get_booking_task(task_id)
-
-
-async def recover_pending_tasks() -> None:
-    # Bounded startup pass; older tasks remain available for explicit reconciliation.
-    for task in list_tasks(limit=100):
-        if task.status in {BookingTaskStatus.QUEUED, BookingTaskStatus.RUNNING} or any(
-            item.outcome
-            in {
-                BookingOutcome.UNKNOWN,
-                BookingOutcome.SUBMITTED,
-                BookingOutcome.PENDING_APPROVAL,
-                BookingOutcome.CANCEL_REQUESTED,
-            }
-            for item in task.items
-        ):
-            try:
-                await reconcile_booking_task(task.task_id)
-            except Exception:  # noqa: BLE001 — isolate recovery failures between durable tasks
-                logger.exception("Booking recovery failed for task %s", task.task_id)
-
-
-def start_recovery() -> None:
-    _spawn(recover_pending_tasks())
-
-
-async def _run_task(task_id: str) -> None:
-    with task_lock(task_id) as acquired:
-        if not acquired:
-            return
-        task = get_booking_task(task_id)
-        if task.status != BookingTaskStatus.QUEUED:
-            return
-        task.status = BookingTaskStatus.RUNNING
-        # Commit uncertainty before the network boundary, even if process dies before SENT.
-        for item in task.items:
-            _record(
-                item,
-                BookingOutcome.SUBMITTED if task.kind == BookingTaskKind.BOOK else BookingOutcome.CANCEL_REQUESTED,
-                action="dispatch_started",
-            )
-        save_task(task)
-        try:
-            async with asyncio.timeout(TASK_TIMEOUT_SECONDS):
-                if task.kind == BookingTaskKind.BOOK:
-                    await _book_task_body(task)
-                else:
-                    await _cancel_task_body(task)
-        except Exception as error:  # noqa: BLE001 — preserve unknown outcomes for every transport failure
-            logger.warning("Booking task transport failed: %s", error)
-            task.error = str(error)
-            for item in task.items:
-                if item.status in {BookingTaskItemStatus.PENDING, BookingTaskItemStatus.SENT}:
-                    item.status = BookingTaskItemStatus.ERROR
-                    item.error = str(error)
-                    if task.kind == BookingTaskKind.BOOK:
-                        _record(item, BookingOutcome.UNKNOWN, action="transport_failed")
-            save_task(task)
-            await _reconcile(task)
-        else:
-            _complete(task)
-
-
-async def _book_task_body(task: BookingTask) -> None:
-    if not task.items:
-        return
-    by_index = {item.index: item for item in task.items}
-    async for event in booking_client.stream_auto_bookings_batch([item.payload for item in task.items]):
-        if event.event == BmpStreamEventKind.PING:
-            continue
-        if event.event == BmpStreamEventKind.SENT:
-            for event_index in event.indexes or ([event.index] if event.index is not None else []):
-                item = by_index.get(event_index)
-                if item is not None:
-                    item.status = BookingTaskItemStatus.SENT
-            evidence_entries = event.items or ([event.booking] if event.booking else [event])
-            for evidence in evidence_entries:
-                item = next((item for item in task.items if evidence.operation_id == item.operation_id), None)
-                if item is not None:
-                    _apply_evidence(item, evidence)
-            task.sent = sum(item.status != BookingTaskItemStatus.PENDING for item in task.items)
-        elif event.event == BmpStreamEventKind.ITEM and event.index is not None:
-            item = by_index.get(event.index)
-            if item is not None:
-                evidence = event.booking or event
-                if evidence.operation_id and evidence.operation_id != item.operation_id:
-                    raise ValueError("BMP returned mismatched operation identity")
-                _apply_evidence(item, evidence)
-                item.status = BookingTaskItemStatus(event.status or "error")
-                item.error = event.error
-                task.current = item.title
-        elif event.event == BmpStreamEventKind.DONE:
-            break
-        save_task(task)
-    if any(item.status in {BookingTaskItemStatus.PENDING, BookingTaskItemStatus.SENT} for item in task.items):
-        await _reconcile(task)
-
-
-def _cancel_item(
-    source: BookingTaskItem, *, index: str, scope: Literal["series", "occurrence"], occurrence_date: dtm.date | None
-) -> BookingTaskItem:
-    if not source.outlook_booking_id or not source.organizer_mailbox:
-        raise HTTPException(status_code=409, detail="Cancellation requires a verified manageable organizer identity")
-    if scope == "occurrence" and occurrence_date is None:
-        raise HTTPException(status_code=422, detail="occurrence_date is required for occurrence cancellation")
-    payload = {
-        "operation_id": source.operation_id,
-        "uid": source.uid,
-        "organizer_mailbox": source.organizer_mailbox,
-        "outlook_booking_id": source.outlook_booking_id,
-        "room_id": source.room_id,
-        "start": source.payload.get("start"),
-        "end": source.payload.get("end"),
-        "title": source.title,
-        "scope": scope,
-        "occurrence_date": occurrence_date.isoformat() if occurrence_date else None,
-    }
-    if scope == "occurrence":
-        occurrences = (
-            iter_payload_occurrences(source.payload)
-            if isinstance(source.payload.get("recurrence"), dict)
-            else iter_booking_occurrences(source.payload)
-        )
-        matching = [(start, end) for start, end in occurrences if start.date() == occurrence_date]
-        if len(matching) != 1:
-            raise HTTPException(status_code=409, detail="Occurrence is not uniquely identified by the saved booking")
-        start, end = matching[0]
-        payload["start"], payload["end"] = start.isoformat(), end.isoformat()
-    return BookingTaskItem(
-        **{key: getattr(source, key) for key in BookingEvidence.model_fields},
-        index=index,
-        title=source.title,
-        status=BookingTaskItemStatus.PENDING,
-        outcome=BookingOutcome.CANCEL_REQUESTED,
-        payload=payload,
-        cancellation_scope=scope,
-        occurrence_date=occurrence_date,
-        source_operation_id=source.operation_id,
-    )
-
-
-async def start_cancel_booking(config: ScheduleConfigRepository, request: CancelBookingRequest) -> BookingTask:
-    items = []
-    for operation_id in dict.fromkeys(request.operation_ids):
-        operation = get_operation(operation_id)
-        if operation is None or operation[0].cancellation_scope is not None:
-            raise HTTPException(status_code=404, detail="Booking operation not found")
-        items.append(
-            _cancel_item(operation[0], index=operation_id, scope=request.scope, occurrence_date=request.occurrence_date)
-        )
-    if request.booking_ids:
-        window = _booking_window(_require_term(config))
-        if window is None:
-            raise HTTPException(status_code=409, detail="No checked booking window")
-        try:
-            bookings = await booking_client.get_auto_bookings(*window)
-        except (httpx.HTTPError, ApiError, TransportError, ResponseValidationError) as error:
-            raise HTTPException(status_code=502, detail="Unable to verify organizer bookings") from error
-        known = {booking.outlook_booking_id: booking for booking in bookings if booking.outlook_booking_id}
-        for booking_id in dict.fromkeys(request.booking_ids):
-            if any(item.outlook_booking_id == booking_id for item in items):
-                continue
-            persisted = next(
-                (
-                    item
-                    for item in list_operations()
-                    if item.outlook_booking_id == booking_id and item.cancellation_scope is None
-                ),
-                None,
-            )
-            if persisted is not None:
-                source = persisted
-            else:
-                booking = known.get(booking_id)
-                if booking is None:
-                    raise HTTPException(status_code=404, detail="Manageable Auto booking not found")
-                payload = booking.model_dump(mode="json")
-                payload["start"], payload["end"] = payload.pop("start_time"), payload.pop("end_time")
-                source = BookingTaskItem(
-                    **BookingEvidence.model_validate(payload).model_dump(),
-                    index=booking_id,
-                    title=booking.title,
-                    status=BookingTaskItemStatus.OK,
-                    payload=payload,
-                )
-            items.append(
-                _cancel_item(source, index=booking_id, scope=request.scope, occurrence_date=request.occurrence_date)
-            )
-    task, created = _reserve(BookingTaskKind.CANCEL, items)
-    if created:
-        _spawn(_run_task(task.task_id))
-    return task
-
-
-async def start_cancel_extra(config: ScheduleConfigRepository, request: CancelExtraRequest) -> BookingTask:
+async def start_cancel_job(config: ScheduleConfigRepository, request: CancelJobRequest, created_by: str) -> BookingJob:
+    """Only extras that review allows to cancel: cancelling a series removes all its dates."""
+    head = _begin_review()
     index = await _load_review_index(config)
-    items = []
+    extras = {extra.extra_id: extra for extra in index.tree.extra_auto_bookings}
+    items: list[BookingJobItem] = []
     for extra_id in dict.fromkeys(request.extra_ids):
-        booking = index.extras.get(extra_id)
-        if booking is None:
-            raise HTTPException(status_code=404, detail="Unknown extra booking")
-        if not booking.get("can_cancel"):
-            raise HTTPException(
-                status_code=409,
-                detail="Extra booking requires manual review; cancellation may remove required teaching dates",
+        extra = extras.get(extra_id)
+        if extra is None:
+            raise HTTPException(status_code=404, detail=f"Unknown extra booking {extra_id}")
+        if not extra.can_cancel or extra.outlook_booking_id is None:
+            raise HTTPException(status_code=409, detail=f"Cannot safely cancel the whole booking: {extra.label}")
+        items.append(
+            BookingJobItem(
+                index=len(items),
+                title=extra.label,
+                room_id=extra.room_id,
+                start=extra.start,
+                end=extra.end,
+                booking_id=extra.outlook_booking_id,
+                vacated=_vacated(extra.room_id, iter_booking_occurrences(index.extras[extra_id])),
             )
-        evidence = BookingEvidence.model_validate(booking)
-        source = BookingTaskItem(
-            **evidence.model_dump(),
-            index=extra_id,
-            title=booking.get("title"),
-            status=BookingTaskItemStatus.OK,
-            payload=booking,
         )
-        items.append(_cancel_item(source, index=extra_id, scope=request.scope, occurrence_date=request.occurrence_date))
-    task, created = _reserve(BookingTaskKind.CANCEL, items)
-    if created:
-        _spawn(_run_task(task.task_id))
-    return task
+    return _create(uuid.uuid4().hex, JobKind.CANCEL, items, created_by, head)
 
 
-async def _cancel_task_body(task: BookingTask) -> None:
-    for item in task.items:
+async def _check_update_availability(plans: list[UpdatePlan]) -> None:
+    """Only look up new occupancies. Shortening a series does not need another FreeBusy read."""
+    additions = sorted((start, end, index) for index, plan in enumerate(plans) for start, end in plan.added_times)
+    latest_end: dict[str, dtm.datetime] = {}
+    for start, end, index in additions:
+        room_id = plans[index].request.room_id
+        if room_id in latest_end and start < latest_end[room_id]:
+            raise HTTPException(409, f"Selected updates overlap in room {room_id} at {start:%d.%m %H:%M}")
+        latest_end[room_id] = end
+
+    while additions:
+        start = additions[0][0]
+        cutoff = start + dtm.timedelta(days=BOOKING_FETCH_MAX_DAYS)
+        batch = [entry for entry in additions if entry[1] <= cutoff]
+        if not batch:
+            raise HTTPException(400, "A planned meeting exceeds the Outlook availability window")
+        additions = [entry for entry in additions if entry[1] > cutoff]
+        rooms = sorted({plans[index].request.room_id for _, _, index in batch})
         try:
-            evidence = await booking_client.cancel_booking_intent(item.payload)
-            _apply_evidence(item, evidence, cancelling=True)
-            item.status = BookingTaskItemStatus.OK
-        except (httpx.HTTPError, ApiError, TransportError, ResponseValidationError, ValueError) as error:
-            item.status = BookingTaskItemStatus.ERROR
-            item.error = str(error)
-        save_task(task)
-    await _reconcile(task)
+            busy = await booking_client.get_all_bookings(start, max(end for _, end, _ in batch), room_ids=rooms)
+        except ROOM_BOOKING_ERRORS as error:
+            raise HTTPException(502, f"Could not check the new room availability: {error}") from error
+        occupied = [
+            (data, iter_booking_occurrences(data))
+            for booking in busy
+            if (booking.busy_type or "").casefold() != "free"
+            for data in [booking_as_dict(booking)]
+        ]
+        for target_start, target_end, index in batch:
+            plan = plans[index]
+            source = booking_as_dict(plan.source)
+            room_id = plan.request.room_id
+            for data, occurrences in occupied:
+                if data.get("room_id") != room_id:
+                    continue
+                existing = set(occurrences)
+                if room_id == plan.request.expected.room_id:
+                    # FreeBusy can describe the old reservation without a UID. Discount only the
+                    # exact old windows of a booking for which the room actually replied.
+                    own_hold = (
+                        data.get("source") == "free_busy"
+                        and plan.source.room_response in {"Accept", "Tentative"}
+                        and strip_auto_booking_title_prefix(data["title"])
+                        == strip_auto_booking_title_prefix(plan.source.title)
+                    )
+                    if same_booking_identity(data, source) or own_hold:
+                        existing -= plan.old_times
+                if any(target_start < end and start < target_end for start, end in existing):
+                    raise HTTPException(409, f"Room {room_id} is busy at {target_start:%d.%m %H:%M}: {data['title']}")
+
+
+async def start_update_job(config: ScheduleConfigRepository, request: UpdateJobRequest, created_by: str) -> BookingJob:
+    head = _begin_review()
+    index = await _load_review_index(config)
+    plans = []
+    for update_id in dict.fromkeys(request.update_ids):
+        plan = index.updates.get(update_id)
+        if plan is None:
+            raise HTTPException(409, "The planned update changed; refresh the booking review")
+        plans.append(plan)
+    await _check_update_availability(plans)
+    return _create(
+        uuid.uuid4().hex,
+        JobKind.UPDATE,
+        [
+            BookingJobItem(
+                index=index,
+                title=plan.review.title,
+                room_id=plan.request.room_id,
+                start=plan.request.start,
+                end=plan.request.end,
+                recurring=plan.request.recurrence is not None,
+                request=plan.request.model_dump(mode="json"),
+                vacated=_vacated(
+                    plan.request.expected.room_id,
+                    plan.old_times
+                    if plan.request.room_id != plan.request.expected.room_id
+                    else plan.old_times - plan.times,
+                ),
+            )
+            for index, plan in enumerate(plans)
+        ],
+        created_by,
+        head,
+    )
+
+
+def get_job(job_id: str) -> BookingJob:
+    job = jobs.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Booking job not found")
+    return job
+
+
+def stop_job(job_id: str) -> BookingJob:
+    get_job(job_id)
+    jobs.request_stop(job_id)
+    return get_job(job_id)
+
+
+async def check_job(job_id: str) -> BookingJob:
+    try:
+        job = await jobs.check_job(job_id)
+    except jobs.JobRunningError as error:
+        raise HTTPException(409, "The job is still sending; check the rooms after it ends") from error
+    except ROOM_BOOKING_ERRORS as error:
+        if isinstance(error, ApiError) and error.status_code == 503:
+            raise HTTPException(503, "Exchange throttles BMP; check the rooms again in a few minutes") from error
+        raise HTTPException(502, f"Could not read the rooms' answers and availability: {error}") from error
+    if job is None:
+        raise HTTPException(status_code=404, detail="Booking job not found")
+    return job

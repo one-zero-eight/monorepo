@@ -3,7 +3,8 @@ __all__ = ["app"]
 import asyncio
 import pprint
 import time as tm
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
+from pathlib import Path
 
 import exchangelib.errors
 from fastapi import FastAPI
@@ -40,32 +41,20 @@ Useful links:
 """
 
 
-async def _log_bmp_calendar() -> None:
-    from src.room_booking.modules.bmp.repository import bmp_repository
-
-    try:
-        calendar = await asyncio.to_thread(lambda: bmp_repository.selected_calendar)
-    except Exception:  # noqa: BLE001
-        logger.exception(f"Failed to resolve BMP calendar for {bmp_repository.account_email}")
-        return
-    logger.info(
-        f"BMP calendar: name={calendar.name} id={calendar.id} path={calendar.absolute} "
-        f"account={bmp_repository.account_email}"
-    )
-
-
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    from src.room_booking.modules.bmp.repository import bmp_repository
+    from src.room_booking.modules.bookings.ews_traffic import capture_ews_traffic
     from src.room_booking.modules.bookings.exchange_repository import exchange_booking_repository
+
+    traffic = ExitStack()
+    if settings.exchange.traffic_dir is not None:
+        directory = traffic.enter_context(capture_ews_traffic(Path(settings.exchange.traffic_dir), "room-booking"))
+        logger.warning(f"EWS traffic capture is on: every Outlook request and response is saved to {directory}")
 
     await inh_accounts.update_key_set()
 
     exchange_subscription_task: asyncio.Task[None] | None = None
     if settings.environment != Environment.TESTING:
-        await _log_bmp_calendar()
-
-        await bmp_repository.start_inbox_poller()
         await exchange_booking_repository.start_inbox_poller()
 
         async def print_exchanglelib_status_and_start_subscription():
@@ -102,8 +91,8 @@ async def lifespan(_app: FastAPI):
                     await exchange_subscription_task
                 except asyncio.CancelledError:
                     pass
-            await bmp_repository.stop_inbox_poller()
             await exchange_booking_repository.stop_inbox_poller()
+        traffic.close()
 
 
 app = FastAPI(

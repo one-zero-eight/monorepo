@@ -60,13 +60,11 @@ original_normalize_fields = exchangelib.folders.base.BaseFolder.normalize_fields
 
 
 def normalize_fields(self, fields):
-    additional_fields = original_normalize_fields(self, fields)
-    result = []
-    for field in additional_fields:
-        if field.field.field_uri == "calendar:StartTimeZone" or field.field.field_uri == "calendar:EndTimeZone":
-            continue
-        result.append(field)
-    return result
+    return [
+        field
+        for field in original_normalize_fields(self, fields)
+        if field.field.name not in {"_start_timezone", "_end_timezone"}
+    ]
 
 
 exchangelib.folders.base.BaseFolder.normalize_fields = normalize_fields
