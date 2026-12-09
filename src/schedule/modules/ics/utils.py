@@ -201,9 +201,14 @@ async def generate_ics_from_url(
         yield calendar.to_ical()
 
 
+def _is_english_event(event: icalendar.Event) -> bool:
+    summary = str(event.get("summary", "")).lower()
+    return any(name in summary for name in ("english", "foreign language", "иностранный язык"))
+
+
 async def _generate_ics_from_multiple(
     user: ViewUser,
-    *ics: Path,
+    exclude_english_by_path: dict[Path, bool],
     external_ics: bytes | None = None,
 ) -> AsyncGenerator[bytes]:
     async def _async_read_schedule(ics_path: Path):
@@ -211,7 +216,7 @@ async def _generate_ics_from_multiple(
             content = await f.read()
             return icalendar.Calendar.from_ical(content)
 
-    tasks = [_async_read_schedule(ics_path) for ics_path in ics]
+    tasks = [_async_read_schedule(path) for path in exclude_english_by_path]
     calendars = await asyncio.gather(*tasks)
     main_calendar = get_base_calendar()
     main_calendar["x-wr-calname"] = f"{user.email} schedule from innohassle.ru"
@@ -220,11 +225,12 @@ async def _generate_ics_from_multiple(
     ical_bytes = ical_bytes.removesuffix(b"END:VCALENDAR\r\n")
     yield ical_bytes
 
-    for calendar in calendars:
-        calendar: icalendar.Calendar
+    for calendar, exclude_english in zip(calendars, exclude_english_by_path.values(), strict=True):
         vevents = calendar.walk(name="VEVENT")
         for vevent in vevents:
             vevent: icalendar.Event
+            if exclude_english and _is_english_event(vevent):
+                continue
             vevent["x-wr-origin"] = calendar["x-wr-calname"]
             yield vevent.to_ical()
     if external_ics is not None:
@@ -244,7 +250,9 @@ async def get_personal_event_groups_ics(
     all_user_event_groups = set(user.favorite_event_groups) | set(predefined)
 
     nonhidden = all_user_event_groups - hidden
-    paths = set()
+    # Match the website: any visible Assistant English alias replaces core English.
+    has_assistant_english = any(alias.startswith("english-") for alias in nonhidden)
+    exclude_english_by_path: dict[Path, bool] = {}
     external_aliases = set(nonhidden)
     for event_group_alias in nonhidden:
         event_group = await event_groups.read_by_alias(event_group_alias)
@@ -257,7 +265,9 @@ async def get_personal_event_groups_ics(
             ics_path = locate_ics_by_path(event_group.path)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
-        paths.add(ics_path)
+        exclude_english = has_assistant_english and any(tag.type == "core-courses" for tag in event_group.tags)
+        # A file is included only once, even if a visible unfiltered group also points to it.
+        exclude_english_by_path[ics_path] = exclude_english_by_path.get(ics_path, True) and exclude_english
     external_ics = None
     if external_aliases:
         if settings.schedule_assistant is None:
@@ -267,7 +277,7 @@ async def get_personal_event_groups_ics(
         external_ics = await schedule_assistant_client.get_event_groups_ics(sorted(external_aliases))
     ical_generator = _generate_ics_from_multiple(
         user,
-        *paths,
+        exclude_english_by_path,
         external_ics=external_ics,
     )
     return ical_generator

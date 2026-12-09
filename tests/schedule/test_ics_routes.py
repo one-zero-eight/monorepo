@@ -369,12 +369,14 @@ def test_personal_ics_merges_local_and_assistant_groups(
     assert b"virtual@example.com" in response.content
 
 
-def test_personal_ics_keeps_local_and_assistant_english(
+@pytest.mark.parametrize("hide_assistant_english", [False, True])
+def test_personal_ics_filters_core_english_when_assistant_english_is_visible(
     schedule_client: TestClient,
     parser_headers: dict[str, str],
     user_headers: dict[str, str],
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
+    hide_assistant_english: bool,
 ):
     from src.schedule.config import settings
     from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
@@ -389,6 +391,12 @@ def test_personal_ics_keeps_local_and_assistant_english(
         "SUMMARY:English for Academic Purposes I\nEND:VEVENT\nEND:VCALENDAR\n",
         encoding="utf-8",
     )
+    (ics_dir / "elective.ics").write_text(
+        "BEGIN:VCALENDAR\nVERSION:2.0\nX-WR-CALNAME:Electives\n"
+        "BEGIN:VEVENT\nUID:elective@example.com\nDTSTART:20260901T160000Z\nDTEND:20260901T173000Z\n"
+        "SUMMARY:English Literature\nEND:VEVENT\nEND:VCALENDAR\n",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(settings, "predefined_dir", tmp_path)
     api_url = "https://assistant.test"
     monkeypatch.setattr(
@@ -396,12 +404,28 @@ def test_personal_ics_keeps_local_and_assistant_english(
         "schedule_assistant",
         ScheduleAssistantIntegrationSettings(api_url=api_url),
     )
-    local = create_event_group(schedule_client, parser_headers, alias="core-group", path="core.ics")
-    schedule_client.post(
-        "/users/me/favorites",
-        params={"group_alias": local["alias"]},
+    create_event_group(
+        schedule_client,
+        parser_headers,
+        alias="core-group",
+        path="core.ics",
+        tags=[{"alias": "test-core", "type": "core-courses", "name": "Core courses"}],
+    )
+    create_event_group(schedule_client, parser_headers, alias="elective-group", path="elective.ics")
+    for alias in ("core-group", "elective-group"):
+        favorite_response = schedule_client.post(
+            "/users/me/favorites", params={"group_alias": alias}, headers=user_headers
+        )
+        assert favorite_response.status_code == 200
+    user_id = schedule_client.get("/users/me", headers=user_headers).json()["id"]
+    keyed_path = f"/users/{user_id}/all.ics"
+    key_response = schedule_client.post(
+        "/users/me/get-schedule-access-key",
+        params={"resource_path": keyed_path},
         headers=user_headers,
     )
+    assert key_response.status_code == 200
+    access_key = key_response.json()["access_key"]["access_key"]
     external = (
         "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:new-english@example.com\n"
         "DTSTART:20260901T124000Z\nDTEND:20260901T141000Z\n"
@@ -415,15 +439,25 @@ def test_personal_ics_keeps_local_and_assistant_english(
                 json={"event_groups": ["english-awa-i-1"]},
             )
         )
-        mock.post(f"{api_url}/integration/event-groups/schedule.ics").mock(
-            return_value=httpx.Response(200, text=external)
-        )
-        response = schedule_client.get("/users/me/all.ics", headers=user_headers)
+        if hide_assistant_english:
+            response = schedule_client.post(
+                "/users/me/favorites/hide",
+                params={"group_alias": "english-awa-i-1", "hide": True},
+                headers=user_headers,
+            )
+            assert response.status_code == 200
+        else:
+            mock.post(f"{api_url}/integration/event-groups/schedule.ics").respond(200, text=external)
+        responses = [
+            schedule_client.get("/users/me/all.ics", headers=user_headers),
+            schedule_client.get(keyed_path, params={"access_key": access_key}),
+        ]
 
-    assert response.status_code == 200
-    assert b"core@example.com" in response.content
-    assert b"old-english@example.com" in response.content
-    assert b"new-english@example.com" in response.content
+    english_uid = "old-english@example.com" if hide_assistant_english else "new-english@example.com"
+    for response in responses:
+        assert response.status_code == 200
+        events = icalendar.Calendar.from_ical(response.content).walk("VEVENT")
+        assert {str(event["uid"]) for event in events} == {"core@example.com", "elective@example.com", english_uid}
 
 
 def test_personal_ics_propagates_assistant_failure(
