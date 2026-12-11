@@ -22,6 +22,10 @@ from src.events.config_schema import ClubsIntegrationSettings, EventsSettings
 from src.forms.config_schema import FormsSettings, LinksSettings
 from src.guard.config_schema import GuardSettings
 from src.maps.config_schema import MapsSettings
+from src.music_room.config_schema import MusicRoomServiceSettings
+from src.music_room_bot.config_schema import MusicRoomBotSettings
+from src.printers.config_schema import Printer, PrintersSettings, Scanner
+from src.printers_bot.config_schema import PrintersBotSettings
 from src.room_booking.config_schema import BmpExchange, Exchange, RoomBookingSettings
 from src.schedule.config_schema import ScheduleSettings
 from src.schedule_assistant.config_schema import (
@@ -44,6 +48,10 @@ SUITE_MINIO_ENDPOINT = os.environ.get("SUITE_MINIO_ENDPOINT", "127.0.0.1:19000")
 SUITE_MINIO_ACCESS_KEY = os.environ.get("SUITE_MINIO_ACCESS_KEY", "test")
 SUITE_MINIO_KEY = os.environ.get("SUITE_MINIO_KEY", "testsecret")
 SUITE_POSTGRES_NETLOC = os.environ.get("SUITE_POSTGRES_NETLOC", "127.0.0.1:35432")
+
+MUSIC_ROOM_API_KEY = "test-music-room-api-key"
+MUSIC_ROOM_BOT_TOKEN = "123456789:music-room-test-token"  # noqa: S105 # test-only token
+PRINTERS_BOT_TOKEN = "987654321:printers-test-token"  # noqa: S105 # test-only token
 
 
 def is_xdist_worker() -> bool:
@@ -68,6 +76,14 @@ def schedule_test_predefined_dir() -> Path:
 
 def schedule_assistant_test_database_name() -> str:
     return f"worker-{get_worker_id()}-schedule-assistant"
+
+
+def music_room_test_database_name() -> str:
+    return f"worker-{get_worker_id()}-music-room"
+
+
+def printers_test_temp_dir() -> Path:
+    return Path(tempfile.gettempdir()) / f"worker-{get_worker_id()}-printers"
 
 
 def load_root_settings() -> Settings:
@@ -196,6 +212,37 @@ def load_root_settings() -> Settings:
                 f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/{schedule_assistant_test_database_name()}"
             ),
             booking=ScheduleAssistantRoomBookingSettings(api_key=SecretStr("test-room-booking-api-key")),
+        ),
+        music_room_service=MusicRoomServiceSettings(
+            environment=Environment.TESTING,
+            db_url=SecretStr(
+                f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/{music_room_test_database_name()}"
+            ),
+            api_key=SecretStr(MUSIC_ROOM_API_KEY),
+            bot_token=SecretStr(MUSIC_ROOM_BOT_TOKEN),
+            bot_webhook_url="https://music-room-bot.test",
+        ),
+        music_room_bot_service=MusicRoomBotSettings(
+            environment=Environment.TESTING,
+            bot_token=SecretStr(MUSIC_ROOM_BOT_TOKEN),
+            api_url="https://music-room.test",
+            mongo=MongoDatabaseSettings(uri=SecretStr(mongo_uri.replace("<service_name>", "music-room-bot"))),
+            fsm_database_name=f"worker-{get_worker_id()}-music-room-bot",
+        ),
+        printers_service=PrintersSettings(
+            environment=Environment.TESTING,
+            mongo=MongoDatabaseSettings(uri=SecretStr(mongo_uri.replace("<service_name>", "printers"))),
+            bot_token=SecretStr(PRINTERS_BOT_TOKEN),
+            printers_list=[Printer(display_name="Test printer", cups_name="test-printer", ipp="printer.test:631")],
+            scanners_list=[Scanner(display_name="Test scanner", name="test-scanner", escl="https://scanner.test/eSCL")],
+            temp_dir=printers_test_temp_dir(),
+        ),
+        printers_bot_service=PrintersBotSettings(
+            environment=Environment.TESTING,
+            bot_token=SecretStr(PRINTERS_BOT_TOKEN),
+            api_url="https://printers.test",
+            mongo=MongoDatabaseSettings(uri=SecretStr(mongo_uri.replace("<service_name>", "printers-bot"))),
+            fsm_database_name=f"worker-{get_worker_id()}-printers-bot",
         ),
     )
 

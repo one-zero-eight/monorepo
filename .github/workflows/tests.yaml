@@ -90,11 +90,17 @@ jobs:
             done
           '
 
+      - name: 📦 Refresh APT metadata
+        run: sudo apt-get update
+
       - name: 📦 Install native libraries
         uses: awalsh128/cache-apt-pkgs-action@v1
         with:
-          packages: libmagic1
-          version: 1.0
+          packages: libmagic1 libcups2-dev
+          version: "1.2"
+
+      - name: 📦 Verify CUPS headers
+        run: test -r /usr/include/cups/http.h
 
       - name: 📦 Set up uv
         uses: astral-sh/setup-uv@v10.1.0
@@ -104,6 +110,15 @@ jobs:
 
       - name: 📦 Install the project
         run: uv sync --frozen
+
+      - name: 📦 Cache the Printers auto-crop model
+        uses: actions/cache@v6
+        with:
+          path: models/printers
+          key: printers-auto-crop-model-7f9f5a8935b2eb22b3ee0245d34996063f54562df390d34714af2d76928695bc
+
+      - name: 📦 Download the Printers auto-crop model
+        run: uv run scripts/printers/download_auto_crop_model.py
 
       - name: 🧪 Run tests
         id: tests
