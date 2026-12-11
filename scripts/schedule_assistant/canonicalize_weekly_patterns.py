@@ -17,6 +17,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Canonicalize dense weekly-pattern edits without changing concrete meetings",
     )
+    parser.add_argument("--term", required=True, help="Term id to normalize (for example, fall-2026).")
     parser.add_argument(
         "--apply",
         action="store_true",
@@ -31,9 +32,9 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def run(*, apply: bool, course_names: set[str] | None) -> int:
+def run(*, term_id: str, apply: bool, course_names: set[str] | None) -> int:
     with open_session() as session:
-        repository = ScheduleConfigRepository(session)
+        repository = ScheduleConfigRepository(session, term_id)
         term = repository.get_term()
         courses = repository.get_courses()
         normalized, stats = canonicalize_courses(
@@ -64,6 +65,7 @@ def run(*, apply: bool, course_names: set[str] | None) -> int:
 def main() -> int:
     args = parse_args()
     return run(
+        term_id=args.term,
         apply=args.apply,
         course_names=set(args.course) if args.course else None,
     )

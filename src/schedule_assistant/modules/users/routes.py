@@ -1,10 +1,11 @@
 from fastapi import APIRouter
 
-from src.schedule_assistant.dependencies import ScheduleConfigRepoDep, VerifyTokenDep, is_moderator_email
+from src.schedule_assistant.dependencies import ReadableScheduleConfigRepoDep, VerifyTokenDep, is_moderator_email
 from src.schedule_assistant.modules.schedule import service as schedule_service
 from src.schedule_assistant.schema_base import ScheduleAssistantSchema
 
 router = APIRouter(tags=["Users"])
+term_router = APIRouter(prefix="/terms/{term_id}/me", tags=["Users"])
 
 
 class MeResponse(ScheduleAssistantSchema):
@@ -14,8 +15,10 @@ class MeResponse(ScheduleAssistantSchema):
     "Whether the user may modify schedule-assistant data"
 
 
-@router.get("/me/student-groups")
-async def get_my_student_groups(user_and_token: VerifyTokenDep, config_repo: ScheduleConfigRepoDep) -> list[str]:
+@term_router.get("/student-groups")
+async def get_my_student_groups(
+    user_and_token: VerifyTokenDep, config_repo: ReadableScheduleConfigRepoDep
+) -> list[str]:
     """Return only group codes belonging to the verified user, never membership lists."""
     user, _token = user_and_token
     return [group.code for group in schedule_service.get_my_groups(config_repo, user.email)]

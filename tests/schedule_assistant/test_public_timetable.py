@@ -18,18 +18,23 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     StudentsGroups,
     TermConfig,
     TermPartialUpdate,
+    TermPeriod,
     WeeklyAlternation,
     WeeklyPatternSlot,
     WeeklyPatternSlotEdit,
 )
 from src.schedule_assistant.weekday import Weekday
+from tests.schedule_assistant.terms import TERM, make_term
 
 
 def timetable_config() -> ScheduleConfig:
     return ScheduleConfig(
-        term=TermConfig(
+        term=make_term(
             name="Fall 2026",
             semester=TermConfig.DateRange(start_date=dtm.date(2026, 9, 1), end_date=dtm.date(2026, 9, 30)),
+            periods=[
+                TermPeriod(id="bs", name="Bachelors", start_date=dtm.date(2026, 9, 1), end_date=dtm.date(2026, 9, 30))
+            ],
             sections=[
                 SectionConfig(
                     code="core",
@@ -42,9 +47,7 @@ def timetable_config() -> ScheduleConfig:
                             name="Bachelors",
                             tracks=[SectionConfig.SectionProgram.ProgramTrack(code="CS", name="CS", groups=["G1"])],
                             groups=["G2", "G3"],
-                            semester=TermConfig.DateRange(
-                                start_date=dtm.date(2026, 9, 1), end_date=dtm.date(2026, 9, 30)
-                            ),
+                            period="bs",
                         )
                     ],
                 )
@@ -187,7 +190,7 @@ def assert_no_private_fields(value: object) -> None:
 @pytest.mark.asyncio
 async def test_timetable_is_anonymous_and_sanitized(fastapi_test_client: AsyncClient, schedule_data_repo) -> None:
     stored = seed_timetable(schedule_data_repo)
-    response = await fastapi_test_client.get("/timetable")
+    response = await fastapi_test_client.get(f"{TERM}/timetable")
     assert response.status_code == 200
     data = response.json()
     assert_no_private_fields(data)
@@ -221,14 +224,16 @@ async def test_timetable_is_anonymous_and_sanitized(fastapi_test_client: AsyncCl
 
 @pytest.mark.asyncio
 async def test_timetable_without_term_returns_not_found(fastapi_test_client: AsyncClient, schedule_data_repo) -> None:
-    response = await fastapi_test_client.get("/timetable")
+    response = await fastapi_test_client.get("/terms/missing/timetable")
     assert response.status_code == 404
 
 
 def test_student_groups_require_valid_authentication(schedule_assistant_client) -> None:
-    assert schedule_assistant_client.get("/me/student-groups").status_code == 401
+    assert schedule_assistant_client.get(f"{TERM}/me/student-groups").status_code == 401
     assert (
-        schedule_assistant_client.get("/me/student-groups", headers={"Authorization": "Bearer invalid"}).status_code
+        schedule_assistant_client.get(
+            f"{TERM}/me/student-groups", headers={"Authorization": "Bearer invalid"}
+        ).status_code
         == 401
     )
 
@@ -238,7 +243,7 @@ async def test_student_groups_use_verified_email_not_query(
     authenticated_client: AsyncClient, schedule_data_repo
 ) -> None:
     seed_timetable(schedule_data_repo)
-    response = await authenticated_client.get("/me/student-groups", params={"email": "other@innopolis.ru"})
+    response = await authenticated_client.get(f"{TERM}/me/student-groups", params={"email": "other@innopolis.ru"})
     assert response.status_code == 200
     assert response.json() == ["G1", "G2"]
 
@@ -247,19 +252,18 @@ async def test_student_groups_use_verified_email_not_query(
 async def test_student_groups_without_membership_are_empty(
     authenticated_client: AsyncClient, schedule_data_repo
 ) -> None:
-    response = await authenticated_client.get("/me/student-groups")
+    response = await authenticated_client.get(f"{TERM}/me/student-groups")
     assert response.status_code == 200
     assert response.json() == []
 
 
 def test_public_openapi_contract_has_no_editor_models(fastapi_app) -> None:
     schema = fastapi_app.openapi()
-    public_route = schema["paths"]["/timetable"]["get"]
-    assert not public_route.get("security")
+    public_route = schema["paths"]["/terms/{term_id}/timetable"]["get"]
     assert public_route["responses"]["200"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/PublicTimetable"
     }
-    membership_route = schema["paths"]["/me/student-groups"]["get"]
+    membership_route = schema["paths"]["/terms/{term_id}/me/student-groups"]["get"]
     assert membership_route["security"]
     membership_schema = membership_route["responses"]["200"]["content"]["application/json"]["schema"]
     assert membership_schema["type"] == "array"

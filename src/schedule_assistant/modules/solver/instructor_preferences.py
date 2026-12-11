@@ -31,7 +31,7 @@ def teaching_days_from_term(term: TermConfig) -> list[str]:
 
 
 def _slot_index_by_start(term: TermConfig) -> dict[dtm.time, int]:
-    return {slot.start_time: index for index, slot in enumerate(term.time_slots)}
+    return {slot.start_time: index for index, slot in enumerate(term.main_grid.time_slots)}
 
 
 def _cell_key(weekday: Weekday | str, start_time: dtm.time, term: TermConfig) -> tuple[int, int] | None:
@@ -95,9 +95,11 @@ def validate_instructor_slot_preferences(
         prefix = f"{path_prefix}[{index}]"
         day_name = entry.weekday.value
         if day_name not in day_indices:
-            errors.append(f"{prefix}.weekday {day_name!r} is not in term.days")
+            errors.append(f"{prefix}.weekday {day_name!r} is not a teaching day of the main term time grid")
         if entry.start_time not in slot_indices:
-            errors.append(f"{prefix}.start_time {entry.start_time!r} does not match any term.time_slots start_time")
+            errors.append(
+                f"{prefix}.start_time {entry.start_time!r} does not match any slot start of the main term time grid"
+            )
         key = (day_name, entry.start_time)
         if key in seen:
             errors.append(f"{prefix}: duplicate weekday+start_time ({day_name!r}, {entry.start_time!r})")

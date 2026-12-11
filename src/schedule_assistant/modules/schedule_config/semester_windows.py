@@ -1,4 +1,4 @@
-"""Resolve teaching date windows from term + optional per-program semester overrides."""
+"""Resolve teaching date windows from the term periods: the main one and those that programs reference."""
 
 import datetime as dtm
 
@@ -9,6 +9,7 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     TermConfig,
 )
 from src.schedule_assistant.modules.schedule_config.session_boundaries import resolve_active_range
+from src.schedule_assistant.weekday import Weekday
 
 
 def _section_list(source: SectionsConfig | TermConfig | list[SectionConfig]) -> list[SectionConfig]:
@@ -34,14 +35,22 @@ def build_audience_to_program_code(sections: SectionsConfig | TermConfig | list[
 
 
 def build_program_semester_by_code(
-    sections: SectionsConfig | TermConfig | list[SectionConfig],
+    term: TermConfig,
+    sections: SectionsConfig | list[SectionConfig] | None = None,
 ) -> dict[str, TermConfig.DateRange]:
-    """program.code → semester override (only programs that set semester)."""
+    """program.code → dates of its own term period (only programs that reference one).
+
+    Unknown period ids are reported by validation; here such programs fall back to the main period.
+    """
+    periods = {
+        period.id: TermConfig.DateRange(start_date=period.start_date, end_date=period.end_date)
+        for period in term.periods
+    }
     by_code: dict[str, TermConfig.DateRange] = {}
-    for section in _section_list(sections):
+    for section in _section_list(sections if sections is not None else term):
         for program in section.programs:
-            if program.semester is not None:
-                by_code[program.code] = program.semester
+            if program.period is not None and program.period in periods:
+                by_code[program.code] = periods[program.period]
     return by_code
 
 
@@ -55,6 +64,30 @@ def program_semester_or_term(
     if program_code and program_code in overrides:
         return overrides[program_code]
     return term.semester
+
+
+def resolve_audience_days(
+    term: TermConfig,
+    audiences: list[str],
+    *,
+    sections: SectionsConfig | None = None,
+) -> set[Weekday]:
+    """Days shared by the audience programs' grids; an unassigned audience uses the main grid."""
+    source = sections if sections is not None else term
+    mapping = build_audience_to_program_code(source)
+    programs = {program.code: program for section in _section_list(source) for program in section.programs}
+    days: set[Weekday] | None = None
+    for token in audiences:
+        program = programs.get(mapping.get(token.strip(), ""))
+        grid = (
+            term.time_grid(program.time_grid)
+            if program is not None and program.time_grid is not None
+            else term.main_grid
+        )
+        if grid is None:
+            raise ValueError(f"Unknown time grid for audience {token!r}")
+        days = set(grid.days) if days is None else days.intersection(grid.days)
+    return days if days is not None else set(term.main_grid.days)
 
 
 def resolve_audience_semester(
@@ -71,7 +104,7 @@ def resolve_audience_semester(
 
     section_source: SectionsConfig | TermConfig = sections if sections is not None else term
     mapping = audience_to_program if audience_to_program is not None else build_audience_to_program_code(section_source)
-    overrides = program_semesters if program_semesters is not None else build_program_semester_by_code(section_source)
+    overrides = program_semesters if program_semesters is not None else build_program_semester_by_code(term, sections)
 
     windows: list[TermConfig.DateRange] = []
     for audience in audiences:
@@ -97,7 +130,7 @@ def resolve_session_window(
 ) -> TermConfig.DateRange | None:
     """Intersect resolved active bounds with audience dates.
 
-    Without active, preserve program overrides verbatim, including dates outside
+    Without active, preserve program periods verbatim, including dates outside
     the default term semester. Invalid selectors are never ignored.
     """
     resolved_active = resolve_active_range(term, active) if active is not None else None
@@ -117,17 +150,12 @@ def resolve_session_window(
     return TermConfig.DateRange(start_date=start, end_date=end)
 
 
-def union_semester_window(term: TermConfig, *, sections: SectionsConfig | None = None) -> TermConfig.DateRange:
-    """Bounding box of term.semester and all program.semester overrides."""
-    start = term.semester.start_date
-    end = term.semester.end_date
-    for section in _section_list(sections if sections is not None else term):
-        for program in section.programs:
-            if program.semester is None:
-                continue
-            start = min(start, program.semester.start_date)
-            end = max(end, program.semester.end_date)
-    return TermConfig.DateRange(start_date=start, end_date=end)
+def union_semester_window(term: TermConfig) -> TermConfig.DateRange:
+    """Bounding box of all term periods."""
+    return TermConfig.DateRange(
+        start_date=min(period.start_date for period in term.periods),
+        end_date=max(period.end_date for period in term.periods),
+    )
 
 
 def meeting_dates_in_window(

@@ -1,7 +1,7 @@
 import datetime as dtm
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Integer, LargeBinary, String
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -9,18 +9,27 @@ class Base(DeclarativeBase):
     pass
 
 
+def _term_fk() -> Mapped[str]:
+    return mapped_column(
+        String, ForeignKey("term.id", ondelete="CASCADE", onupdate="CASCADE"), primary_key=True, nullable=False
+    )
+
+
 class TermRow(Base):
+    """One academic term (semester) with its own copy of every schedule resource."""
+
     __tablename__ = "term"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     name: Mapped[str] = mapped_column(String, nullable=False)
-    semester_start: Mapped[dtm.date] = mapped_column(Date, nullable=False)
-    semester_end: Mapped[dtm.date] = mapped_column(Date, nullable=False)
-    days: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    periods: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    main_period: Mapped[str] = mapped_column(String, nullable=False)
+    time_grids: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    main_time_grid: Mapped[str] = mapped_column(String, nullable=False)
     starting_day: Mapped[str] = mapped_column(String, nullable=False)
-    time_slots: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
     sections: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
-    blocks: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     instructor_positions: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     course_instructor_roles: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     course_component_tags: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
@@ -30,6 +39,7 @@ class TermRow(Base):
 class StudentGroupRow(Base):
     __tablename__ = "student_groups"
 
+    term_id: Mapped[str] = _term_fk()
     code: Mapped[str] = mapped_column(String, primary_key=True)
     name: Mapped[str | None] = mapped_column(String, nullable=True)
     estimated_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -39,6 +49,7 @@ class StudentGroupRow(Base):
 class CourseRow(Base):
     __tablename__ = "courses"
 
+    term_id: Mapped[str] = _term_fk()
     name: Mapped[str] = mapped_column(String, primary_key=True)
     color: Mapped[str | None] = mapped_column(String(7), nullable=True)
     section_code: Mapped[str] = mapped_column(String, nullable=False)
@@ -54,6 +65,7 @@ class CourseRow(Base):
 class InstructorRow(Base):
     __tablename__ = "instructors"
 
+    term_id: Mapped[str] = _term_fk()
     id: Mapped[str] = mapped_column(String, primary_key=True)
     name_en: Mapped[str | None] = mapped_column(String, nullable=True)
     name_ru: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -66,6 +78,7 @@ class InstructorRow(Base):
 class RoomRow(Base):
     __tablename__ = "rooms"
 
+    term_id: Mapped[str] = _term_fk()
     id: Mapped[str] = mapped_column(String, primary_key=True)
     name: Mapped[str] = mapped_column(String, nullable=False)
     capacity: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -76,23 +89,22 @@ class PreferenceInviteLinkRow(Base):
     __tablename__ = "preference_invite_links"
 
     key: Mapped[str] = mapped_column(String, primary_key=True)
+    term_id: Mapped[str] = mapped_column(
+        String, ForeignKey("term.id", ondelete="CASCADE", onupdate="CASCADE"), nullable=False, index=True
+    )
     instructor_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
     expires_at: Mapped[dtm.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[dtm.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_by: Mapped[str] = mapped_column(String, nullable=False)
 
 
-class ConfigMetaRow(Base):
-    __tablename__ = "config_meta"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
-    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-
-
 class DistributionUploadRow(Base):
     __tablename__ = "distribution_uploads"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
+    term_id: Mapped[str] = mapped_column(
+        String, ForeignKey("term.id", ondelete="CASCADE", onupdate="CASCADE"), nullable=False, index=True
+    )
     section_code: Mapped[str] = mapped_column(String, nullable=False, index=True)
     filename: Mapped[str] = mapped_column(String, nullable=False)
     content_type: Mapped[str] = mapped_column(String, nullable=False)

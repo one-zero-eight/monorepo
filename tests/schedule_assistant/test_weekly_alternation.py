@@ -38,6 +38,7 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     ScheduleConfig,
     SectionsConfig,
     TermConfig,
+    TermPeriod,
     WeeklyAlternation,
     WeeklyPatternSlot,
 )
@@ -48,6 +49,13 @@ from src.schedule_assistant.modules.schedule_config.weekly_dates import (
 )
 from src.schedule_assistant.modules.schedule_config.weekly_pattern_canonicalization import canonicalize_weekly_slot
 from src.schedule_assistant.weekday import Weekday
+from tests.schedule_assistant.terms import TERM, term_payload
+
+
+def _set_main_period(value: ScheduleConfig, start: str, end: str) -> None:
+    main = value.term.periods[0]
+    main.start_date = dtm.date.fromisoformat(start)
+    main.end_date = dtm.date.fromisoformat(end)
 
 
 def config(
@@ -55,13 +63,13 @@ def config(
 ) -> ScheduleConfig:
     return ScheduleConfig.model_validate(
         {
-            "term": {
-                "name": "Fall",
-                "semester": {"start_date": "2026-09-02", "end_date": "2026-10-31"},
-                "sections": [
+            "term": term_payload(
+                "Fall",
+                {"start_date": "2026-09-02", "end_date": "2026-10-31"},
+                sections=[
                     {"code": "core", "name": "Core", "programs": [{"code": "BS", "name": "BS", "groups": ["G1"]}]}
                 ],
-            },
+            ),
             "rooms": [{"id": "108", "name": "108"}],
             "instructors": [{"id": "teacher@innopolis.ru"}, {"id": "other@innopolis.ru"}],
             "students_groups": [{"code": "G1"}],
@@ -179,9 +187,10 @@ def test_year_boundary_non_monday_start_and_anchor_both_directions() -> None:
 
 def test_audience_window_clips_without_resetting_phase() -> None:
     value = config()
-    value.term.sections[0].programs[0].semester = TermConfig.DateRange(
-        start_date=dtm.date(2026, 9, 20), end_date=dtm.date(2026, 10, 20)
-    )
+    value.term.periods = [
+        TermPeriod(id="audience", name="Audience", start_date=dtm.date(2026, 9, 20), end_date=dtm.date(2026, 10, 20))
+    ]
+    value.term.sections[0].programs[0].period = "audience"
     assert date_strings(value) == ["2026-09-29", "2026-10-13"]
 
 
@@ -384,12 +393,12 @@ async def test_api_persists_normalized_anchor_phase_changes_and_disabling(
 ) -> None:
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
     value = config()
-    response = await authenticated_client.put("/schedule-config/", json=value.model_dump(mode="json"))
+    response = await authenticated_client.put(f"{TERM}/schedule-config/", json=value.model_dump(mode="json"))
     assert response.status_code == 200, response.text
     for anchor, normalized in [("2026-09-16", "2026-09-14"), ("2026-09-09", "2026-09-07"), (None, None)]:
         course = config(anchor=anchor).courses[0]
         response = await authenticated_client.put(
-            "/schedule-config/courses/Algebra", json=course.model_dump(mode="json")
+            f"{TERM}/schedule-config/courses/Algebra", json=course.model_dump(mode="json")
         )
         assert response.status_code == 200, response.text
         stored = schedule_config_repo.get_course("Algebra")
@@ -421,7 +430,7 @@ def test_room_teacher_group_student_conflicts_follow_actual_dates(anchor) -> Non
 
 def test_calendar_xlsx_non_monday_weeks_keep_actual_dates() -> None:
     value = config(weekday="MONDAY", anchor="2027-01-11")
-    value.term.semester = TermConfig.DateRange(start_date=dtm.date(2026, 12, 27), end_date=dtm.date(2027, 1, 25))
+    _set_main_period(value, "2026-12-27", "2027-01-25")
     value.term.starting_day = Weekday.WEDNESDAY
     value.term.sections[0].default_layout = "calendar"
     book = load_workbook(io.BytesIO(export_schedule_xlsx(value)[0]))
@@ -443,7 +452,7 @@ def test_calendar_xlsx_non_monday_weeks_keep_actual_dates() -> None:
 
 def test_no_active_dates_does_not_emit_booking_or_ics_series() -> None:
     value = config()
-    value.term.semester = TermConfig.DateRange(start_date=dtm.date(2026, 9, 2), end_date=dtm.date(2026, 9, 4))
+    _set_main_period(value, "2026-09-02", "2026-09-04")
     assert not date_strings(value)
     assert not build_bookable_slots(
         CoursesConfig(courses=value.courses), SectionsConfig(sections=value.term.sections), value.term, {"108"}

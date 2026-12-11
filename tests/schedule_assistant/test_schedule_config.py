@@ -19,10 +19,11 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     WeeklyPatternSlot,
 )
 from src.schedule_assistant.weekday import Weekday
+from tests.schedule_assistant.terms import TERM, TERM_ID, make_term
 
 
 def _minimal_term() -> TermConfig:
-    return TermConfig(
+    return make_term(
         name="Spring 2026",
         semester=TermConfig.DateRange(
             start_date=dtm.date(2026, 6, 1),
@@ -53,22 +54,12 @@ def _revision(etag_header: str) -> int:
 
 
 @pytest.mark.asyncio
-async def test_get_assembled_schedule_config_requires_term(
+async def test_schedule_config_of_missing_term_returns_not_found(
     authenticated_client: AsyncClient,
     schedule_config_repo: ScheduleConfigRepository,
 ) -> None:
-    response = await authenticated_client.get("/schedule-config/")
-    assert response.status_code == 404
-
-
-@pytest.mark.asyncio
-async def test_get_term_returns_null_when_missing(
-    authenticated_client: AsyncClient,
-    schedule_config_repo: ScheduleConfigRepository,
-) -> None:
-    response = await authenticated_client.get("/schedule-config/term")
-    assert response.status_code == 200
-    assert response.json() is None
+    assert (await authenticated_client.get("/terms/missing/schedule-config/")).status_code == 404
+    assert (await authenticated_client.get("/terms/missing/schedule-config/term")).status_code == 404
 
 
 @pytest.mark.asyncio
@@ -81,7 +72,7 @@ async def test_put_term_requires_moderator(
         "src.schedule_assistant.dependencies.settings.moderator_emails", ["moderator@innopolis.university"]
     )
     response = await authenticated_client.put(
-        "/schedule-config/term",
+        f"{TERM}/schedule-config/term",
         json=_minimal_term_settings().model_dump(mode="json"),
     )
     assert response.status_code == 403
@@ -97,28 +88,28 @@ async def test_entity_crud_and_assembled_get(
 
     assert (
         await authenticated_client.put(
-            "/schedule-config/term",
+            f"{TERM}/schedule-config/term",
             json=_minimal_term_settings().model_dump(mode="json"),
         )
     ).status_code == 200
     schedule_config_repo.set_sections(_core_sections())
     assert (
         await authenticated_client.post(
-            "/schedule-config/rooms",
+            f"{TERM}/schedule-config/rooms",
             json=RoomConfig.Room(id="108", name="Lecture Room 108", capacity=312).model_dump(mode="json"),
         )
     ).status_code == 201
     assert (
         await authenticated_client.post(
-            "/schedule-config/courses",
+            f"{TERM}/schedule-config/courses",
             json={"name": "Empty", "section_code": "core", "components": []},
         )
     ).status_code == 201
     assert (
-        await authenticated_client.post("/schedule-config/instructors", json={"id": "teacher@innopolis.ru"})
+        await authenticated_client.post(f"{TERM}/schedule-config/instructors", json={"id": "teacher@innopolis.ru"})
     ).status_code == 201
 
-    assembled_response = await authenticated_client.get("/schedule-config/")
+    assembled_response = await authenticated_client.get(f"{TERM}/schedule-config/")
     assert assembled_response.status_code == 200
     assembled = ScheduleConfig.model_validate(assembled_response.json())
     assert assembled.term.name == "Spring 2026"
@@ -138,7 +129,7 @@ async def test_course_color_crud_updates_revision(
     baseline = schedule_config_repo.get_revision()
 
     create_response = await authenticated_client.post(
-        "/schedule-config/courses",
+        f"{TERM}/schedule-config/courses",
         json={"name": "Algorithms", "color": "#a1b2c3", "section_code": "core", "components": []},
     )
     assert create_response.status_code == 201
@@ -146,7 +137,7 @@ async def test_course_color_crud_updates_revision(
     assert _revision(create_response.headers["etag"]) == baseline + 1
 
     update_response = await authenticated_client.put(
-        "/schedule-config/courses/Algorithms",
+        f"{TERM}/schedule-config/courses/Algorithms",
         json={"name": "Algorithms", "color": "#445566", "section_code": "core", "components": []},
     )
     assert update_response.status_code == 200
@@ -164,14 +155,14 @@ async def test_put_term_bumps_revision_and_persists_value(
 ) -> None:
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
     first_response = await authenticated_client.put(
-        "/schedule-config/term",
+        f"{TERM}/schedule-config/term",
         json=_minimal_term_settings().model_dump(mode="json"),
     )
     assert first_response.status_code == 200
     assert _revision(first_response.headers["etag"]) == 1
 
     second_response = await authenticated_client.put(
-        "/schedule-config/term",
+        f"{TERM}/schedule-config/term",
         json=_minimal_term_settings().model_copy(update={"name": "Summer 2026"}).model_dump(mode="json"),
     )
     assert second_response.status_code == 200
@@ -193,11 +184,11 @@ async def test_identical_put_does_not_bump_revision(
     baseline = schedule_config_repo.get_revision()
     term = _minimal_term_settings()
 
-    first_response = await authenticated_client.put("/schedule-config/term", json=term.model_dump(mode="json"))
+    first_response = await authenticated_client.put(f"{TERM}/schedule-config/term", json=term.model_dump(mode="json"))
     assert first_response.status_code == 200
     assert _revision(first_response.headers["etag"]) == baseline
 
-    second_response = await authenticated_client.put("/schedule-config/term", json=term.model_dump(mode="json"))
+    second_response = await authenticated_client.put(f"{TERM}/schedule-config/term", json=term.model_dump(mode="json"))
     assert second_response.status_code == 200
     assert _revision(second_response.headers["etag"]) == baseline
     assert schedule_config_repo.get_revision() == baseline
@@ -214,13 +205,13 @@ async def test_empty_config_update_and_failed_write_keep_revision(
     schedule_config_repo.set_sections(_core_sections())
     baseline = schedule_config_repo.get_revision()
 
-    empty_response = await authenticated_client.put("/schedule-config/", json={})
+    empty_response = await authenticated_client.put(f"{TERM}/schedule-config/", json={})
     assert empty_response.status_code == 200
     assert _revision(empty_response.headers["etag"]) == baseline
     assert schedule_config_repo.get_revision() == baseline
 
     failed_response = await authenticated_client.post(
-        "/schedule-config/courses",
+        f"{TERM}/schedule-config/courses",
         json={"name": "Algorithms", "section_code": "missing", "components": []},
     )
     assert failed_response.status_code == 422
@@ -240,7 +231,7 @@ async def test_multi_resource_put_bumps_revision_once(
     baseline = schedule_config_repo.get_revision()
 
     response = await authenticated_client.put(
-        "/schedule-config/",
+        f"{TERM}/schedule-config/",
         json={
             "rooms": [{"id": "108", "name": "Lecture Room 108", "capacity": 312}],
             "courses": [{"name": "Algorithms", "section_code": "core", "components": []}],
@@ -256,15 +247,15 @@ async def test_multi_resource_put_bumps_revision_once(
 @pytest.mark.asyncio
 async def test_history_routes_and_schemas_are_removed(authenticated_client: AsyncClient) -> None:
     for path in (
-        "/schedule-config/history",
-        "/schedule-config/history/example",
-        "/schedule-config/history/example/snapshot",
+        f"{TERM}/schedule-config/history",
+        f"{TERM}/schedule-config/history/example",
+        f"{TERM}/schedule-config/history/example/snapshot",
     ):
         response = await authenticated_client.get(path)
         assert response.status_code == 404
 
     openapi = (await authenticated_client.get("/openapi.json")).json()
-    assert not any(path.startswith("/schedule-config/history") for path in openapi["paths"])
+    assert not any(path.startswith(f"{TERM}/schedule-config/history") for path in openapi["paths"])
     schema_names = openapi.get("components", {}).get("schemas", {})
     assert "ConfigChangeEvent" not in schema_names
     assert "ConfigChangeEventSummary" not in schema_names
@@ -283,12 +274,12 @@ async def test_update_course_leaves_other_resources_unchanged(
     schedule_config_repo.create_course(CourseConfig(name="Algorithms", section_code="core", components=[]))
 
     response = await authenticated_client.put(
-        "/schedule-config/courses/Algorithms",
+        f"{TERM}/schedule-config/courses/Algorithms",
         json=CourseConfig(name="Algorithms", section_code="core", components=[]).model_dump(mode="json"),
     )
     assert response.status_code == 200
 
-    assembled_response = await authenticated_client.get("/schedule-config/")
+    assembled_response = await authenticated_client.get(f"{TERM}/schedule-config/")
     assert assembled_response.json()["rooms"][0]["id"] == "108"
 
 
@@ -351,7 +342,7 @@ async def test_non_moderator_sees_only_scheduled_instructors(
         )
     )
 
-    assembled_response = await authenticated_client.get("/schedule-config/")
+    assembled_response = await authenticated_client.get(f"{TERM}/schedule-config/")
     assert assembled_response.status_code == 200
     assembled_instructor_ids = [instructor["id"] for instructor in assembled_response.json()["instructors"]]
     assert assembled_instructor_ids == ["teacher@innopolis.ru"]
@@ -368,7 +359,7 @@ async def test_delete_course(
     schedule_config_repo.set_sections(_core_sections())
     schedule_config_repo.create_course(CourseConfig(name="Algorithms", section_code="core", components=[]))
 
-    response = await authenticated_client.delete("/schedule-config/courses/Algorithms")
+    response = await authenticated_client.delete(f"{TERM}/schedule-config/courses/Algorithms")
     assert response.status_code == 204
     assert schedule_config_repo.get_course("Algorithms") is None
 
@@ -429,7 +420,7 @@ async def test_moderator_sees_all_instructors(
         )
     )
 
-    assembled_response = await authenticated_client.get("/schedule-config/")
+    assembled_response = await authenticated_client.get(f"{TERM}/schedule-config/")
     assert assembled_response.status_code == 200
     assert len(assembled_response.json()["instructors"]) == 2
 
@@ -454,7 +445,7 @@ async def test_put_full_schedule_config_json(
     )
 
     response = await authenticated_client.put(
-        "/schedule-config/",
+        f"{TERM}/schedule-config/",
         json=config.model_dump(mode="json", by_alias=True, exclude_none=True),
     )
     assert response.status_code == 200
@@ -473,9 +464,16 @@ async def test_put_full_schedule_config_yaml(
     yaml_text = """
 term:
   name: Spring 2026
-  semester:
-    start_date: 2026-06-01
-    end_date: 2026-08-02
+  periods:
+    - {id: main, name: Main, start_date: 2026-06-01, end_date: 2026-08-02}
+  main_period: main
+  time_grids:
+    - id: main
+      name: Main
+      days: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY]
+      time_slots:
+        - {start_time: "09:00", end_time: "10:30"}
+  main_time_grid: main
 rooms:
   - id: "108"
     name: Lecture Room 108
@@ -486,7 +484,7 @@ students_groups: []
 """
 
     response = await authenticated_client.put(
-        "/schedule-config/yaml",
+        f"{TERM}/schedule-config/yaml",
         content=yaml_text,
         headers=_yaml_headers(),
     )
@@ -505,9 +503,16 @@ async def test_put_full_schedule_config_yaml_file(
     yaml_text = """
 term:
   name: Spring 2026
-  semester:
-    start_date: 2026-06-01
-    end_date: 2026-08-02
+  periods:
+    - {id: main, name: Main, start_date: 2026-06-01, end_date: 2026-08-02}
+  main_period: main
+  time_grids:
+    - id: main
+      name: Main
+      days: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY]
+      time_slots:
+        - {start_time: "09:00", end_time: "10:30"}
+  main_time_grid: main
 rooms:
   - id: "108"
     name: Lecture Room 108
@@ -518,7 +523,7 @@ students_groups: []
 """
 
     response = await authenticated_client.put(
-        "/schedule-config/yaml-file",
+        f"{TERM}/schedule-config/yaml-file",
         files={"file": ("config.yaml", yaml_text.encode("utf-8"), "application/x-yaml")},
     )
     assert response.status_code == 200
@@ -538,7 +543,7 @@ async def test_put_yaml_file_strips_legacy_section_kind(
     from src.schedule_assistant.storage import open_session
 
     with open_session() as session:
-        row = session.get(TermRow, 1)
+        row = session.get(TermRow, TERM_ID)
         assert row is not None
         row.sections = [
             {"code": "core", "name": "Core", "kind": "core", "programs": []},
@@ -556,16 +561,23 @@ async def test_put_yaml_file_strips_legacy_section_kind(
     ]
 
     response = await authenticated_client.put(
-        "/schedule-config/yaml-file",
+        f"{TERM}/schedule-config/yaml-file",
         files={
             "file": (
                 "config.yaml",
                 b"""
 term:
   name: Fall 2026
-  semester:
-    start_date: 2026-08-25
-    end_date: 2026-12-24
+  periods:
+    - {id: main, name: Main, start_date: 2026-08-25, end_date: 2026-12-24}
+  main_period: main
+  time_grids:
+    - id: main
+      name: Main
+      days: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY]
+      time_slots:
+        - {start_time: "09:00", end_time: "10:30"}
+  main_time_grid: main
 rooms: []
 courses: []
 instructors: []
@@ -591,7 +603,7 @@ async def test_partial_put_leaves_unspecified_resources_unchanged(
     schedule_config_repo.create_room(RoomConfig.Room(id="108", name="Lecture Room 108", capacity=312))
 
     response = await authenticated_client.put(
-        "/schedule-config/",
+        f"{TERM}/schedule-config/",
         json={"term": _minimal_term().model_copy(update={"name": "Summer 2026"}).model_dump(mode="json")},
     )
     assert response.status_code == 200
@@ -609,7 +621,7 @@ async def test_put_schedule_config_requires_moderator(
         "src.schedule_assistant.dependencies.settings.moderator_emails", ["moderator@innopolis.university"]
     )
     response = await authenticated_client.put(
-        "/schedule-config/",
+        f"{TERM}/schedule-config/",
         json={"term": _minimal_term_settings().model_dump(mode="json")},
     )
     assert response.status_code == 403
@@ -624,20 +636,10 @@ async def test_instructor_meetings_counts_endpoint(
     monkeypatch.setattr(
         "src.schedule_assistant.dependencies.settings.moderator_emails", ["moderator@innopolis.university"]
     )
-    term = _minimal_term().model_copy(
-        update={
-            "semester": TermConfig.DateRange(
-                start_date=dtm.date(2026, 9, 1),
-                end_date=dtm.date(2026, 9, 28),
-            ),
-            "days": [
-                Weekday.MONDAY,
-                Weekday.TUESDAY,
-                Weekday.WEDNESDAY,
-                Weekday.THURSDAY,
-                Weekday.FRIDAY,
-            ],
-        }
+    term = make_term(
+        name="Spring 2026",
+        semester=TermConfig.DateRange(start_date=dtm.date(2026, 9, 1), end_date=dtm.date(2026, 9, 28)),
+        days=[Weekday.MONDAY, Weekday.TUESDAY, Weekday.WEDNESDAY, Weekday.THURSDAY, Weekday.FRIDAY],
     )
     schedule_config_repo.set_term(term)
     schedule_config_repo.set_sections(
@@ -684,17 +686,17 @@ async def test_instructor_meetings_counts_endpoint(
         )
     )
 
-    list_response = await authenticated_client.get("/schedule-config/instructors")
+    list_response = await authenticated_client.get(f"{TERM}/schedule-config/instructors")
     assert list_response.status_code == 200
     listed = list_response.json()
     assert all("meetings_count" not in instructor for instructor in listed)
 
-    all_counts = await authenticated_client.get("/schedule-config/instructors/meetings-counts")
+    all_counts = await authenticated_client.get(f"{TERM}/schedule-config/instructors/meetings-counts")
     assert all_counts.status_code == 200
     assert all_counts.json()["counts"] == {"a@iu.ru": 4, "b@iu.ru": 0}
 
     selective = await authenticated_client.get(
-        "/schedule-config/instructors/meetings-counts",
+        f"{TERM}/schedule-config/instructors/meetings-counts",
         params=[("instructor_id", "a@iu.ru")],
     )
     assert selective.status_code == 200

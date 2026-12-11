@@ -1,6 +1,7 @@
 """Schedule Assistant tests: patched settings without full suite infra."""
 
 import asyncio
+import datetime as dtm
 from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -19,6 +20,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from tests import conftest_runtime_settings
 from tests.conftest_auth import MakeServiceToken
 from tests.conftest_runtime_settings import SUITE_POSTGRES_NETLOC, get_worker_id
+from tests.schedule_assistant.terms import TERM_ID
 
 
 @pytest.hookimpl(trylast=True)
@@ -102,15 +104,16 @@ def schedule_assistant_postgres() -> Iterator[None]:
 class _CommittingRepoProxy:
     """Open a short-lived session per call and commit so HTTP requests see writes."""
 
-    def __init__(self, repo_cls):
+    def __init__(self, repo_cls, *repo_args):
         self._repo_cls = repo_cls
+        self._repo_args = repo_args
 
     def __getattr__(self, name: str):
         from src.schedule_assistant.storage import open_session
 
         def call(*args, **kwargs):
             with open_session() as session:
-                repo = self._repo_cls(session)
+                repo = self._repo_cls(session, *self._repo_args)
                 result = getattr(repo, name)(*args, **kwargs)
                 session.commit()
                 return result
@@ -118,12 +121,31 @@ class _CommittingRepoProxy:
         return call
 
 
+def _create_published_test_term() -> None:
+    from src.schedule_assistant.modules.terms.repository import TermRepository
+    from src.schedule_assistant.modules.terms.schemas import TermCreate, TermStatus
+    from src.schedule_assistant.storage import open_session
+
+    with open_session() as session:
+        TermRepository(session).create(
+            TermCreate(
+                id=TERM_ID,
+                name="Test term",
+                semester={"start_date": dtm.date(2026, 1, 1), "end_date": dtm.date(2026, 12, 31)},
+                status=TermStatus.PUBLISHED,
+            )
+        )
+        session.commit()
+
+
 @pytest.fixture
 def schedule_assistant_repo(schedule_assistant_postgres: None):
+    """Config repository of the published test term `TERM_ID`, created with a placeholder name and dates."""
     from src.schedule_assistant.modules.schedule_config.repository import ScheduleConfigRepository
 
     asyncio.run(_truncate_schedule_assistant_tables())
-    return _CommittingRepoProxy(ScheduleConfigRepository)
+    _create_published_test_term()
+    return _CommittingRepoProxy(ScheduleConfigRepository, TERM_ID)
 
 
 @pytest.fixture
@@ -157,7 +179,7 @@ def preference_invite_repo(schedule_assistant_repo):
 def distribution_upload_repo(schedule_assistant_repo):
     from src.schedule_assistant.modules.distributions.repository import DistributionUploadRepository
 
-    return _CommittingRepoProxy(DistributionUploadRepository)
+    return _CommittingRepoProxy(DistributionUploadRepository, TERM_ID)
 
 
 @pytest.fixture(scope="session")
@@ -272,3 +294,12 @@ def mock_booking_client():
         patch("src.schedule_assistant.modules.bookings.jobs.booking_client", mock_client),
     ):
         yield mock_client
+
+
+@pytest.fixture
+def during_seeded_term(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Freeze "today" for term filters inside the summer 2026 period that most seeded configs use."""
+    monkeypatch.setattr(
+        "src.schedule_assistant.dependencies.utcnow",
+        lambda: dtm.datetime(2026, 7, 1, 9, 0, tzinfo=dtm.UTC),
+    )

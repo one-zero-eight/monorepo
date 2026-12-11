@@ -30,6 +30,7 @@ from src.schedule_assistant.modules.bookings.schemas import (
 from src.schedule_assistant.modules.bookings.updates import UpdatePlan
 from src.schedule_assistant.modules.issues.booking_slots import build_bookable_slots
 from src.schedule_assistant.modules.issues.booking_window import BOOKING_FETCH_MAX_DAYS, resolve_booking_fetch_window
+from src.schedule_assistant.modules.issues.meetings import meeting_instructor_ids
 from src.schedule_assistant.modules.schedule_config.repository import ScheduleConfigRepository
 from src.schedule_assistant.modules.schedule_config.schemas import TermConfig
 from src.schedule_assistant.modules.schedule_config.semester_windows import union_semester_window
@@ -70,6 +71,13 @@ async def _load_review_index(config: ScheduleConfigRepository) -> ReviewIndex:
         rooms = await booking_client.get_rooms()
         known_room_ids = {room.id for room in config.get_rooms().rooms} | {room.id for room in rooms}
         slots = build_bookable_slots(config.get_courses(), config.get_sections(), term, known_room_ids)
+        emails_by_instructor = {
+            instructor.id: instructor.email.strip()
+            for instructor in config.get_instructors().instructors
+            if instructor.email
+        }
+        for slot in slots:
+            slot.payload["participant_emails"] = _participant_emails(slot.meeting.instructor, emails_by_instructor)
         window = _booking_window(term)
         semester = union_semester_window(term)
         auto_start = window[0] if window else dtm.datetime.combine(semester.start_date, dtm.time.min, tzinfo=MSK)
@@ -121,7 +129,17 @@ def _create(job_id: str, kind: JobKind, items: list[BookingJobItem], created_by:
         raise HTTPException(409, "Another job started while reading Outlook. Refresh the booking review.") from error
 
 
+def _participant_emails(instructor: str | list[str] | None, emails_by_instructor: dict[str, str]) -> list[str]:
+    emails: dict[str, str] = {}
+    for instructor_id in meeting_instructor_ids(instructor):
+        email = emails_by_instructor.get(instructor_id)
+        if email:
+            emails.setdefault(email.casefold(), email)
+    return list(emails.values())
+
+
 async def start_book_job(config: ScheduleConfigRepository, request: BookJobRequest, created_by: str) -> BookingJob:
+    """Invite the scheduled instructors when creating each meeting, including split series and replacements."""
     head = _begin_review()
     index = await _load_review_index(config)
     job_id = uuid.uuid4().hex

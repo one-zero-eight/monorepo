@@ -31,7 +31,7 @@ from src.schedule_assistant.modules.distributions.schemas import (
 )
 from src.schedule_assistant.modules.schedule_config.schemas import SectionConfig
 
-router = APIRouter(prefix="/distributions", tags=["Distributions"])
+router = APIRouter(prefix="/terms/{term_id}/distributions", tags=["Distributions"])
 
 
 def _moderator_email(moderator: ModeratorDep) -> str:

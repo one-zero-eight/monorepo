@@ -55,6 +55,7 @@ class BookingDTO(ScheduleAssistantSchema):
     source_item_id: str | None = None
     change_key: str | None = None
     attendees: list[dict[str, Any]] | None = None
+    participant_emails: list[str] = Field(default_factory=list)
     can_cancel: bool = False
     series_booking_id: str | None = None
     occurrence_original_start: dtm.datetime | None = None
@@ -107,6 +108,7 @@ def auto_booking_dtos(booking: BmpBooking) -> list[BookingDTO]:
             "uid": booking.uid,
             "outlook_booking_id": booking.booking_id,
             "room_response": booking.room_response,
+            "participant_emails": booking.participant_emails,
             # Cancelling a master also deletes its edited occurrences, which may be in other rooms.
             "can_cancel": not booking.modified_occurrences,
             # BMP reads the whole series, so its occurrences are known exactly.
@@ -124,6 +126,7 @@ def auto_booking_dtos(booking: BmpBooking) -> list[BookingDTO]:
                     "end_time": item.end,
                     "room_id": item.room_id,
                     "room_response": item.room_response,
+                    "participant_emails": item.participant_emails,
                     "outlook_booking_id": item.booking_id,
                     "series_booking_id": booking.booking_id,
                     "occurrence_original_start": item.original_start,

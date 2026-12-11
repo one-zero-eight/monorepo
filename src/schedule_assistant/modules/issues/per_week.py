@@ -10,7 +10,10 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     SectionsConfig,
     TermConfig,
 )
-from src.schedule_assistant.modules.schedule_config.semester_windows import resolve_session_window
+from src.schedule_assistant.modules.schedule_config.semester_windows import (
+    resolve_audience_days,
+    resolve_session_window,
+)
 from src.schedule_assistant.modules.schedule_config.validation import build_selector_map, expand_group_tokens
 from src.schedule_assistant.modules.schedule_config.weekly_dates import active_weekly_dates
 from src.schedule_assistant.weekday import week_start_for_date
@@ -47,7 +50,9 @@ def _weekly_counts_for_audience(
         if window is None:
             continue
         for slot in session.weekly_pattern or []:
-            if term.days and slot.weekday not in term.days:
+            if slot.weekday not in resolve_audience_days(
+                term, list(session.audience or component_groups), sections=sections
+            ):
                 continue
             # per_week describes configured slots, so alternation and one-off edits
             # do not change their count. Only slots with a source in the same

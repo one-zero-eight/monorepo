@@ -1,13 +1,16 @@
+from collections.abc import Iterable
 from urllib.parse import quote
 
 from fastapi import APIRouter
 from fastapi.responses import Response as FastAPIResponse
 
 from src.schedule_assistant.dependencies import (
-    ScheduleConfigRepoDep,
+    ReadableScheduleConfigRepoDep,
+    RunningScheduleConfigReposDep,
     ServiceEmailAccessDep,
     ServiceTokenDep,
     VerifyTokenDep,
+    VisibleScheduleConfigReposDep,
 )
 from src.schedule_assistant.modules.schedule import service
 from src.schedule_assistant.modules.schedule.schemas import (
@@ -19,7 +22,7 @@ from src.schedule_assistant.modules.schedule.schemas import (
 )
 from src.schedule_assistant.modules.schedule_config.schemas import CoursesConfig, StudentsGroups
 
-router = APIRouter(prefix="/schedule", tags=["Schedule"])
+router = APIRouter(prefix="/terms/{term_id}/schedule", tags=["Schedule"])
 integration_router = APIRouter(prefix="/integration", tags=["Schedule Integration"])
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -32,38 +35,47 @@ def _user_email(user_and_token: VerifyTokenDep) -> str:
 
 
 @router.get("/my-groups")
-async def get_my_groups(user_and_token: VerifyTokenDep, config_repo: ScheduleConfigRepoDep) -> list[StudentsGroups]:
+async def get_my_groups(
+    user_and_token: VerifyTokenDep, config_repo: ReadableScheduleConfigRepoDep
+) -> list[StudentsGroups]:
     return service.get_my_groups(config_repo, _user_email(user_and_token))
 
 
 @integration_router.get("/event-groups")
-async def list_event_groups(_: ServiceTokenDep, config_repo: ScheduleConfigRepoDep) -> ListVirtualEventGroupsResponse:
-    return ListVirtualEventGroupsResponse(event_groups=service.list_virtual_event_groups(config_repo))
+async def list_event_groups(
+    _: ServiceTokenDep, config_repos: VisibleScheduleConfigReposDep
+) -> ListVirtualEventGroupsResponse:
+    """Event groups of every visible term (preliminary or published), one per alias."""
+    return ListVirtualEventGroupsResponse(event_groups=service.list_virtual_event_groups(config_repos))
 
 
 @integration_router.get("/users/{email}/predefined")
 async def get_predefined_aliases(
-    email: str, _: ServiceEmailAccessDep, config_repo: ScheduleConfigRepoDep
+    email: str, _: ServiceEmailAccessDep, config_repos: RunningScheduleConfigReposDep
 ) -> PredefinedAliasesResponse:
-    return PredefinedAliasesResponse(event_groups=service.get_predefined_aliases(config_repo, email))
+    """Aliases of `email` in visible terms that have not ended yet (running or upcoming)."""
+    return PredefinedAliasesResponse(event_groups=service.get_predefined_aliases(config_repos, email))
 
 
 @integration_router.get("/users/{email}/groups")
 async def get_user_groups(
-    email: str, _: ServiceEmailAccessDep, config_repo: ScheduleConfigRepoDep
+    email: str, _: ServiceEmailAccessDep, config_repos: RunningScheduleConfigReposDep
 ) -> UserGroupsResponse:
     """
-    Groups of `email` (case-insensitive), sorted by code: student groups of every section whose membership list contains
-    it, and groups the instructor with this email teaches. Membership lists are never returned.
+    Groups of `email` (case-insensitive) in visible terms that have not ended yet, sorted by code: student groups of
+    every section whose membership list contains it, and groups the instructor with this email teaches. Membership
+    lists are never returned.
     """
     return UserGroupsResponse(
-        student_groups=[_user_group(group) for group in service.get_my_groups(config_repo, email)],
-        taught_groups=[_user_group(group) for group in service.get_taught_groups(config_repo, email)],
+        student_groups=_user_groups(service.get_my_groups(config_repo, email) for config_repo in config_repos),
+        taught_groups=_user_groups(service.get_taught_groups(config_repo, email) for config_repo in config_repos),
     )
 
 
-def _user_group(group: StudentsGroups) -> UserGroup:
-    return UserGroup(code=group.code, name=group.name)
+def _user_groups(groups_by_term: Iterable[list[StudentsGroups]]) -> list[UserGroup]:
+    """One group per code; the latest term names it."""
+    by_code = {group.code: UserGroup(code=group.code, name=group.name) for groups in groups_by_term for group in groups}
+    return [by_code[code] for code in sorted(by_code)]
 
 
 @integration_router.post(
@@ -74,9 +86,10 @@ def _user_group(group: StudentsGroups) -> UserGroup:
 async def get_event_groups_ics(
     request: BatchAliasesIcsRequest,
     _: ServiceTokenDep,
-    config_repo: ScheduleConfigRepoDep,
+    config_repos: VisibleScheduleConfigReposDep,
 ) -> FastAPIResponse:
-    return FastAPIResponse(content=service.get_aliases_ics(config_repo, request.aliases), media_type=ICS_MEDIA_TYPE)
+    """Meetings of the requested aliases from every visible term."""
+    return FastAPIResponse(content=service.get_aliases_ics(config_repos, request.aliases), media_type=ICS_MEDIA_TYPE)
 
 
 @integration_router.get(
@@ -84,26 +97,25 @@ async def get_event_groups_ics(
     response_class=FastAPIResponse,
     responses={200: {"content": {"text/calendar": {"schema": {"type": "string"}}}}},
 )
-async def get_event_group_ics(alias: str, _: ServiceTokenDep, config_repo: ScheduleConfigRepoDep) -> FastAPIResponse:
-    return FastAPIResponse(content=service.get_group_ics(config_repo, alias), media_type=ICS_MEDIA_TYPE)
+async def get_event_group_ics(
+    alias: str, _: ServiceTokenDep, config_repos: VisibleScheduleConfigReposDep
+) -> FastAPIResponse:
+    """Meetings of the alias from every visible term."""
+    return FastAPIResponse(content=service.get_group_ics(config_repos, alias), media_type=ICS_MEDIA_TYPE)
 
 
 @router.get("/groups/{group_code}")
-async def get_group_schedule(
-    group_code: str, _user_and_token: VerifyTokenDep, config_repo: ScheduleConfigRepoDep
-) -> CoursesConfig:
+async def get_group_schedule(group_code: str, config_repo: ReadableScheduleConfigRepoDep) -> CoursesConfig:
     return service.get_group_schedule(config_repo, group_code)
 
 
 @router.get("/instructors/{instructor_id}")
-async def get_instructor_schedule(
-    instructor_id: str, _user_and_token: VerifyTokenDep, config_repo: ScheduleConfigRepoDep
-) -> CoursesConfig:
+async def get_instructor_schedule(instructor_id: str, config_repo: ReadableScheduleConfigRepoDep) -> CoursesConfig:
     return service.get_instructor_schedule(config_repo, instructor_id)
 
 
 @router.get("/export.xlsx")
-async def export_schedule_xlsx(_user_and_token: VerifyTokenDep, config_repo: ScheduleConfigRepoDep) -> FastAPIResponse:
+async def export_schedule_xlsx(config_repo: ReadableScheduleConfigRepoDep) -> FastAPIResponse:
     file_bytes, filename = service.export_schedule_xlsx(config_repo)
     ascii_name = filename.encode("ascii", "ignore").decode("ascii") or "schedule.xlsx"
     quoted = quote(filename)

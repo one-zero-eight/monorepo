@@ -27,10 +27,11 @@ from src.schedule_assistant.modules.schedule_config.validation import (
     validate_sections,
 )
 from src.schedule_assistant.weekday import Weekday
+from tests.schedule_assistant.terms import TERM, make_term
 
 
 def _minimal_term() -> TermConfig:
-    return TermConfig(
+    return make_term(
         name="Spring 2026",
         semester=TermConfig.DateRange(
             start_date=dtm.date(2026, 6, 1),
@@ -448,7 +449,7 @@ async def test_put_courses_returns_422_for_invalid_references(
     )
 
     response = await authenticated_client.post(
-        "/schedule-config/courses",
+        f"{TERM}/schedule-config/courses",
         json=CourseConfig(
             name="Elective",
             section_code="core",

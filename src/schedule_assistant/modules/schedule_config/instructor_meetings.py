@@ -1,6 +1,9 @@
 from src.schedule_assistant.modules.issues.meetings import meeting_instructor_ids
 from src.schedule_assistant.modules.schedule_config.schemas import CourseConfig, TermConfig
-from src.schedule_assistant.modules.schedule_config.semester_windows import resolve_session_window
+from src.schedule_assistant.modules.schedule_config.semester_windows import (
+    resolve_audience_days,
+    resolve_session_window,
+)
 from src.schedule_assistant.modules.schedule_config.weekly_dates import expand_weekly_slot
 
 
@@ -40,7 +43,7 @@ def count_meetings_by_instructor(
                     if session.active is None or (window.start_date <= occurrence.date <= window.end_date):
                         bump(occurrence.instructor)
                 for slot in session.weekly_pattern or []:
-                    if term.days and slot.weekday not in term.days:
+                    if slot.weekday not in resolve_audience_days(term, list(session.audience or component.audience)):
                         continue
                     for resolved in expand_weekly_slot(slot, window, term.starting_day):
                         if resolved.occurrence is not None:

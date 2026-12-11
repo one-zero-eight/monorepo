@@ -34,5 +34,5 @@ async def test_booking_review_requires_term(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
-    response = await authenticated_client.get("/bookings/review")
+    response = await authenticated_client.get("/terms/missing/bookings/review")
     assert response.status_code == 404

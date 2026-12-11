@@ -3,12 +3,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 from src.schedule_assistant.modules.schedule_config.schemas import (
-    BlockRef,
     ComponentSessionSeries,
     CourseConfig,
     CoursesConfig,
     InstructorConfig,
     InstructorSlotPreferenceLevel,
+    PeriodRef,
     RoomAttributeDef,
     RoomConfig,
     SectionsConfig,
@@ -17,7 +17,11 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     TermConfig,
     WeeklyPatternSlot,
 )
-from src.schedule_assistant.modules.schedule_config.semester_windows import resolve_session_window
+from src.schedule_assistant.modules.schedule_config.semester_windows import (
+    resolve_audience_days,
+    resolve_session_window,
+    union_semester_window,
+)
 from src.schedule_assistant.modules.schedule_config.weekly_dates import active_weekly_dates
 from src.schedule_assistant.weekday import week_start_for_date
 
@@ -269,29 +273,51 @@ def _validate_weekly_slot_edits(
 
 def validate_term(term: TermConfig) -> list[str]:
     errors: list[str] = []
-    if term.semester.start_date > term.semester.end_date:
-        errors.append("term.semester.start_date must be on or before end_date")
-    for index, slot in enumerate(term.time_slots):
-        if not _time_before(slot.start_time, slot.end_time):
-            errors.append(f"term.time_slots[{index}]: start_time must be before end_time")
-    seen_blocks: set[str] = set()
-    for index, block in enumerate(term.blocks):
-        path = f"term.blocks[{index}]"
-        if not block.id.strip():
-            errors.append(f"{path}.id must not be empty")
-        elif block.id in seen_blocks:
-            errors.append(f"{path}.id {block.id!r} is duplicated")
-        seen_blocks.add(block.id)
-        if not block.name.strip():
-            errors.append(f"{path}.name must not be empty")
-        if block.start_date > block.end_date:
-            errors.append(f"{path}.start_date must be on or before end_date")
-        if not term.semester.start_date <= block.start_date <= block.end_date <= term.semester.end_date:
-            errors.append(f"{path} must be inside term.semester")
-        for previous in term.blocks[:index]:
-            if max(previous.start_date, block.start_date) <= min(previous.end_date, block.end_date):
-                errors.append(f"{path} overlaps block {previous.id!r} (inclusive dates)")
+    errors.extend(_validate_periods_and_time_grids(term))
     errors.extend(_validate_room_attribute_defs(term.room_attributes))
+    return errors
+
+
+def _validate_periods_and_time_grids(term: TermConfig) -> list[str]:
+    """Named periods and time grids, and the program references to them."""
+    errors: list[str] = []
+    period_ids: set[str] = set()
+    for index, period in enumerate(term.periods):
+        path = f"term.periods[{index}]"
+        if not period.id.strip():
+            errors.append(f"{path}.id must not be empty")
+        elif period.id in period_ids:
+            errors.append(f"{path}.id {period.id!r} is duplicated")
+        period_ids.add(period.id)
+        if not period.name.strip():
+            errors.append(f"{path}.name must not be empty")
+        if period.start_date > period.end_date:
+            errors.append(f"{path}.start_date must be on or before end_date")
+    time_grid_ids: set[str] = set()
+    for index, time_grid in enumerate(term.time_grids):
+        path = f"term.time_grids[{index}]"
+        if not time_grid.id.strip():
+            errors.append(f"{path}.id must not be empty")
+        elif time_grid.id in time_grid_ids:
+            errors.append(f"{path}.id {time_grid.id!r} is duplicated")
+        time_grid_ids.add(time_grid.id)
+        if not time_grid.name.strip():
+            errors.append(f"{path}.name must not be empty")
+        if not time_grid.days:
+            errors.append(f"{path}.days must not be empty")
+        errors.extend(f"{path}.days has duplicated {day}" for day in find_duplicates(time_grid.days))
+        if not time_grid.time_slots:
+            errors.append(f"{path}.time_slots must not be empty")
+        for slot_index, slot in enumerate(time_grid.time_slots):
+            if not _time_before(slot.start_time, slot.end_time):
+                errors.append(f"{path}.time_slots[{slot_index}]: start_time must be before end_time")
+    for section_index, section in enumerate(term.sections):
+        for program_index, program in enumerate(section.programs):
+            path = f"term.sections[{section_index}].programs[{program_index}]"
+            if program.period is not None and program.period not in period_ids:
+                errors.append(f"{path}.period references unknown term period {program.period!r}")
+            if program.time_grid is not None and program.time_grid not in time_grid_ids:
+                errors.append(f"{path}.time_grid references unknown term time grid {program.time_grid!r}")
     return errors
 
 
@@ -400,16 +426,18 @@ def _validate_instructor_slot_preferences(
 ) -> list[str]:
     errors: list[str] = []
     teaching_day_names = set(teaching_days_from_term_config(term))
-    slot_starts = {_clock_time(slot.start_time) for slot in term.time_slots}
+    slot_starts = {_clock_time(slot.start_time) for slot in term.main_grid.time_slots}
     seen: set[tuple[str, dtm.time]] = set()
     for index, entry in enumerate(instructor.slot_preferences):
         prefix = f"{path_prefix}[{index}]"
         day_name = entry.weekday.value
         if day_name not in teaching_day_names:
-            errors.append(f"{prefix}.weekday {day_name!r} is not in term.days")
+            errors.append(f"{prefix}.weekday {day_name!r} is not a teaching day of the main term time grid")
         entry_start = _clock_time(entry.start_time)
         if entry_start not in slot_starts:
-            errors.append(f"{prefix}.start_time {entry.start_time!r} does not match any term.time_slots start_time")
+            errors.append(
+                f"{prefix}.start_time {entry.start_time!r} does not match any slot start of the main term time grid"
+            )
         key = (day_name, entry_start)
         if key in seen:
             errors.append(f"{prefix}: duplicate weekday+start_time ({day_name!r}, {entry.start_time!r})")
@@ -420,7 +448,7 @@ def _validate_instructor_slot_preferences(
 
 
 def teaching_days_from_term_config(term: TermConfig) -> list[str]:
-    configured_days = list(dict.fromkeys(term.days))
+    configured_days = list(dict.fromkeys(term.main_grid.days))
     if not configured_days:
         return []
     start_day = term.starting_day
@@ -511,18 +539,6 @@ def validate_sections(config: SectionsConfig) -> list[str]:
                             f"sections[{section_index}].programs[{program_index}].tracks[{track_index}].groups "
                             f"references unknown group {group_code!r}",
                         )
-            if program.time_slots:
-                for slot_index, slot in enumerate(program.time_slots):
-                    if not _time_before(slot.start_time, slot.end_time):
-                        errors.append(
-                            f"sections[{section_index}].programs[{program_index}].time_slots[{slot_index}]: "
-                            "start_time must be before end_time",
-                        )
-            if program.semester is not None and program.semester.start_date > program.semester.end_date:
-                errors.append(
-                    f"sections[{section_index}].programs[{program_index}].semester.start_date "
-                    "must be on or before end_date",
-                )
 
     errors.extend(f"Duplicate program code: {code!r}" for code in find_duplicates(program_codes))
     return errors
@@ -555,7 +571,7 @@ def _validate_session_window(
     ctx: ValidationContext,
     path: str,
 ) -> list[str]:
-    # Unbound series preserve audience behavior, including dates outside term.semester.
+    # Unbound series preserve audience behavior: the periods of their programs.
     if session.active is None:
         return []
     if ctx.term is None:
@@ -568,8 +584,9 @@ def _validate_session_window(
         resolved = resolve_active_range(term, session.active)
     except ValueError as exc:
         return [f"{path}.active: {exc}"]
-    if not term.semester.start_date <= resolved.start_date <= resolved.end_date <= term.semester.end_date:
-        errors.append(f"{path}.active must resolve inside term.semester")
+    bounds = union_semester_window(term)
+    if not bounds.start_date <= resolved.start_date <= resolved.end_date <= bounds.end_date:
+        errors.append(f"{path}.active must resolve inside the term periods")
     window = resolve_session_window(term, audiences, session.active, sections=ctx.sections)
     if window is None:
         errors.append(f"{path}.active has an empty intersection with the audience semester")
@@ -583,7 +600,7 @@ def _validate_session_window(
         source_dates = active_weekly_dates(window, slot.weekday, term.starting_day)
         source_weeks = {week_start_for_date(date, term.starting_day) for date in source_dates}
         if not active_weekly_dates(window, slot.weekday, term.starting_day, slot.alternation) or (
-            term.days and slot.weekday not in term.days
+            slot.weekday not in resolve_audience_days(term, audiences, sections=ctx.sections)
         ):
             errors.append(f"{slot_path} has no source dates in the effective session window")
         for edit_index, edit in enumerate(slot.edits or []):
@@ -758,17 +775,17 @@ def validate_courses(config: CoursesConfig, ctx: ValidationContext) -> list[str]
 def validate_term_config(term: TermConfig, ctx: ValidationContext) -> list[str]:
     errors = validate_term(term)
     if ctx.term is not None:
-        removed_blocks = {block.id for block in ctx.term.blocks} - {block.id for block in term.blocks}
-        referenced_blocks = {
-            session.active.block
+        removed_periods = {period.id for period in ctx.term.periods} - {period.id for period in term.periods}
+        referenced_periods = {
+            session.active.period
             for course in ctx.courses.courses
             for component in course.components
             for session in component.sessions or []
-            if isinstance(session.active, BlockRef)
+            if isinstance(session.active, PeriodRef)
         }
         errors.extend(
-            f"Cannot remove term block {block_id!r}: still referenced by session series"
-            for block_id in sorted(removed_blocks & referenced_blocks)
+            f"Cannot remove term period {period_id!r}: still referenced by session series"
+            for period_id in sorted(removed_periods & referenced_periods)
         )
     errors.extend(
         validate_sections(

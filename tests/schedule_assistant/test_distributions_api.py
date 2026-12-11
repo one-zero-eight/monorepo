@@ -14,12 +14,13 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     TermConfig,
     TermPartialUpdate,
 )
+from tests.schedule_assistant.terms import TERM, make_term
 
 FIXTURES = Path(__file__).parent / "fixtures" / "distributions"
 
 
 def _seed_config(repo: ScheduleConfigRepository) -> None:
-    term = TermConfig(
+    term = make_term(
         name="Spring 2026",
         semester=TermConfig.DateRange(
             start_date=dtm.date(2026, 1, 1),
@@ -97,7 +98,7 @@ async def test_preview_core_distribution(
         )
     }
     response = await authenticated_client.post(
-        "/distributions/preview",
+        f"{TERM}/distributions/preview",
         data={"section_code": "core"},
         files=files,
     )
@@ -136,7 +137,7 @@ async def test_apply_updates_only_mapped_groups(
         )
     }
     response = await authenticated_client.post(
-        "/distributions/apply",
+        f"{TERM}/distributions/apply",
         data={
             "section_code": "core",
             "mapping": json.dumps(mapping),
@@ -158,7 +159,7 @@ async def test_apply_updates_only_mapped_groups(
     assert by_code["B24-CBS-02"].students == []
     assert by_code["other-core"].students == ["keep@innopolis.university"]
 
-    history = await authenticated_client.get("/distributions/uploads", params={"section_code": "core"})
+    history = await authenticated_client.get(f"{TERM}/distributions/uploads", params={"section_code": "core"})
     assert history.status_code == 200, history.text
     items = history.json()
     assert len(items) == 1
@@ -168,12 +169,12 @@ async def test_apply_updates_only_mapped_groups(
     assert items[0]["stats"]["mapped_label_count"] == 1
     assert items[0]["updated_group_count"] == 1
 
-    detail = await authenticated_client.get(f"/distributions/uploads/{payload['upload_id']}")
+    detail = await authenticated_client.get(f"{TERM}/distributions/uploads/{payload['upload_id']}")
     assert detail.status_code == 200
     assert detail.json()["mapping"]["B25-CSE-01"] == "B25-CSE-01"
     assert detail.json()["skipped_labels"] == ["B24-CBS-02"]
 
-    download = await authenticated_client.get(f"/distributions/uploads/{payload['upload_id']}/file")
+    download = await authenticated_client.get(f"{TERM}/distributions/uploads/{payload['upload_id']}/file")
     assert download.status_code == 200
     assert download.content[:2] == b"PK"
     assert "attachment" in download.headers.get("content-disposition", "")

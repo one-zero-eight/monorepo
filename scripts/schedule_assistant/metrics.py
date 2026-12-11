@@ -246,7 +246,7 @@ def _is_consecutive(a: FlatMeeting, b: FlatMeeting, time_slots: list[dtm.time]) 
 
 
 def _lec_tut_same_room_stats(events: list[FlatMeeting], cfg: ScheduleConfig) -> int:
-    time_slots = [slot.start_time for slot in cfg.term.time_slots]
+    time_slots = [slot.start_time for slot in cfg.term.main_grid.time_slots]
     tuts_by_slot_room: dict[tuple[int, str, int, str], list[FlatMeeting]] = defaultdict(list)
     same_room_pairs: set[tuple[int, int, int]] = set()
     for e in events:
@@ -407,7 +407,7 @@ def _back_to_back_lecture_tutorial_scheduled(events: list[FlatMeeting], cfg: Sch
     # on the same day, and the tut occupies the slot immediately after the
     # lec. "Immediately after" is slot-index based (tut.slot == lec.slot + 1)
     # so fixed breaks between slots don't invalidate adjacency.
-    time_slots = [slot.start_time for slot in cfg.term.time_slots]
+    time_slots = [slot.start_time for slot in cfg.term.main_grid.time_slots]
     tuts_by_day_slot: dict[tuple[int, str, int], list[FlatMeeting]] = defaultdict(list)
     for e in events:
         if str(e.component_tag).lower() == "tut":
@@ -648,7 +648,7 @@ def calculate_schedule_metrics(result: SolveResult, cfg: ScheduleConfig) -> Sche
     events = list(_iter_flat_meetings(result.schedule, cfg)) if result.status in ("OPTIMAL", "FEASIBLE") else []
     group_sizes = _group_size_map(cfg)
     room_caps = {room.id: room.capacity for room in cfg.rooms}
-    total_slots = len(teaching_days(cfg)) * len(cfg.term.time_slots)
+    total_slots = len(teaching_days(cfg)) * len(cfg.term.main_grid.time_slots)
 
     per_group_day_load: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     per_group_day_subjects: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
@@ -776,7 +776,7 @@ def calculate_schedule_metrics(result: SolveResult, cfg: ScheduleConfig) -> Sche
     (
         instructor_room_swaps_consecutive_opportunities,
         instructor_room_swaps_consecutive,
-    ) = _instructor_room_swaps_consecutive(events, [slot.start_time for slot in cfg.term.time_slots])
+    ) = _instructor_room_swaps_consecutive(events, [slot.start_time for slot in cfg.term.main_grid.time_slots])
     b2b_possible, b2b_total = _back_to_back_lec_tut_counts(cfg)
     back_to_back_lec_tut_scheduled = _back_to_back_lecture_tutorial_scheduled(events, cfg)
     same_day_lec_tut_lab_possible = _same_day_lec_tut_lab_possible(cfg)

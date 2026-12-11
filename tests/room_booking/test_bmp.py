@@ -9,7 +9,12 @@ from zoneinfo import ZoneInfo
 import exchangelib
 import exchangelib.errors
 import pytest
-from exchangelib.items import MOVE_TO_DELETED_ITEMS, NEVER_OVERWRITE, SEND_TO_ALL_AND_SAVE_COPY
+from exchangelib.items import (
+    MOVE_TO_DELETED_ITEMS,
+    NEVER_OVERWRITE,
+    SEND_TO_ALL_AND_SAVE_COPY,
+    SEND_TO_CHANGED_AND_SAVE_COPY,
+)
 from exchangelib.recurrence import Recurrence
 from fastapi.testclient import TestClient
 
@@ -47,6 +52,7 @@ def meeting(item_id: str, **fields: Any) -> SimpleNamespace:
         "operation_id": None,
         "resources": [attendee(ROOM.resource_email)],
         "required_attendees": None,
+        "optional_attendees": None,
         "recurrence": None,
         "deleted_occurrences": None,
         "modified_occurrences": None,
@@ -119,6 +125,215 @@ def test_create_sends_new_operations_once_and_keeps_request_order(exchange: Simp
     assert sent.operation_id == "op-new"
     assert sent.categories[0] == "Auto"
     assert [resource.mailbox.email_address for resource in sent.resources] == [ROOM.resource_email]
+
+
+def test_create_invites_instructors_alongside_the_room_in_one_write(exchange: SimpleNamespace) -> None:
+    booking = request("op-instructors")
+    booking.participant_emails = ["teacher@example.test", "colleague@example.test"]
+    exchange.account.bulk_create.return_value = [SimpleNamespace(id="new", changekey="ck")]
+    exchange.account.fetch.return_value = [SimpleNamespace(id="new", uid="uid-new")]
+
+    [result] = exchange.repository.create([booking])
+
+    assert result.booking_id == "new"
+    exchange.account.bulk_create.assert_called_once()
+    [[_, [sent]], kwargs] = exchange.account.bulk_create.call_args
+    assert kwargs["send_meeting_invitations"] == SEND_TO_ALL_AND_SAVE_COPY
+    assert [attendee.mailbox.email_address for attendee in sent.required_attendees] == booking.participant_emails
+    assert [resource.mailbox.email_address for resource in sent.resources] == [ROOM.resource_email]
+    exchange.account.bulk_update.assert_not_called()
+
+
+def participant_change(desired: list[str], expected: list[str], booking_id: str = "old") -> BmpUpdateRequest:
+    return BmpUpdateRequest(
+        booking_id=booking_id,
+        room_id=ROOM.id,
+        start=START,
+        end=END,
+        participant_emails=desired,
+        expected=BmpExpectedPlacement(room_id=ROOM.id, start=START, end=END, participant_emails=expected),
+    )
+
+
+def test_adding_people_updates_the_existing_meeting_and_notifies_only_changed_guests(exchange: SimpleNamespace) -> None:
+    old = meeting("old")
+    exchange.account.fetch.return_value = [old]
+    exchange.account.bulk_update.return_value = [("old", "fresh")]
+
+    [result] = exchange.repository.update([participant_change(["teacher@example.test"], [])])
+
+    assert result.updated and result.booking_id == "old"
+    [(sent, fields)] = exchange.account.bulk_update.call_args.args[0]
+    assert sent.uid == "uid-old" and (sent.start, sent.end) == (START, END)
+    assert fields == ["required_attendees"]
+    assert [person.mailbox.email_address for person in sent.required_attendees] == ["teacher@example.test"]
+    assert sent.resources == [attendee(ROOM.resource_email)]
+    assert (
+        exchange.account.bulk_update.call_args.kwargs["send_meeting_invitations_or_cancellations"]
+        == SEND_TO_CHANGED_AND_SAVE_COPY
+    )
+    exchange.account.bulk_create.assert_not_called()
+    exchange.account.bulk_delete.assert_not_called()
+
+
+@pytest.mark.parametrize("desired", [[], ["replacement@example.test"]])
+def test_replacing_or_removing_people_preserves_resources(exchange: SimpleNamespace, desired: list[str]) -> None:
+    old = meeting(
+        "old",
+        required_attendees=[attendee("teacher@example.test"), attendee(ROOM.resource_email)],
+        optional_attendees=[attendee("optional@example.test")],
+    )
+    exchange.account.fetch.return_value = [old]
+    exchange.account.bulk_update.return_value = [("old", "fresh")]
+
+    [result] = exchange.repository.update(
+        [participant_change(desired, ["teacher@example.test", "optional@example.test"])]
+    )
+
+    assert result.updated
+    assert old.optional_attendees is None
+    assert [person.mailbox.email_address for person in old.required_attendees] == [ROOM.resource_email, *desired]
+    assert old.resources == [attendee(ROOM.resource_email)]
+    assert set(exchange.account.bulk_update.call_args.args[0][0][1]) == {"required_attendees", "optional_attendees"}
+    assert (
+        exchange.account.bulk_update.call_args.kwargs["send_meeting_invitations_or_cancellations"]
+        == SEND_TO_CHANGED_AND_SAVE_COPY
+    )
+
+
+def test_existing_attendee_answers_are_preserved_when_adding_another_person(exchange: SimpleNamespace) -> None:
+    previous = attendee("previous@example.test", response="Accept")
+    old = meeting("old", required_attendees=[previous])
+    exchange.account.fetch.return_value = [old]
+    exchange.account.bulk_update.return_value = [("old", "fresh")]
+
+    [result] = exchange.repository.update(
+        [participant_change(["previous@example.test", "new@example.test"], ["previous@example.test"])]
+    )
+
+    assert result.updated
+    assert old.required_attendees[0] is previous and previous.response_type == "Accept"
+    assert [person.mailbox.email_address for person in old.required_attendees] == [
+        "previous@example.test",
+        "new@example.test",
+    ]
+
+
+def test_room_mailboxes_cannot_be_added_as_invited_people(exchange: SimpleNamespace) -> None:
+    exchange.account.fetch.return_value = [meeting("old")]
+
+    [result] = exchange.repository.update([participant_change([ROOM.resource_email], [])])
+
+    assert not result.updated and "resources" in str(result.error)
+    exchange.account.bulk_update.assert_not_called()
+
+
+def test_participant_snapshot_rejects_concurrent_changes(exchange: SimpleNamespace) -> None:
+    exchange.account.fetch.return_value = [meeting("old", required_attendees=[attendee("someone@example.test")])]
+
+    [result] = exchange.repository.update([participant_change(["teacher@example.test"], [])])
+
+    assert not result.updated and "changed in Outlook" in str(result.error)
+    exchange.account.bulk_update.assert_not_called()
+
+
+def test_participant_retry_does_not_send_an_applied_invitation_again(exchange: SimpleNamespace) -> None:
+    exchange.account.fetch.side_effect = [
+        [meeting("old")],
+        [meeting("old", required_attendees=[attendee("teacher@example.test")])],
+    ]
+    exchange.account.bulk_update.side_effect = exchangelib.errors.ErrorIrresolvableConflict("uncertain response")
+
+    [result] = exchange.repository.update([participant_change(["teacher@example.test"], [])])
+
+    assert result.updated
+    exchange.account.bulk_update.assert_called_once()
+
+
+def test_participant_order_case_and_duplicate_addresses_do_not_cause_resending(exchange: SimpleNamespace) -> None:
+    exchange.account.fetch.return_value = [meeting("old", required_attendees=[attendee("Teacher@example.test")])]
+
+    [result] = exchange.repository.update([participant_change(["teacher@EXAMPLE.test", "Teacher@example.test"], [])])
+
+    assert result.updated
+    exchange.account.bulk_update.assert_not_called()
+
+
+def test_mixed_updates_use_separate_notification_modes_and_retry_only_the_failed_group(
+    exchange: SimpleNamespace,
+) -> None:
+    exchange.account.fetch.side_effect = [[meeting("old"), meeting("move")], [meeting("move")]]
+    exchange.account.bulk_update.side_effect = [
+        [("old", "new")],
+        exchangelib.errors.ErrorIrresolvableConflict("stale"),
+        [("move", "fresh")],
+    ]
+    moving = BmpUpdateRequest(
+        booking_id="move",
+        room_id=ROOM.id,
+        start=START + dtm.timedelta(hours=2),
+        end=END + dtm.timedelta(hours=2),
+        expected=BmpExpectedPlacement(room_id=ROOM.id, start=START, end=END),
+    )
+
+    results = exchange.repository.update([participant_change(["teacher@example.test"], []), moving])
+
+    assert all(result.updated for result in results)
+    assert [result.booking_id for result in results] == ["old", "move"]
+    calls = exchange.account.bulk_update.call_args_list
+    assert [call.kwargs["send_meeting_invitations_or_cancellations"] for call in calls] == [
+        SEND_TO_CHANGED_AND_SAVE_COPY,
+        SEND_TO_ALL_AND_SAVE_COPY,
+        SEND_TO_ALL_AND_SAVE_COPY,
+    ]
+    assert [item.id for item, _ in calls[-1].args[0]] == ["move"]
+
+
+def test_modified_occurrence_has_its_own_invitation_snapshot(exchange: SimpleNamespace) -> None:
+    original = START + dtm.timedelta(weeks=1)
+    master = meeting(
+        "master",
+        recurrence=weekly(3).to_exchangelib_recurrence(),
+        modified_occurrences=[
+            SimpleNamespace(id="edited", original_start=original, start=original, end=original + dtm.timedelta(hours=1))
+        ],
+    )
+    edited = meeting(
+        "edited",
+        start=original,
+        end=original + dtm.timedelta(hours=1),
+        required_attendees=[attendee("previous@example.test")],
+    )
+    exchange.account.fetch.side_effect = [[master], [edited]]
+    exchange.account.bulk_update.return_value = [("edited", "fresh")]
+    change = participant_change(["replacement@example.test"], ["previous@example.test"], "master")
+    change.occurrence_start = original
+    change.start = change.expected.start = original
+    change.end = change.expected.end = original + dtm.timedelta(hours=1)
+
+    [result] = exchange.repository.update([change])
+
+    assert result.updated and result.booking_id == "edited"
+    [(sent, fields)] = exchange.account.bulk_update.call_args.args[0]
+    assert sent.id == "edited" and fields == ["required_attendees"]
+    assert [person.mailbox.email_address for person in sent.required_attendees] == ["replacement@example.test"]
+    assert master.required_attendees is None
+
+
+def test_listing_includes_people_but_not_rooms(exchange: SimpleNamespace) -> None:
+    exchange.calendar.filter.return_value = Query(
+        [
+            meeting(
+                "old",
+                required_attendees=[attendee(ROOM.resource_email), attendee("teacher@example.test")],
+                optional_attendees=[attendee("optional@example.test")],
+            )
+        ]
+    )
+
+    [booking] = exchange.repository.list_bookings(START, END)
+
+    assert booking.participant_emails == ["teacher@example.test", "optional@example.test"]
 
 
 def test_create_reports_a_rejected_item_without_hiding_the_others(exchange: SimpleNamespace) -> None:
@@ -554,6 +769,18 @@ def test_create_route_rejects_reversed_times_and_duplicate_operations(
     assert reversed_times.status_code == 400
     assert duplicates.status_code == 400
     assert empty.status_code == 422
+
+
+def test_invitation_updates_require_the_previous_participant_snapshot(
+    room_booking_client: TestClient, api_key_headers: dict[str, str]
+) -> None:
+    change = participant_change(["teacher@example.test"], []).model_dump(mode="json")
+    change["expected"].pop("participant_emails")
+
+    response = room_booking_client.post("/bmp/bookings/update", headers=api_key_headers, json=[change])
+
+    assert response.status_code == 400
+    assert "Current participant_emails" in response.json()["detail"]
 
 
 def test_throttled_exchange_answers_503_with_retry_after(

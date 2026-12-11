@@ -1,11 +1,17 @@
 __all__ = [
     "DistributionUploadRepoDep",
     "ModeratorDep",
+    "OptionalUserDep",
     "PreferenceInviteRepoDep",
+    "PublicScheduleConfigRepoDep",
+    "ReadableScheduleConfigRepoDep",
+    "RunningScheduleConfigReposDep",
     "ScheduleConfigRepoDep",
     "ServiceTokenDep",
     "SessionDep",
+    "TermRepoDep",
     "VerifyTokenDep",
+    "VisibleScheduleConfigReposDep",
     "get_distribution_upload_repository",
     "get_preference_invite_repository",
     "get_schedule_config_repository",
@@ -30,7 +36,11 @@ from src.inh_accounts_sdk import UserTokenData, inh_accounts
 from src.schedule_assistant.config import settings
 from src.schedule_assistant.modules.distributions.repository import DistributionUploadRepository
 from src.schedule_assistant.modules.instructor_preferences.repository import PreferenceInviteRepository
+from src.schedule_assistant.modules.issues.booking_window import MSK
 from src.schedule_assistant.modules.schedule_config.repository import ScheduleConfigRepository
+from src.schedule_assistant.modules.terms.repository import TermRepository
+from src.schedule_assistant.modules.terms.schemas import TermStatus
+from src.schedule_assistant.utcnow import utcnow
 
 bearer_scheme = HTTPBearer(
     scheme_name="Bearer",
@@ -57,21 +67,50 @@ def get_session(request: Request) -> Generator[Session]:
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
-def get_schedule_config_repository(session: SessionDep) -> ScheduleConfigRepository:
-    return ScheduleConfigRepository(session)
+def get_term_repository(session: SessionDep) -> TermRepository:
+    return TermRepository(session)
+
+
+TermRepoDep = Annotated[TermRepository, Depends(get_term_repository)]
+
+
+def get_schedule_config_repository(session: SessionDep, term_id: str) -> ScheduleConfigRepository:
+    """Schedule config of the `{term_id}` path term; 404 when the term does not exist. No visibility check."""
+    config_repo = ScheduleConfigRepository(session, term_id)
+    if config_repo.get_status() is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Term not found: {term_id!r}")
+    return config_repo
+
+
+ScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_schedule_config_repository)]
+
+
+def get_visible_schedule_config_repositories(session: SessionDep, terms: TermRepoDep) -> list[ScheduleConfigRepository]:
+    """Configs of every term everyone sees, ordered by start date."""
+    return [ScheduleConfigRepository(session, term_id) for term_id in terms.visible_term_ids()]
+
+
+VisibleScheduleConfigReposDep = Annotated[
+    list[ScheduleConfigRepository], Depends(get_visible_schedule_config_repositories)
+]
+
+
+def get_running_schedule_config_repositories(session: SessionDep, terms: TermRepoDep) -> list[ScheduleConfigRepository]:
+    """Configs of terms everyone sees that have not ended yet (running or upcoming), ordered by start date."""
+    today = utcnow().astimezone(MSK).date()
+    return [ScheduleConfigRepository(session, term_id) for term_id in terms.visible_term_ids(running_on=today)]
+
+
+RunningScheduleConfigReposDep = Annotated[
+    list[ScheduleConfigRepository], Depends(get_running_schedule_config_repositories)
+]
 
 
 def get_preference_invite_repository(session: SessionDep) -> PreferenceInviteRepository:
     return PreferenceInviteRepository(session)
 
 
-def get_distribution_upload_repository(session: SessionDep) -> DistributionUploadRepository:
-    return DistributionUploadRepository(session)
-
-
-ScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_schedule_config_repository)]
 PreferenceInviteRepoDep = Annotated[PreferenceInviteRepository, Depends(get_preference_invite_repository)]
-DistributionUploadRepoDep = Annotated[DistributionUploadRepository, Depends(get_distribution_upload_repository)]
 
 
 SERVICE_SCOPE = "users"
@@ -178,3 +217,50 @@ async def verify_moderator_dep(
 
 
 ModeratorDep = Annotated[tuple[UserTokenData, str], Depends(verify_moderator_dep)]
+
+
+async def get_optional_user(
+    bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+) -> UserTokenData | None:
+    """The user of a valid token, or None without credentials; an invalid token is still rejected."""
+    if bearer is None or not bearer.credentials:
+        return None
+    user, _token = await verify_token_dep(bearer)
+    return user
+
+
+OptionalUserDep = Annotated[UserTokenData | None, Depends(get_optional_user)]
+
+
+def get_public_schedule_config_repository(
+    config_repo: ScheduleConfigRepoDep, user: OptionalUserDep
+) -> ScheduleConfigRepository:
+    """Schedule config for anonymous readers: hidden terms answer 404 except to moderators, who preview them."""
+    if config_repo.get_status() == TermStatus.HIDDEN and (user is None or not is_moderator_email(user.email)):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Term not found: {config_repo.term_id!r}")
+    return config_repo
+
+
+PublicScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_public_schedule_config_repository)]
+
+
+def get_readable_schedule_config_repository(
+    config_repo: ScheduleConfigRepoDep, user_and_token: VerifyTokenDep
+) -> ScheduleConfigRepository:
+    """Schedule config of a term the user may read: moderators read every term, others only visible ones."""
+    user, _token = user_and_token
+    if config_repo.get_status() == TermStatus.HIDDEN and not is_moderator_email(user.email):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Term not found: {config_repo.term_id!r}")
+    return config_repo
+
+
+ReadableScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_readable_schedule_config_repository)]
+
+
+def get_distribution_upload_repository(
+    session: SessionDep, config_repo: ReadableScheduleConfigRepoDep
+) -> DistributionUploadRepository:
+    return DistributionUploadRepository(session, config_repo.term_id)
+
+
+DistributionUploadRepoDep = Annotated[DistributionUploadRepository, Depends(get_distribution_upload_repository)]

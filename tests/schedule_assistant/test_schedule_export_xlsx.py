@@ -20,11 +20,12 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     WeeklyPatternSlot,
 )
 from src.schedule_assistant.weekday import Weekday
+from tests.schedule_assistant.terms import TERM, make_term
 
 
 def _sample_config() -> ScheduleConfig:
     return ScheduleConfig(
-        term=TermConfig(
+        term=make_term(
             name="Fall 2026",
             semester=TermConfig.DateRange(
                 start_date=dtm.date(2026, 9, 1),
@@ -182,16 +183,19 @@ def test_export_has_sheet_per_section_with_default_layouts() -> None:
     assert "A4:A6" in merges
     assert "A1:A2" in merges
     monday_slots = [
-        core.cell(r, 1).value for r in range(4, 4 + 3 * len(_sample_config().term.time_slots)) if core.cell(r, 1).value
+        core.cell(r, 1).value
+        for r in range(4, 4 + 3 * len(_sample_config().term.main_grid.time_slots))
+        if core.cell(r, 1).value
     ]
     assert monday_slots == [
-        f"{s.start_time.strftime('%H:%M')}-{s.end_time.strftime('%H:%M')}" for s in _sample_config().term.time_slots
+        f"{s.start_time.strftime('%H:%M')}-{s.end_time.strftime('%H:%M')}"
+        for s in _sample_config().term.main_grid.time_slots
     ]
 
     electives = wb["Electives"]
     assert electives["B1"].value == "Monday"
     assert electives["A2"].value == "Week 1"
-    legend_col = len(_sample_config().term.days) + 3
+    legend_col = len(_sample_config().term.teaching_days) + 3
     assert electives.cell(1, legend_col).value == "Short name"
     assert electives.cell(1, legend_col + 1).value == "Course Name"
     assert electives.cell(1, legend_col + 2).value == "Instructor"
@@ -329,7 +333,7 @@ def test_calendar_export_shows_time_only_when_different_from_row_slot(
     row_timezone: dtm.tzinfo | None,
 ) -> None:
     config = _sample_config()
-    for slot in config.term.time_slots:
+    for slot in config.term.main_grid.time_slots:
         slot.start_time = slot.start_time.replace(tzinfo=row_timezone)
         slot.end_time = slot.end_time.replace(tzinfo=row_timezone)
     start_time = start_time.replace(tzinfo=start_timezone)
@@ -413,7 +417,7 @@ def test_calendar_export_splits_programs_into_sheets() -> None:
 
     tech = wb["Electives Tech"]
     assert tech["B1"].value == "Monday"
-    legend_col = len(config.term.days) + 3
+    legend_col = len(config.term.teaching_days) + 3
     assert tech.cell(1, legend_col).value == "Short name"
     assert tech.cell(2, legend_col).value == "SRE"
     tech_found = False
@@ -661,7 +665,7 @@ async def test_export_xlsx_api(
 ) -> None:
     _seed_export_config(schedule_data_repo)
 
-    response = await authenticated_client.get("/schedule/export.xlsx")
+    response = await authenticated_client.get(f"{TERM}/schedule/export.xlsx")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith(
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

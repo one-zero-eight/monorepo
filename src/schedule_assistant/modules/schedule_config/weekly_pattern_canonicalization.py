@@ -10,7 +10,10 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     WeeklyPatternSlot,
     WeeklyPatternSlotEdit,
 )
-from src.schedule_assistant.modules.schedule_config.semester_windows import resolve_session_window
+from src.schedule_assistant.modules.schedule_config.semester_windows import (
+    resolve_audience_days,
+    resolve_session_window,
+)
 from src.schedule_assistant.modules.schedule_config.weekly_dates import (
     active_weekly_dates,
     expand_weekly_slot,
@@ -93,7 +96,7 @@ def _pattern_dates(
     slot: WeeklyPatternSlot, term: TermConfig, audiences: list[str], active: SessionActiveWindow | None
 ) -> list[dtm.date]:
     window = resolve_session_window(term, audiences, active)
-    if window is None or (term.days and slot.weekday not in term.days):
+    if window is None or (slot.weekday not in resolve_audience_days(term, audiences)):
         return []
     return active_weekly_dates(window, slot.weekday, term.starting_day, slot.alternation)
 
@@ -102,7 +105,7 @@ def _expand_slot(
     slot: WeeklyPatternSlot, term: TermConfig, audiences: list[str], active: SessionActiveWindow | None
 ) -> list[_Occurrence]:
     window = resolve_session_window(term, audiences, active)
-    if window is None or (term.days and slot.weekday not in term.days):
+    if window is None or (slot.weekday not in resolve_audience_days(term, audiences)):
         return []
     return [
         _Occurrence(

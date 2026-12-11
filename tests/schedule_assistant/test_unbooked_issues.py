@@ -16,6 +16,7 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     StudentsGroups,
     TermConfig,
 )
+from tests.schedule_assistant.terms import make_term
 
 
 def _checker(courses: CoursesConfig) -> IssueChecker:
@@ -31,7 +32,7 @@ def _checker(courses: CoursesConfig) -> IssueChecker:
             ],
             students_groups=[StudentsGroups(code="G1", estimated_size=10)],
         ),
-        term=TermConfig(
+        term=make_term(
             name="Summer 2026",
             semester=TermConfig.DateRange(
                 start_date=dtm.date(2026, 6, 1),

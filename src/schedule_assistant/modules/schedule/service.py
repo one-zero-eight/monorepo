@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from fastapi import HTTPException, status
 
 from src.schedule_assistant.modules.distributions.mapping import section_target_groups
@@ -52,7 +54,7 @@ def _published_student_groups(config_repo: ScheduleConfigRepository) -> list[Stu
     return section_target_groups(english_section, sections.students_groups)
 
 
-def list_virtual_event_groups(config: ScheduleConfigRepository) -> list[VirtualEventGroup]:
+def _term_event_groups(config: ScheduleConfigRepository) -> list[VirtualEventGroup]:
     student_groups = [
         VirtualEventGroup(
             alias=english_group_alias(group.code),
@@ -80,32 +82,37 @@ def list_virtual_event_groups(config: ScheduleConfigRepository) -> list[VirtualE
     aliases = [group.alias for group in groups]
     if len(aliases) != len(set(aliases)):
         raise RuntimeError("Virtual event group aliases must be unique")
-    groups.sort(key=lambda group: group.alias)
     return groups
 
 
-def get_predefined_aliases(config: ScheduleConfigRepository, user_email: str) -> list[str]:
+def list_virtual_event_groups(configs: list[ScheduleConfigRepository]) -> list[VirtualEventGroup]:
+    """Event groups of every given term, one per alias; the latest term (by start date) describes the group."""
+    by_alias: dict[str, VirtualEventGroup] = {}
+    for config in configs:
+        for group in _term_event_groups(config):
+            by_alias[group.alias] = group
+    return sorted(by_alias.values(), key=lambda group: group.alias)
+
+
+def _term_predefined_aliases(config: ScheduleConfigRepository, user_email: str) -> set[str]:
     normalized_email = _normalize_email(user_email)
-    aliases = [
+    aliases = {
         english_group_alias(group.code)
         for group in _published_student_groups(config)
         if any(_normalize_email(student) == normalized_email for student in group.students)
-    ]
+    }
     scheduled_instructors = filter_scheduled_instructors(
         config.get_instructors(),
         config.get_courses().courses,
     )
     instructor = find_instructor_by_email(scheduled_instructors, user_email)
     if instructor is not None and instructor.email:
-        aliases.append(teacher_alias(instructor.email))
-    return sorted(set(aliases))
+        aliases.add(teacher_alias(instructor.email))
+    return aliases
 
 
-def _group_by_alias(config: ScheduleConfigRepository, alias: str) -> VirtualEventGroup:
-    for group in list_virtual_event_groups(config):
-        if group.alias == alias:
-            return group
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event group not found")
+def get_predefined_aliases(configs: list[ScheduleConfigRepository], user_email: str) -> list[str]:
+    return sorted({alias for config in configs for alias in _term_predefined_aliases(config, user_email)})
 
 
 def _concrete_meetings(config: ScheduleConfigRepository) -> list[ScheduledMeeting]:
@@ -153,20 +160,6 @@ def _instructor_names(instructors: InstructorConfig) -> dict[str, str]:
 
 def _course_colors(courses: list[CourseConfig]) -> dict[str, str | None]:
     return {course.name: course.color for course in courses}
-
-
-def get_group_ics(config: ScheduleConfigRepository, alias: str) -> bytes:
-    group = _group_by_alias(config, alias)
-    instructors = config.get_instructors()
-    instructor_identities = _instructor_identities_by_group([group], instructors)
-    courses = config.get_courses().courses
-    meetings = _meetings_for_group(_calendar_meetings(config, courses), group, instructor_identities)
-    return render_calendar(
-        group.name,
-        [(alias, meeting) for meeting in meetings],
-        instructor_names=_instructor_names(instructors),
-        course_colors=_course_colors(courses),
-    )
 
 
 def _instructor_identities_by_group(
@@ -264,13 +257,18 @@ def _meeting_identity(meeting: ScheduledMeeting) -> tuple[object, ...]:
     )
 
 
-def get_aliases_ics(config: ScheduleConfigRepository, aliases: list[str]) -> bytes:
-    """Export requested groups that are still published."""
-    requested_aliases = set(aliases)
-    groups = [group for group in list_virtual_event_groups(config) if group.alias in requested_aliases]
-    if not groups:
-        return render_calendar("Schedule Assistant", [])
+@dataclass
+class _TermCalendar:
+    groups: list[VirtualEventGroup]
+    alias_meetings: list[tuple[str, ScheduledMeeting]]
+    instructor_names: dict[str, str]
+    course_colors: dict[str, str | None]
 
+
+def _term_calendar(config: ScheduleConfigRepository, aliases: set[str]) -> _TermCalendar:
+    groups = [group for group in _term_event_groups(config) if group.alias in aliases]
+    if not groups:
+        return _TermCalendar(groups=[], alias_meetings=[], instructor_names={}, course_colors={})
     instructors = config.get_instructors()
     instructor_identities = _instructor_identities_by_group(groups, instructors)
     courses = config.get_courses().courses
@@ -284,12 +282,40 @@ def get_aliases_ics(config: ScheduleConfigRepository, aliases: list[str]) -> byt
                 continue
             seen_meetings.add(identity)
             alias_meetings.append((group.alias, meeting))
-    return render_calendar(
-        "Schedule Assistant",
-        alias_meetings,
+    return _TermCalendar(
+        groups=groups,
+        alias_meetings=alias_meetings,
         instructor_names=_instructor_names(instructors),
         course_colors=_course_colors(courses),
     )
+
+
+def _render_terms(name: str, calendars: list[_TermCalendar]) -> bytes:
+    instructor_names: dict[str, str] = {}
+    course_colors: dict[str, str | None] = {}
+    for calendar in calendars:
+        instructor_names |= calendar.instructor_names
+        course_colors |= calendar.course_colors
+    return render_calendar(
+        name,
+        [alias_meeting for calendar in calendars for alias_meeting in calendar.alias_meetings],
+        instructor_names=instructor_names,
+        course_colors=course_colors,
+    )
+
+
+def get_group_ics(configs: list[ScheduleConfigRepository], alias: str) -> bytes:
+    """Calendar of one event group with its meetings from every given term."""
+    calendars = [_term_calendar(config, {alias}) for config in configs]
+    groups = [group for calendar in calendars for group in calendar.groups]
+    if not groups:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event group not found")
+    return _render_terms(groups[-1].name, calendars)
+
+
+def get_aliases_ics(configs: list[ScheduleConfigRepository], aliases: list[str]) -> bytes:
+    """Export requested groups that are still published, with their meetings from every given term."""
+    return _render_terms("Schedule Assistant", [_term_calendar(config, set(aliases)) for config in configs])
 
 
 def _build_selector_map(sections: SectionsConfig) -> dict[str, set[str]]:

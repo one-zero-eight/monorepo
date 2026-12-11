@@ -2,6 +2,7 @@
 
 import datetime as dtm
 import hashlib
+import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 
@@ -24,6 +25,18 @@ def _key(title: str, categories: list[str] | None) -> tuple[str, tuple[str, ...]
     return strip_auto_booking_title_prefix(title), tuple(
         category for category in sanitize_exchange_categories(categories) or [] if category != "Auto"
     )
+
+
+def _email_set(emails: list[str]) -> set[str]:
+    return {email.strip().casefold() for email in emails if email.strip()}
+
+
+def _request_fingerprint(request: BmpUpdateRequest) -> str:
+    data = request.model_dump(mode="json")
+    for participants in (data, data["expected"]):
+        if participants.get("participant_emails") is not None:
+            participants["participant_emails"] = sorted(_email_set(participants["participant_emails"]))
+    return json.dumps(data, sort_keys=True)
 
 
 def _describe(room: str, times: set[Occurrence]) -> str:
@@ -67,10 +80,12 @@ def _as_plan(slot: BookableSlot, expected: set[Occurrence], source: _Source) -> 
     start, end = min(source.times)
     old_room = str(booking.room_id)
     room = str(slot.payload["room_id"])
+    participants: list[str] | None = slot.payload.get("participant_emails", [])
     if source.anchor is None and _has_exceptions(booking):
-        # Only shortening is planned for such a series: its remaining dates are not rewritten.
+        # Shorten first; invitation changes are offered on the surviving occurrences on the next review.
         expected = source.times & expected
         added: set[Occurrence] = set()
+        participants = None
     else:
         added = expected - source.times if room == old_room else expected
     request = BmpUpdateRequest.model_validate(
@@ -82,22 +97,29 @@ def _as_plan(slot: BookableSlot, expected: set[Occurrence], source: _Source) -> 
                 start=booking.start_time if source.anchor is None else start,
                 end=booking.end_time if source.anchor is None else end,
                 recurrence=booking.recurrence if source.anchor is None else None,
+                participant_emails=booking.participant_emails if participants is not None else None,
             ),
             "room_id": room,
             "start": slot.payload["start"],
             "end": slot.payload["end"],
             "recurrence": slot.payload.get("recurrence"),
+            "participant_emails": participants,
         }
     )
     # The operator confirms this specific before/after pair, not just a booking id or slot id.
-    update_id = hashlib.sha256(f"{slot.slot_id}\n{request.model_dump_json()}".encode()).hexdigest()
+    update_id = hashlib.sha256(f"{slot.slot_id}\n{_request_fingerprint(request)}".encode()).hexdigest()
+    before = _describe(old_room, source.times)
+    after = _describe(room, expected)
+    if participants is not None and _email_set(participants) != _email_set(booking.participant_emails):
+        before += f" · Приглашённые: {', '.join(booking.participant_emails) or 'нет'}"
+        after += f" · Приглашённые: {', '.join(participants) or 'нет'}"
     return UpdatePlan(
         review=BookingUpdate(
             update_id=update_id,
             slot_id=slot.slot_id,
             title=str(slot.payload["title"]),
-            before=_describe(old_room, source.times),
-            after=_describe(room, expected),
+            before=before,
+            after=after,
         ),
         request=request,
         source=booking,
@@ -312,4 +334,102 @@ def plan_updates(
                 continue
             protected.add(source_id)
             plans.extend(_as_plan(target, times, source) for target, times, source in moves)
-    return plans, ambiguous, protected
+    invitations = _participant_plans(slots, auto_bookings, coverages, plans, ambiguous, retained, now)
+    protected.update(plan.request.booking_id for plan in invitations)
+    return [*plans, *invitations], ambiguous, protected
+
+
+def _participant_plans(
+    slots: list[BookableSlot],
+    auto_bookings: list[BookingDTO],
+    coverages: dict[str, BookingCoverage],
+    placement_plans: list[UpdatePlan],
+    ambiguous: set[str],
+    retained: dict[str, dict[str, set[Occurrence]]],
+    now: dtm.datetime,
+) -> list[UpdatePlan]:
+    """Change invitations only on uniquely matched future meetings, without rewriting series exceptions."""
+    by_id = {booking.outlook_booking_id: booking for booking in auto_bookings if booking.outlook_booking_id}
+    whole_updates = {plan.request.booking_id for plan in placement_plans if plan.request.occurrence_start is None}
+    reserved: dict[str, set[Occurrence]] = defaultdict(set)
+    for plan in placement_plans:
+        reserved[plan.request.booking_id].update(plan.old_times)
+    candidates: dict[tuple[str, dtm.datetime | None], UpdatePlan] = {}
+    conflicting: set[tuple[str, dtm.datetime | None]] = set()
+    for slot in slots:
+        coverage = coverages[slot.slot_id]
+        if not slot.bookable or slot.slot_id in ambiguous or coverage.uncertain:
+            continue
+        wanted = slot.payload.get("participant_emails", [])
+        if not any(
+            _email_set(wanted) != _email_set(booking.participant_emails)
+            for match in coverage.matches
+            if (booking := by_id.get(match.data.get("outlook_booking_id"))) is not None
+        ):
+            continue
+        counts = Counter(time for match in coverage.matches for time in coverage.expected & match.occurrences)
+        if any(count > 1 for time, count in counts.items() if time[0] >= now):
+            ambiguous.add(slot.slot_id)
+            continue
+        for match in coverage.matches:
+            booking = by_id.get(match.data.get("outlook_booking_id"))
+            if booking is None or not booking.recurrence_complete:
+                continue
+            if _email_set(wanted) == _email_set(booking.participant_emails):
+                continue
+            root_id = booking.series_booking_id or str(booking.outlook_booking_id)
+            if root_id in whole_updates:
+                continue
+            recurrence = auto_recurrence_fields(booking.recurrence)
+            if booking.recurrence and recurrence is None:
+                ambiguous.add(slot.slot_id)
+                continue
+            times = {time for time in coverage.expected & match.occurrences if time[0] >= now}
+            times -= reserved.get(root_id, set())
+            if not times:
+                continue
+            whole = (
+                not booking.series_booking_id
+                and not _has_exceptions(booking)
+                and times == match.occurrences
+                and len(retained.get(str(booking.outlook_booking_id), {})) == 1
+                and not reserved.get(root_id)
+            )
+            sources = (
+                [_Source(booking, times)]
+                if whole
+                else [
+                    _Source(
+                        booking,
+                        {time},
+                        booking.occurrence_original_start or time[0]
+                        if booking.recurrence or booking.series_booking_id
+                        else None,
+                    )
+                    for time in sorted(times)
+                ]
+            )
+            for source in sources:
+                start, end = (booking.start_time, booking.end_time) if source.anchor is None else min(source.times)
+                target = replace(
+                    slot,
+                    payload={
+                        **slot.payload,
+                        "start": start.isoformat(),
+                        "end": end.isoformat(),
+                        "recurrence": recurrence if source.anchor is None else None,
+                    },
+                )
+                plan = _as_plan(target, source.times, source)
+                key = plan.request.booking_id, plan.request.occurrence_start
+                if key in conflicting:
+                    ambiguous.add(slot.slot_id)
+                    continue
+                if previous := candidates.get(key):
+                    if _request_fingerprint(previous.request) != _request_fingerprint(plan.request):
+                        ambiguous.update((previous.review.slot_id, slot.slot_id))
+                        conflicting.add(key)
+                        del candidates[key]
+                    continue
+                candidates[key] = plan
+    return [plan for plan in candidates.values() if plan.review.slot_id not in ambiguous]

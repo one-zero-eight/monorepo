@@ -15,7 +15,10 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     TermConfig,
     WeeklyPatternSlot,
 )
-from src.schedule_assistant.modules.schedule_config.semester_windows import resolve_session_window
+from src.schedule_assistant.modules.schedule_config.semester_windows import (
+    resolve_audience_days,
+    resolve_session_window,
+)
 from src.schedule_assistant.modules.schedule_config.validation import build_selector_map, expand_group_tokens
 from src.schedule_assistant.modules.schedule_config.weekly_dates import expand_weekly_slot, normalize_alternation
 from src.schedule_assistant.weekday import Weekday
@@ -137,7 +140,7 @@ def _meetings_from_weekly_slot_concrete(
     active: SessionActiveWindow | None = None,
 ) -> list[ScheduledMeeting]:
     window = resolve_session_window(term, audiences, active)
-    if window is None or (term.days and slot.weekday not in term.days):
+    if window is None or (slot.weekday not in resolve_audience_days(term, audiences)):
         return []
 
     return [
@@ -187,7 +190,7 @@ def meetings_from_schedule_config(
                 for slot in session.weekly_pattern or []:
                     if term is not None and (
                         resolve_session_window(term, audiences, session.active) is None
-                        or (term.days and slot.weekday not in term.days)
+                        or (slot.weekday not in resolve_audience_days(term, audiences))
                     ):
                         continue
                     if should_expand and term is not None:

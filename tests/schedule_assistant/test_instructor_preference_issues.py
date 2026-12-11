@@ -9,10 +9,11 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     TermConfig,
 )
 from src.schedule_assistant.weekday import Weekday
+from tests.schedule_assistant.terms import make_term
 
 
 def _minimal_term() -> TermConfig:
-    return TermConfig(
+    return make_term(
         name="Spring 2026",
         semester=TermConfig.DateRange(
             start_date=dtm.date(2026, 6, 1),

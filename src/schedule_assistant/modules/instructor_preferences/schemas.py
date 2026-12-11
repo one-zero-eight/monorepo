@@ -8,6 +8,8 @@ from src.schedule_assistant.schema_base import ScheduleAssistantSchema
 
 
 class InstructorPreferenceForm(ScheduleAssistantSchema):
+    term_id: str
+    "Term whose instructor profile and time slots the form edits"
     instructor_id: str
     instructor_name: str
     email: str | None = None

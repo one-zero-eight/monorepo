@@ -31,6 +31,7 @@ from src.schedule_assistant.modules.bookings.schemas import (
     RoomWindow,
 )
 from src.schedule_assistant.modules.schedule_config.repository import ScheduleConfigRepository
+from tests.schedule_assistant.terms import TERM
 from tests.schedule_assistant.test_booking_flow import MSK, _freeze_booking_now, _occurrence_courses, _seed
 
 EXTRA = BookingDTO.model_validate(
@@ -75,7 +76,7 @@ async def wait_job(client: AsyncClient, job_id: str) -> dict:
 
 
 async def slot_id(client: AsyncClient) -> str:
-    review = (await client.get("/bookings/review")).json()
+    review = (await client.get(f"{TERM}/bookings/review")).json()
     return review["programs"][0]["courses"][0]["components"][0]["slots"][0]["slot_id"]
 
 
@@ -91,7 +92,7 @@ async def test_book_job_ends_when_outlook_has_the_bookings(
 
     assert (await authenticated_client.get("/bookings/jobs/current")).json() is None
     response = await authenticated_client.post(
-        "/bookings/jobs/book", json={"slot_ids": [await slot_id(authenticated_client)]}
+        f"{TERM}/bookings/jobs/book", json={"slot_ids": [await slot_id(authenticated_client)]}
     )
     assert response.status_code == 200
     job = await wait_job(authenticated_client, response.json()["job_id"])
@@ -152,7 +153,7 @@ async def test_room_booking_failure_marks_items_and_job_ends(
     mock_booking_client.create_bookings.side_effect = httpx.ReadTimeout("timed out")
 
     response = await authenticated_client.post(
-        "/bookings/jobs/book", json={"slot_ids": [await slot_id(authenticated_client)]}
+        f"{TERM}/bookings/jobs/book", json={"slot_ids": [await slot_id(authenticated_client)]}
     )
     job = await wait_job(authenticated_client, response.json()["job_id"])
 
@@ -194,7 +195,7 @@ async def test_stop_skips_queued_items_and_frees_the_next_job(
     make_job("first", jobs.SEND_CHUNK + 3)
     await asyncio.sleep(0.05)
 
-    second = await authenticated_client.post("/bookings/jobs/book", json={"slot_ids": ["any"]})
+    second = await authenticated_client.post(f"{TERM}/bookings/jobs/book", json={"slot_ids": ["any"]})
     assert second.status_code == 409
     stopped = await authenticated_client.post("/bookings/jobs/first/stop")
     assert stopped.json()["stop_requested"] is True
@@ -234,10 +235,10 @@ async def test_review_in_progress_cannot_start_after_another_job_finishes(
         return []
 
     mock_booking_client.get_auto_bookings.side_effect = read_auto_bookings
-    slow = asyncio.create_task(authenticated_client.post("/bookings/jobs/book", json=payload))
+    slow = asyncio.create_task(authenticated_client.post(f"{TERM}/bookings/jobs/book", json=payload))
     try:
         await asyncio.wait_for(reading.wait(), timeout=2)
-        first = await authenticated_client.post("/bookings/jobs/book", json=payload)
+        first = await authenticated_client.post(f"{TERM}/bookings/jobs/book", json=payload)
         assert first.status_code == 200
         assert (await wait_job(authenticated_client, first.json()["job_id"]))["status"] == "done"
     finally:
@@ -436,10 +437,10 @@ async def test_cancel_job_deletes_extra_series(
     mock_booking_client.delete_bookings.side_effect = lambda requests: [
         BmpDeleted(booking_id=request.booking_id, deleted=True) for request in requests
     ]
-    review = (await authenticated_client.get("/bookings/review")).json()
+    review = (await authenticated_client.get(f"{TERM}/bookings/review")).json()
     extra_id = review["extra_auto_bookings"][0]["extra_id"]
 
-    response = await authenticated_client.post("/bookings/jobs/cancel", json={"extra_ids": [extra_id]})
+    response = await authenticated_client.post(f"{TERM}/bookings/jobs/cancel", json={"extra_ids": [extra_id]})
     assert response.status_code == 200
     job = await wait_job(authenticated_client, response.json()["job_id"])
 

@@ -60,6 +60,8 @@ class BmpPlacement(BaseModel):
 class BmpExpectedPlacement(BmpPlacement):
     recurrence: str | None = None
     "Current recurrence XML from the organizer listing; null for an individual meeting"
+    participant_emails: list[str] | None = None
+    "Current invited people, excluding room resources; required when changing invitations"
 
 
 class BmpUpdateRequest(BmpPlacement):
@@ -71,6 +73,8 @@ class BmpUpdateRequest(BmpPlacement):
     "Original start of a single occurrence to move in a series"
     recurrence: RecurrencePattern | None = None
     "Desired recurrence for a series update"
+    participant_emails: list[str] | None = None
+    "Desired invited people; null preserves invitations, an empty list removes them"
 
 
 class BmpUpdated(BaseModel):
@@ -111,6 +115,7 @@ class BmpModifiedOccurrence(BmpPlacement):
     booking_id: str
     original_start: MSKDatetime
     room_response: RoomResponse | None
+    participant_emails: list[str]
 
 
 class BmpBooking(BaseModel):
@@ -133,3 +138,5 @@ class BmpBooking(BaseModel):
     modified_occurrences: list[BmpModifiedOccurrence]
     "Modified occurrences with their own rooms and responses"
     room_response: RoomResponse | None
+    participant_emails: list[str]
+    "Invited people, excluding room resources"

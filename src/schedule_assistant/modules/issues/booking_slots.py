@@ -16,7 +16,10 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     WeeklyPatternSlot,
     WeeklyPatternSlotEdit,
 )
-from src.schedule_assistant.modules.schedule_config.semester_windows import resolve_session_window
+from src.schedule_assistant.modules.schedule_config.semester_windows import (
+    resolve_audience_days,
+    resolve_session_window,
+)
 from src.schedule_assistant.modules.schedule_config.weekly_dates import expand_weekly_slot, normalize_alternation
 from src.schedule_assistant.weekday import Weekday
 
@@ -304,7 +307,7 @@ def _slots_from_weekly_pattern(
     component_index: int,
     pattern_index: int,
 ) -> list[BookableSlot]:
-    if term.days and pattern.weekday not in term.days:
+    if pattern.weekday not in resolve_audience_days(term, audiences):
         return []
     day_label = pattern.weekday
     start_time = pattern.start_time.strftime("%H:%M:%S")

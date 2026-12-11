@@ -7,7 +7,9 @@ returned by the list and status endpoints.
 
 Creating is idempotent by `operation_id`: sending an operation again returns the existing meeting
 (`existed: true`) and sends nothing. An update checks the original placement before changing the
-existing organizer item, and a retry finds an applied change and sends nothing. Moving to a different
+existing organizer item, and a retry finds an applied change and sends nothing. Participant-only
+changes notify only added and removed people; the review must include their previous addresses.
+The list endpoint returns the invited people on each master and edited occurrence. Moving to a different
 room notifies the old and new rooms; it does not cancel the organizer meeting. Deleting sends
 cancellations and treats a missing meeting as deleted. Every write can therefore be sent again.
 
@@ -107,6 +109,8 @@ async def update_bookings(_: ApiKeyDep, requests: Annotated[list[BmpUpdateReques
     if len(identities) != len(requests):
         raise HTTPException(400, "Each booking or occurrence may appear only once in a batch")
     for request in requests:
+        if request.participant_emails is not None and request.expected.participant_emails is None:
+            raise HTTPException(400, "Current participant_emails are required when changing invitations")
         if request.occurrence_start is not None and (request.booking_id, None) in identities:
             raise HTTPException(400, "Do not update a series and its occurrence in the same batch")
         if request.start >= request.end:

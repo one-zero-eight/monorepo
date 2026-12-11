@@ -44,10 +44,11 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     WeeklyPatternSlot,
 )
 from src.schedule_assistant.weekday import Weekday
+from tests.schedule_assistant.terms import TERM, make_term
 
 
 def _minimal_term() -> TermConfig:
-    return TermConfig(
+    return make_term(
         name="Summer 2026",
         semester=TermConfig.DateRange(
             start_date=dtm.date(2026, 6, 1),
@@ -479,7 +480,7 @@ async def test_issues_check_endpoint_missing_room_and_instructor(
 ) -> None:
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
     issues_repo.set_term(
-        TermConfig(
+        make_term(
             name="Summer 2026",
             semester=TermConfig.DateRange(
                 start_date=dtm.date(2026, 6, 1),
@@ -531,7 +532,7 @@ async def test_issues_check_endpoint_missing_room_and_instructor(
     )
 
     response = await authenticated_client.post(
-        "/issues/check",
+        f"{TERM}/issues/check",
         json={"check_unbooked": False, "check_outlook": False},
     )
     assert response.status_code == 200
@@ -548,7 +549,7 @@ async def test_issues_check_endpoint(
 ) -> None:
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
     issues_repo.set_term(
-        TermConfig(
+        make_term(
             name="Summer 2026",
             semester=TermConfig.DateRange(
                 start_date=dtm.date(2026, 6, 1),
@@ -648,7 +649,7 @@ async def test_issues_check_endpoint(
     mock_client.get_auto_bookings.return_value = []
 
     with patch("src.schedule_assistant.modules.issues.service.booking_client", mock_client):
-        response = await authenticated_client.post("/issues/check", json={"check_unbooked": False})
+        response = await authenticated_client.post(f"{TERM}/issues/check", json={"check_unbooked": False})
 
     assert response.status_code == 200
     issues = response.json()["issues"]

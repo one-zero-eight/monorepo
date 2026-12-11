@@ -113,12 +113,15 @@ from src.schedule_assistant.modules.parser import routes as parser_routes  # noq
 from src.schedule_assistant.modules.public_timetable import routes as public_timetable_routes  # noqa: E402
 from src.schedule_assistant.modules.schedule import routes as schedule_routes  # noqa: E402
 from src.schedule_assistant.modules.schedule_config import routes as schedule_config_routes  # noqa: E402
+from src.schedule_assistant.modules.terms import routes as terms_routes  # noqa: E402
 from src.schedule_assistant.modules.users import routes as users_routes  # noqa: E402
 
+app.include_router(bookings_routes.term_router)
 app.include_router(bookings_routes.router)
 popule_openapi_tags(app, bookings_routes)
 app.include_router(distributions_routes.router)
 popule_openapi_tags(app, distributions_routes)
+app.include_router(instructor_preferences_routes.term_router)
 app.include_router(instructor_preferences_routes.router)
 popule_openapi_tags(app, instructor_preferences_routes)
 app.include_router(issues_routes.router)
@@ -132,5 +135,8 @@ app.include_router(schedule_routes.integration_router)
 popule_openapi_tags(app, schedule_routes)
 app.include_router(schedule_config_routes.router)
 popule_openapi_tags(app, schedule_config_routes)
+app.include_router(terms_routes.router)
+popule_openapi_tags(app, terms_routes)
+app.include_router(users_routes.term_router)
 app.include_router(users_routes.router)
 popule_openapi_tags(app, users_routes)

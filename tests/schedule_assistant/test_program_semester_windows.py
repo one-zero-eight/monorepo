@@ -19,14 +19,17 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     SectionsConfig,
     StudentsGroups,
     TermConfig,
+    TermPeriod,
+    TermTimeGrid,
     WeeklyPatternSlot,
 )
 from src.schedule_assistant.modules.schedule_config.semester_windows import (
     resolve_audience_semester,
     union_semester_window,
 )
-from src.schedule_assistant.modules.schedule_config.validation import validate_sections
+from src.schedule_assistant.modules.schedule_config.validation import validate_term
 from src.schedule_assistant.weekday import Weekday
+from tests.schedule_assistant.terms import make_term, term_payload
 
 
 def test_program_codes_for_row_en_and_ru() -> None:
@@ -132,62 +135,51 @@ def test_group_core_course_lessons_uses_window_dates() -> None:
     assert by_cohort["BS - Year 3"].start_date == dtm.date(2026, 8, 24)
 
 
-def test_validate_sections_rejects_inverted_program_semester() -> None:
-    config = SectionsConfig(
+def test_validate_term_rejects_inverted_period_and_unknown_program_references() -> None:
+    term = make_term(
+        name="Fall 2026",
+        semester=TermConfig.DateRange(start_date=dtm.date(2026, 8, 24), end_date=dtm.date(2026, 12, 27)),
+        periods=[
+            TermPeriod(id="y1", name="Year 1", start_date=dtm.date(2026, 12, 1), end_date=dtm.date(2026, 9, 1)),
+        ],
+        time_grids=[TermTimeGrid(id="empty", name="Empty", days=[], time_slots=[])],
         sections=[
             SectionConfig(
                 code="core",
                 name="Core",
                 programs=[
-                    SectionConfig.SectionProgram(
-                        code="BS_Y1_EN",
-                        name="Y1",
-                        groups=["G1"],
-                        semester=TermConfig.DateRange(
-                            start_date=dtm.date(2026, 12, 1),
-                            end_date=dtm.date(2026, 9, 1),
-                        ),
-                    )
+                    SectionConfig.SectionProgram(code="BS_Y1_EN", name="Y1", period="y1", time_grid="empty"),
+                    SectionConfig.SectionProgram(code="MFAI", name="MFAI", period="mfai", time_grid="mfai"),
                 ],
             )
         ],
-        students_groups=[
-            StudentsGroups(
-                code="G1",
-            )
-        ],
     )
-    errors = validate_sections(config)
-    assert any("semester.start_date must be on or before end_date" in error for error in errors)
+    assert validate_term(term) == [
+        "term.periods[1].start_date must be on or before end_date",
+        "term.time_grids[1].days must not be empty",
+        "term.time_grids[1].time_slots must not be empty",
+        "term.sections[0].programs[1].period references unknown term period 'mfai'",
+        "term.sections[0].programs[1].time_grid references unknown term time grid 'mfai'",
+    ]
 
 
 def test_resolve_audience_semester_intersection_and_empty() -> None:
-    term = TermConfig(
+    term = make_term(
         name="Fall 2026",
         semester=TermConfig.DateRange(start_date=dtm.date(2026, 8, 25), end_date=dtm.date(2026, 12, 27)),
+        periods=[
+            TermPeriod(id="y1", name="Year 1", start_date=dtm.date(2026, 9, 1), end_date=dtm.date(2026, 12, 27)),
+            TermPeriod(id="y3", name="Year 3", start_date=dtm.date(2026, 8, 24), end_date=dtm.date(2026, 8, 30)),
+            TermPeriod(id="mfai", name="MFAI", start_date=dtm.date(2026, 9, 1), end_date=dtm.date(2027, 1, 25)),
+        ],
         sections=[
             SectionConfig(
                 code="core",
                 name="Core",
                 programs=[
-                    SectionConfig.SectionProgram(
-                        code="Y1",
-                        name="Y1",
-                        groups=["G1"],
-                        semester=TermConfig.DateRange(
-                            start_date=dtm.date(2026, 9, 1),
-                            end_date=dtm.date(2026, 12, 27),
-                        ),
-                    ),
-                    SectionConfig.SectionProgram(
-                        code="Y3",
-                        name="Y3",
-                        groups=["G3"],
-                        semester=TermConfig.DateRange(
-                            start_date=dtm.date(2026, 8, 24),
-                            end_date=dtm.date(2026, 8, 30),
-                        ),
-                    ),
+                    SectionConfig.SectionProgram(code="Y1", name="Y1", groups=["G1"], period="y1"),
+                    SectionConfig.SectionProgram(code="Y3", name="Y3", groups=["G3"], period="y3"),
+                    SectionConfig.SectionProgram(code="Y2", name="Y2", groups=["G2"]),
                 ],
             )
         ],
@@ -199,31 +191,27 @@ def test_resolve_audience_semester_intersection_and_empty() -> None:
     joint = resolve_audience_semester(term, ["G1", "G3"])
     assert joint is None
 
+    default = resolve_audience_semester(term, ["G2"])
+    assert default == term.semester
+
     bounds = union_semester_window(term)
     assert bounds.start_date == dtm.date(2026, 8, 24)
-    assert bounds.end_date == dtm.date(2026, 12, 27)
+    assert bounds.end_date == dtm.date(2027, 1, 25)
 
 
 def test_booking_slots_respect_program_semester() -> None:
-    term = TermConfig(
+    term = make_term(
         name="Fall 2026",
         semester=TermConfig.DateRange(start_date=dtm.date(2026, 8, 25), end_date=dtm.date(2026, 9, 15)),
         days=[Weekday.TUESDAY],
+        periods=[
+            TermPeriod(id="y1", name="Year 1", start_date=dtm.date(2026, 9, 1), end_date=dtm.date(2026, 9, 15)),
+        ],
         sections=[
             SectionConfig(
                 code="core",
                 name="Core",
-                programs=[
-                    SectionConfig.SectionProgram(
-                        code="BS_Y1_EN",
-                        name="Y1",
-                        groups=["B26-CSE-01"],
-                        semester=TermConfig.DateRange(
-                            start_date=dtm.date(2026, 9, 1),
-                            end_date=dtm.date(2026, 9, 15),
-                        ),
-                    )
-                ],
+                programs=[SectionConfig.SectionProgram(code="BS_Y1_EN", name="Y1", groups=["B26-CSE-01"], period="y1")],
             )
         ],
     )
@@ -274,10 +262,10 @@ def test_booking_slots_respect_program_semester() -> None:
 def _fall_config() -> ScheduleConfig:
     return ScheduleConfig.model_validate(
         {
-            "term": {
-                "name": "Fall 2026",
-                "semester": {"start_date": "2026-08-24", "end_date": "2026-12-27"},
-                "sections": [
+            "term": term_payload(
+                "Fall 2026",
+                {"start_date": "2026-08-24", "end_date": "2026-12-27"},
+                sections=[
                     {
                         "code": "electives",
                         "name": "Electives",
@@ -286,7 +274,7 @@ def _fall_config() -> ScheduleConfig:
                         ],
                     }
                 ],
-            },
+            ),
             "rooms": [{"id": "209", "name": "209"}],
             "courses": [
                 {
@@ -316,12 +304,13 @@ def _fall_config() -> ScheduleConfig:
 def test_repair_sets_three_inclusive_windows_preserves_old_range_and_spda_dates() -> None:
     original = _fall_config()
     revised, report = prepare_repair(original, {f"electives/Y{year}": year for year in (1, 2, 3)}, [])
-    assert all(program.semester is None for program in original.term.sections[0].programs)
+    assert all(program.period is None for program in original.term.sections[0].programs)
+    periods = {period.id: period for period in revised.term.periods}
     for year, program in enumerate(revised.term.sections[0].programs, 1):
         start, end = FALL_2026_TEACHING_WINDOWS[year]
-        assert program.semester is not None
-        assert program.semester.start_date.isoformat() == start
-        assert program.semester.end_date.isoformat() == end
+        assert program.period == f"year_{year}"
+        assert periods[program.period].start_date.isoformat() == start
+        assert periods[program.period].end_date.isoformat() == end
     assert report["diagnostic_scan_window"] == {"start_date": "2026-08-24", "end_date": "2026-12-27"}
     sections = SectionsConfig(sections=revised.term.sections)
     slots = build_bookable_slots(CoursesConfig(courses=revised.courses), sections, revised.term, {"209"})
@@ -337,8 +326,12 @@ def test_repair_sets_three_inclusive_windows_preserves_old_range_and_spda_dates(
 def test_separate_sections_override_term_sections_for_booking_dates() -> None:
     original = _fall_config()
     revised, _ = prepare_repair(original, {"electives/Y3": 3}, [])
+    term_with_periods = original.term.model_copy(update={"periods": revised.term.periods})
     slots = build_bookable_slots(
-        CoursesConfig(courses=revised.courses), SectionsConfig(sections=revised.term.sections), original.term, {"209"}
+        CoursesConfig(courses=revised.courses),
+        SectionsConfig(sections=revised.term.sections),
+        term_with_periods,
+        {"209"},
     )
     assert slots[0].payload["recurrence"]["until_date"] == "2026-12-04"
 

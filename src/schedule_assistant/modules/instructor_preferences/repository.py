@@ -27,6 +27,7 @@ class PreferenceInviteRepository:
 
     def get_or_create_for_instructor(
         self,
+        term_id: str,
         instructor_id: str,
         *,
         created_by: str,
@@ -34,6 +35,7 @@ class PreferenceInviteRepository:
         now = utcnow()
         existing = self.session.scalar(
             select(PreferenceInviteLinkRow)
+            .where(PreferenceInviteLinkRow.term_id == term_id)
             .where(PreferenceInviteLinkRow.instructor_id == instructor_id)
             .where(PreferenceInviteLinkRow.expires_at >= now)
             .order_by(PreferenceInviteLinkRow.created_at.desc())
@@ -46,6 +48,7 @@ class PreferenceInviteRepository:
         key = secrets.token_urlsafe(INVITE_KEY_BYTES)
         row = PreferenceInviteLinkRow(
             key=key,
+            term_id=term_id,
             instructor_id=instructor_id,
             expires_at=now + INVITE_TTL,
             created_at=now,

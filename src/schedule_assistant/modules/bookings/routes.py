@@ -11,14 +11,15 @@ from src.schedule_assistant.modules.bookings.schemas import (
 )
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
+term_router = APIRouter(prefix="/terms/{term_id}/bookings", tags=["Bookings"])
 
 
-@router.get("/review")
+@term_router.get("/review")
 async def get_booking_review(_moderator: ModeratorDep, config_repo: ScheduleConfigRepoDep) -> BookingReview:
     return await service.get_booking_review(config_repo)
 
 
-@router.post("/jobs/book")
+@term_router.post("/jobs/book")
 async def start_book_job(
     moderator: ModeratorDep, request: BookJobRequest, config_repo: ScheduleConfigRepoDep
 ) -> BookingJob:
@@ -26,7 +27,7 @@ async def start_book_job(
     return await service.start_book_job(config_repo, request, moderator[0].email)
 
 
-@router.post("/jobs/cancel")
+@term_router.post("/jobs/cancel")
 async def start_cancel_job(
     moderator: ModeratorDep, request: CancelJobRequest, config_repo: ScheduleConfigRepoDep
 ) -> BookingJob:
@@ -34,7 +35,7 @@ async def start_cancel_job(
     return await service.start_cancel_job(config_repo, request, moderator[0].email)
 
 
-@router.post("/jobs/update")
+@term_router.post("/jobs/update")
 async def start_update_job(
     moderator: ModeratorDep, request: UpdateJobRequest, config_repo: ScheduleConfigRepoDep
 ) -> BookingJob:

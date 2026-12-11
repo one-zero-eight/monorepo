@@ -17,15 +17,23 @@ class PublicDateRange(PublicTimetableModel):
     end_date: dtm.date
 
 
-class PublicTermBlock(PublicDateRange):
+class PublicTimeSlot(PublicTimetableModel):
+    start_time: dtm.time
+    end_time: dtm.time
+
+
+class PublicTermPeriod(PublicDateRange):
     id: str
     name: str
     name_ru: str | None = None
 
 
-class PublicTimeSlot(PublicTimetableModel):
-    start_time: dtm.time
-    end_time: dtm.time
+class PublicTermTimeGrid(PublicTimetableModel):
+    id: str
+    name: str
+    name_ru: str | None = None
+    days: list[Weekday]
+    time_slots: list[PublicTimeSlot]
 
 
 class PublicTrack(PublicTimetableModel):
@@ -39,8 +47,10 @@ class PublicProgram(PublicTimetableModel):
     name: str
     tracks: list[PublicTrack] = Field(default_factory=list)
     groups: list[str] = Field(default_factory=list)
-    time_slots: list[PublicTimeSlot] | None = None
-    semester: PublicDateRange | None = None
+    period: str | None = None
+    "Id of term.periods; null uses term.main_period"
+    time_grid: str | None = None
+    "Id of term.time_grids; null uses term.main_time_grid"
 
 
 class PublicSection(PublicTimetableModel):
@@ -53,11 +63,11 @@ class PublicSection(PublicTimetableModel):
 
 class PublicTerm(PublicTimetableModel):
     name: str
-    semester: PublicDateRange
-    blocks: list[PublicTermBlock] = Field(default_factory=list)
-    days: list[Weekday]
+    periods: list[PublicTermPeriod]
+    main_period: str
+    time_grids: list[PublicTermTimeGrid]
+    main_time_grid: str
     starting_day: Weekday
-    time_slots: list[PublicTimeSlot]
     sections: list[PublicSection] = Field(default_factory=list)
 
 
@@ -113,14 +123,14 @@ class PublicSessionOccurrence(PublicTimetableModel):
     instructor: str | list[str] | None = None
 
 
-class PublicBlockRef(PublicTimetableModel):
-    block: str
+class PublicPeriodRef(PublicTimetableModel):
+    period: str
 
 
 class PublicComponentSessionSeries(PublicTimetableModel):
     audience: list[str] = Field(default_factory=list)
-    active: PublicDateRange | PublicBlockRef | None = None
-    "Explicit dates or a term block; null uses the audience semester."
+    active: PublicDateRange | PublicPeriodRef | None = None
+    "Explicit dates or a term period; null uses the periods of the audience programs."
     weekly_pattern: list[PublicWeeklyPatternSlot] | None = None
     dates_pattern: list[PublicSessionOccurrence] | None = None
 
@@ -140,8 +150,8 @@ class PublicCourse(PublicTimetableModel):
     name: str
     color: str | None = None
     section_code: str
-    blocks: list[str] | None = None
-    "Distinct block ids referenced by session active windows; null if none."
+    periods: list[str] | None = None
+    "Distinct period ids referenced by session active windows; null if none."
     short_name: str | None = None
     name_ru: str | None = None
     short_name_ru: str | None = None

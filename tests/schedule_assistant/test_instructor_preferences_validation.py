@@ -14,10 +14,11 @@ from src.schedule_assistant.modules.solver.instructor_preferences import (
     validate_instructor_slot_preferences,
 )
 from src.schedule_assistant.weekday import Weekday
+from tests.schedule_assistant.terms import make_term
 
 
 def _minimal_term() -> TermConfig:
-    return TermConfig(
+    return make_term(
         name="Spring 2026",
         semester=TermConfig.DateRange(
             start_date=dtm.date(2026, 6, 1),
@@ -39,7 +40,7 @@ def test_validate_instructor_slot_preferences_rejects_unknown_slot() -> None:
         ],
     )
     errors = validate_instructor_slot_preferences(instructor, term)
-    assert any("does not match any term.time_slots" in error for error in errors)
+    assert any("does not match any slot start of the main term time grid" in error for error in errors)
 
 
 def test_validate_instructors_rejects_duplicate_cells() -> None:

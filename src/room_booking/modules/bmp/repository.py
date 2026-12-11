@@ -31,7 +31,12 @@ import exchangelib
 import exchangelib.errors
 from exchangelib import Q
 from exchangelib.extended_properties import ExtendedProperty
-from exchangelib.items import MOVE_TO_DELETED_ITEMS, NEVER_OVERWRITE, SEND_TO_ALL_AND_SAVE_COPY
+from exchangelib.items import (
+    MOVE_TO_DELETED_ITEMS,
+    NEVER_OVERWRITE,
+    SEND_TO_ALL_AND_SAVE_COPY,
+    SEND_TO_CHANGED_AND_SAVE_COPY,
+)
 from exchangelib.recurrence import EndDatePattern, Recurrence, WeeklyPattern
 
 from src.logging_ import logger
@@ -73,6 +78,7 @@ OCCURRENCE_GONE = (
 STATUS_FIELDS = ["subject", "start", "end", "resources", "required_attendees"]
 UPDATE_FIELDS = [
     *STATUS_FIELDS,
+    "optional_attendees",
     "location",
     "uid",
     "categories",
@@ -89,6 +95,7 @@ LIST_FIELDS = [
     "operation_id",
     "resources",
     "required_attendees",
+    "optional_attendees",
     "recurrence",
     "deleted_occurrences",
     "modified_occurrences",
@@ -113,6 +120,52 @@ def room_and_response(item: Any) -> tuple[Room | None, RoomResponse | None]:
         if room is not None:
             return room, attendee.response_type
     return None, None
+
+
+def participant_emails(item: Any) -> list[str]:
+    """People invited to the meeting, without room mailboxes or duplicate addresses."""
+    people: dict[str, str] = {}
+    for attendee in [*(item.required_attendees or []), *(item.optional_attendees or [])]:
+        email = (attendee.mailbox.email_address or "").strip()
+        if email and room_repository.get_by_email(email) is None:
+            people.setdefault(email.casefold(), email)
+    return list(people.values())
+
+
+def _email_set(emails: list[str]) -> set[str]:
+    return {email.strip().casefold() for email in emails if email.strip()}
+
+
+def _update_participants(item: Any, desired: list[str]) -> list[str]:
+    wanted = {email.strip().casefold(): email.strip() for email in desired if email.strip()}
+    if _email_set(participant_emails(item)) == set(wanted):
+        return []
+    fields = []
+    kept_people: set[str] = set()
+    for field in ("required_attendees", "optional_attendees"):
+        previous = getattr(item, field) or []
+        kept = []
+        for attendee in previous:
+            email = (attendee.mailbox.email_address or "").strip()
+            key = email.casefold()
+            if not email or room_repository.get_by_email(email) is not None:
+                kept.append(attendee)
+            elif key in wanted and key not in kept_people:
+                kept.append(attendee)
+                kept_people.add(key)
+        if kept != previous:
+            setattr(item, field, kept or None)
+            fields.append(field)
+    added = [
+        exchangelib.Attendee(mailbox=exchangelib.Mailbox(email_address=email))
+        for key, email in wanted.items()
+        if key not in kept_people
+    ]
+    if added:
+        item.required_attendees = [*(item.required_attendees or []), *added]
+        if "required_attendees" not in fields:
+            fields.append("required_attendees")
+    return fields
 
 
 def _overlaps(item: Any, start: dtm.datetime, end: dtm.datetime) -> bool:
@@ -164,6 +217,11 @@ def _expected_matches(
     item: Any, room: Room, recurrence: Recurrence | None, request: BmpUpdateRequest, version: exchangelib.Version
 ) -> bool:
     expected = request.expected
+    if request.participant_emails is not None:
+        if expected.participant_emails is None:
+            return False
+        if _email_set(participant_emails(item)) != _email_set(expected.participant_emails):
+            return False
     return (room.id, item.start, item.end, recurrence_to_xml(recurrence, version=version)) == (
         expected.room_id,
         expected.start,
@@ -358,26 +416,35 @@ class BmpRepository:
             pending = []
             if not changes:
                 continue
-            try:
-                updated = self.account.bulk_update(
-                    [(item, fields) for _, _, item, fields in changes],
-                    conflict_resolution=NEVER_OVERWRITE,
-                    send_meeting_invitations_or_cancellations=SEND_TO_ALL_AND_SAVE_COPY,
-                    chunk_size=CHUNK_SIZE,
+            by_mode = defaultdict(list)
+            for change in changes:
+                fields = change[3]
+                mode = (
+                    SEND_TO_CHANGED_AND_SAVE_COPY
+                    if set(fields) <= {"required_attendees", "optional_attendees"}
+                    else SEND_TO_ALL_AND_SAVE_COPY
                 )
-            except exchangelib.errors.ErrorIrresolvableConflict:
-                # exchangelib can raise for one response message and discard the other results.
-                # Other items may already have changed in Outlook. Re-read all affected items:
-                # _apply_update sends only those with the old placement, never the successful ones.
-                pending = [(index, request) for index, request, _, _ in changes]
-                continue
-            for (index, request, _, _), result in zip(changes, updated, strict=True):
-                if attempt == 0 and isinstance(result, exchangelib.errors.ErrorIrresolvableConflict):
-                    pending.append((index, request))
-                elif isinstance(result, Exception):
-                    results[index] = BmpUpdated(booking_id=request.booking_id, updated=False, error=str(result))
-                else:
-                    results[index] = BmpUpdated(booking_id=result[0], updated=True)
+                by_mode[mode].append(change)
+            for mode, group in by_mode.items():
+                try:
+                    updated = self.account.bulk_update(
+                        [(item, fields) for _, _, item, fields in group],
+                        conflict_resolution=NEVER_OVERWRITE,
+                        send_meeting_invitations_or_cancellations=mode,
+                        chunk_size=CHUNK_SIZE,
+                    )
+                except exchangelib.errors.ErrorIrresolvableConflict:
+                    # Some sibling items may already have changed. Re-read this group;
+                    # _apply_update skips successful writes, including sent invitations.
+                    pending.extend((index, request) for index, request, _, _ in group)
+                    continue
+                for (index, request, _, _), result in zip(group, updated, strict=True):
+                    if attempt == 0 and isinstance(result, exchangelib.errors.ErrorIrresolvableConflict):
+                        pending.append((index, request))
+                    elif isinstance(result, Exception):
+                        results[index] = BmpUpdated(booking_id=request.booking_id, updated=False, error=str(result))
+                    else:
+                        results[index] = BmpUpdated(booking_id=result[0], updated=True)
         deleting = [occurrence for _, _, tail in trims for occurrence in tail]
         deleted = iter(
             self.account.bulk_delete(
@@ -417,6 +484,10 @@ class BmpRepository:
             raise UpdateError("A series with exceptions can only be shortened, not moved")
         if not _expected_matches(master, room, master.recurrence, request, self.account.version):
             raise UpdateError("Booking changed in Outlook; refresh the review")
+        if request.participant_emails is not None and _email_set(request.participant_emails) != _email_set(
+            participant_emails(master)
+        ):
+            raise UpdateError("Change participants separately from shortening a series with exceptions")
         end = target[3]
         time = to_msk(master.start).time()
         regular = self._regular_occurrences(
@@ -495,8 +566,19 @@ class BmpRepository:
         if (recurrence is None) != (target is None):
             raise UpdateError("Cannot change a single booking into a series or vice versa")
         same_recurrence = _weekly_key(recurrence) == _weekly_key(target)
-        if (room.id, item.start, item.end) == (target_room.id, request.start, request.end) and same_recurrence:
+        same_participants = request.participant_emails is None or _email_set(request.participant_emails) == _email_set(
+            participant_emails(item)
+        )
+        if (
+            (room.id, item.start, item.end) == (target_room.id, request.start, request.end)
+            and same_recurrence
+            and same_participants
+        ):
             return []
+        if request.participant_emails is not None and any(
+            room_repository.get_by_email(email.strip()) is not None for email in request.participant_emails
+        ):
+            raise UpdateError("Room mailboxes must remain resources, not invited people")
         if not _expected_matches(item, room, recurrence, request, self.account.version):
             raise UpdateError("Booking changed in Outlook; refresh the review")
 
@@ -532,7 +614,9 @@ class BmpRepository:
                 item.required_attendees = list(filter(keep, item.required_attendees))
                 fields.append("required_attendees")
             item.location = f"{target_room.title} ({self.email})"
-        return fields
+        if request.participant_emails is not None:
+            fields.extend(_update_participants(item, request.participant_emails))
+        return list(dict.fromkeys(fields))
 
     def delete(self, requests: list[BmpDeleteRequest]) -> list[BmpDeleted]:
         results: dict[int, BmpDeleted] = {}
@@ -666,12 +750,13 @@ class BmpRepository:
                     deleted_occurrences=[occurrence.start for occurrence in item.deleted_occurrences or []],
                     modified_occurrences=[],
                     room_response=response,
+                    participant_emails=participant_emails(item),
                 )
             )
         if exceptions:
             modified = self.account.fetch(
                 ids=[(occurrence.id, None) for _, occurrence in exceptions],
-                only_fields=STATUS_FIELDS,
+                only_fields=[*STATUS_FIELDS, "optional_attendees"],
                 chunk_size=CHUNK_SIZE,
             )
             for (index, occurrence), item in zip(exceptions, modified, strict=True):
@@ -689,6 +774,7 @@ class BmpRepository:
                             start=item.start,
                             end=item.end,
                             room_response=response,
+                            participant_emails=participant_emails(item),
                         )
                     )
         return bookings

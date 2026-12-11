@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal, Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.schedule_assistant.weekday import Weekday
 
@@ -48,17 +48,56 @@ class RoomAttributeDef(SettingBaseModel):
     "Allowed values when type is enum; ignored otherwise"
 
 
-class TermBlock(SettingBaseModel):
+class TermPeriod(SettingBaseModel):
+    """Named teaching window: the main dates of the term, a block, or the dates of a program (for example, MFAI)."""
+
     id: str
-    "Stable block identifier referenced by session series"
+    "Stable period identifier referenced by the term, section programs and session series"
     name: str
-    "English teaching block display name"
+    "English period display name"
     name_ru: str | None = None
-    "Russian teaching block display name"
+    "Russian period display name"
     start_date: dtm.date
-    "Inclusive block start date"
+    "Inclusive period start date"
     end_date: dtm.date
-    "Inclusive block end date"
+    "Inclusive period end date"
+
+
+DEFAULT_TEACHING_DAYS = [
+    Weekday.MONDAY,
+    Weekday.TUESDAY,
+    Weekday.WEDNESDAY,
+    Weekday.THURSDAY,
+    Weekday.FRIDAY,
+    Weekday.SATURDAY,
+]
+"Teaching days of the main time grid of a new term"
+
+DEFAULT_TIME_SLOTS = [
+    TermTimeSlot(start_time=dtm.time(9, 0), end_time=dtm.time(10, 30)),
+    TermTimeSlot(start_time=dtm.time(10, 40), end_time=dtm.time(12, 10)),
+    TermTimeSlot(start_time=dtm.time(12, 40), end_time=dtm.time(14, 10)),
+    TermTimeSlot(start_time=dtm.time(14, 20), end_time=dtm.time(15, 50)),
+    TermTimeSlot(start_time=dtm.time(16, 0), end_time=dtm.time(17, 30)),
+    TermTimeSlot(start_time=dtm.time(17, 40), end_time=dtm.time(19, 10)),
+    TermTimeSlot(start_time=dtm.time(19, 20), end_time=dtm.time(20, 50)),
+]
+"Teaching slots of the main time grid of a new term"
+
+
+class TermTimeGrid(SettingBaseModel):
+    """Named teaching days and slots: the main grid of the term or the grid of a program (for example, MFAI)."""
+
+    id: str
+    "Stable time grid identifier referenced by the term and section programs"
+    name: str
+    "English time grid display name"
+    name_ru: str | None = None
+    "Russian time grid display name"
+    days: list[Weekday]
+    "Teaching weekdays of this grid"
+    time_slots: list[TermTimeSlot]
+    "Teaching slots of this grid"
 
 
 class TermConfig(SettingBaseModel):
@@ -70,31 +109,16 @@ class TermConfig(SettingBaseModel):
 
     name: str
     "Academic term name (for example, Fall 2025)"
-    semester: DateRange
-    "Single teaching period (start and end dates inclusive)"
-    blocks: list[TermBlock] = Field(default_factory=list)
-    "Named inclusive teaching windows; session active may reference one as {block: <id>}"
-    days: list[Weekday] = [
-        Weekday.MONDAY,
-        Weekday.TUESDAY,
-        Weekday.WEDNESDAY,
-        Weekday.THURSDAY,
-        Weekday.FRIDAY,
-        Weekday.SATURDAY,
-    ]
-    "Working days used by the scheduler (for example, MONDAY..SATURDAY)"
+    periods: list[TermPeriod]
+    "Named teaching windows; programs reference them as program.period, session series as active: {period: <id>}"
+    main_period: str
+    "Id of the period with the main dates of the term; programs without their own period study in it"
+    time_grids: list[TermTimeGrid]
+    "Named teaching days and slots; programs reference them as program.time_grid"
+    main_time_grid: str
+    "Id of the time grid of programs without their own grid; instructor preferences use it"
     starting_day: Weekday = Weekday.MONDAY
-    "Starting day of the week (for example, MONDAY)"
-    time_slots: list[TermTimeSlot] = [
-        TermTimeSlot(start_time=dtm.time(9, 0), end_time=dtm.time(10, 30)),
-        TermTimeSlot(start_time=dtm.time(10, 40), end_time=dtm.time(12, 10)),
-        TermTimeSlot(start_time=dtm.time(12, 40), end_time=dtm.time(14, 10)),
-        TermTimeSlot(start_time=dtm.time(14, 20), end_time=dtm.time(15, 50)),
-        TermTimeSlot(start_time=dtm.time(16, 0), end_time=dtm.time(17, 30)),
-        TermTimeSlot(start_time=dtm.time(17, 40), end_time=dtm.time(19, 10)),
-        TermTimeSlot(start_time=dtm.time(19, 20), end_time=dtm.time(20, 50)),
-    ]
-    "Teaching slots for the term"
+    "First day of the week: week numbering and every-two-weeks alternation start from it"
     sections: list[SectionConfig] = Field(default_factory=list)
     "Section-based hierarchy from dtsn.yaml"
     instructor_positions: list[str] = Field(default_factory=list)
@@ -106,14 +130,47 @@ class TermConfig(SettingBaseModel):
     room_attributes: list[RoomAttributeDef] = Field(default_factory=list)
     "Allowed room.features keys with types; empty means any key is allowed"
 
+    @model_validator(mode="after")
+    def main_references_exist(self) -> Self:
+        if not any(period.id == self.main_period for period in self.periods):
+            raise ValueError(f"main_period {self.main_period!r} is not in periods")
+        if not any(time_grid.id == self.main_time_grid for time_grid in self.time_grids):
+            raise ValueError(f"main_time_grid {self.main_time_grid!r} is not in time_grids")
+        return self
+
+    def period(self, period_id: str) -> TermPeriod | None:
+        return next((period for period in self.periods if period.id == period_id), None)
+
+    def time_grid(self, time_grid_id: str) -> TermTimeGrid | None:
+        return next((time_grid for time_grid in self.time_grids if time_grid.id == time_grid_id), None)
+
+    @property
+    def semester(self) -> DateRange:
+        """Dates of the main period."""
+        period = self.period(self.main_period)
+        assert period is not None, "checked by main_references_exist"
+        return TermConfig.DateRange(start_date=period.start_date, end_date=period.end_date)
+
+    @property
+    def main_grid(self) -> TermTimeGrid:
+        time_grid = self.time_grid(self.main_time_grid)
+        assert time_grid is not None, "checked by main_references_exist"
+        return time_grid
+
+    @property
+    def teaching_days(self) -> list[Weekday]:
+        """Weekdays on which any time grid teaches, in week order."""
+        days = {day for time_grid in self.time_grids for day in time_grid.days}
+        return [day for day in Weekday if day in days]
+
 
 class TermPartialUpdate(SettingBaseModel):
     name: str | None = None
-    semester: TermConfig.DateRange | None = None
-    blocks: list[TermBlock] | None = None
-    days: list[Weekday] | None = None
+    periods: list[TermPeriod] | None = None
+    main_period: str | None = None
+    time_grids: list[TermTimeGrid] | None = None
+    main_time_grid: str | None = None
     starting_day: Weekday | None = None
-    time_slots: list[TermTimeSlot] | None = None
     sections: list[SectionConfig] | None = None
     instructor_positions: list[str] | None = None
     course_instructor_roles: list[str] | None = None
@@ -185,10 +242,10 @@ class SectionConfig(SettingBaseModel):
         "Program tracks (optional wrapper when groups are split by track)"
         groups: list[str] = []
         "Program-level groups when tracks are not used (for example, elective bucket ids)"
-        time_slots: list[TermTimeSlot] | None = None
-        "Optional custom teaching slots for this program; when set, replaces term.time_slots for this program"
-        semester: TermConfig.DateRange | None = None
-        "Optional teaching window for this program; when set, replaces term.semester for this program"
+        period: str | None = None
+        "Id of term.periods with this program's teaching dates; null uses term.main_period"
+        time_grid: str | None = None
+        "Id of term.time_grids with this program's teaching days and slots; null uses term.main_time_grid"
 
     code: str
     "Section identifier"
@@ -276,14 +333,14 @@ class SessionOccurrence(SettingBaseModel):
     "Instructor id(s) for this meeting"
 
 
-class BlockRef(SettingBaseModel):
-    """Teaching window equal to the current dates of a term block."""
+class PeriodRef(SettingBaseModel):
+    """Teaching window equal to the current dates of a term period."""
 
-    block: str
-    "Term block id"
+    period: str
+    "Term period id"
 
 
-type SessionActiveWindow = TermConfig.DateRange | BlockRef
+type SessionActiveWindow = TermConfig.DateRange | PeriodRef
 
 
 class ComponentSessionSeries(SettingBaseModel):
@@ -292,7 +349,7 @@ class ComponentSessionSeries(SettingBaseModel):
     audience: list[str] = []
     "Student group ids for this session series (subset of component audience)"
     active: SessionActiveWindow | None = None
-    "Explicit inclusive dates or a term block; null uses the audience semester"
+    "Explicit inclusive dates or a term period; null uses the periods of the audience programs"
     weekly_pattern: list[WeeklyPatternSlot] | None = None
     "Fixed weekly slots for core courses"
     dates_pattern: list[SessionOccurrence] | None = None

@@ -31,6 +31,7 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     WeeklyPatternSlot,
 )
 from src.schedule_assistant.weekday import Weekday
+from tests.schedule_assistant.terms import TERM, make_term
 
 MSK = dtm.timezone(dtm.timedelta(hours=3))
 
@@ -56,7 +57,7 @@ def freeze_booking_window_now(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _term() -> TermConfig:
-    return TermConfig(
+    return make_term(
         name="Summer 2026",
         semester=TermConfig.DateRange(
             start_date=dtm.date(2026, 6, 1),
@@ -199,11 +200,13 @@ async def test_extra_series_retaining_teaching_dates_cannot_be_cancelled(
     )
     mock_booking_client.get_all_bookings.return_value = []
     mock_booking_client.get_auto_bookings.return_value = [booking]
-    response = await authenticated_client.get("/bookings/review")
+    response = await authenticated_client.get(f"{TERM}/bookings/review")
     assert response.status_code == 200
     extra = response.json()["extra_auto_bookings"][0]
     assert extra["can_cancel"] is False
-    cancellation = await authenticated_client.post("/bookings/jobs/cancel", json={"extra_ids": [extra["extra_id"]]})
+    cancellation = await authenticated_client.post(
+        f"{TERM}/bookings/jobs/cancel", json={"extra_ids": [extra["extra_id"]]}
+    )
     assert cancellation.status_code == 409
     mock_booking_client.delete_bookings.assert_not_called()
 
@@ -220,7 +223,7 @@ async def test_review_classifies_ready_booked_conflict_and_unbookable(
     mock_booking_client.get_all_bookings.return_value = []
     mock_booking_client.get_auto_bookings.return_value = []
 
-    response = await authenticated_client.get("/bookings/review")
+    response = await authenticated_client.get(f"{TERM}/bookings/review")
     assert response.status_code == 200
     payload = response.json()
     slot = payload["programs"][0]["courses"][0]["components"][0]["slots"][0]
@@ -236,7 +239,7 @@ async def test_review_classifies_ready_booked_conflict_and_unbookable(
             outlook_booking_id="own-1",
         )
     ]
-    booked = (await authenticated_client.get("/bookings/review")).json()
+    booked = (await authenticated_client.get(f"{TERM}/bookings/review")).json()
     assert booked["programs"][0]["courses"][0]["components"][0]["slots"][0]["review_kind"] == "booked"
 
     mock_booking_client.get_auto_bookings.return_value = []
@@ -248,14 +251,14 @@ async def test_review_classifies_ready_booked_conflict_and_unbookable(
             categories=["external"],
         )
     ]
-    conflicted = (await authenticated_client.get("/bookings/review")).json()
+    conflicted = (await authenticated_client.get(f"{TERM}/bookings/review")).json()
     conflict_slot = conflicted["programs"][0]["courses"][0]["components"][0]["slots"][0]
     assert conflict_slot["review_kind"] == "conflict"
     assert conflict_slot["conflicts"][0]["title"] == "Other event"
 
     _seed(bookings_repo, courses=_occurrence_courses(room="ONLINE"), rooms=["107"])
     mock_booking_client.get_all_bookings.return_value = []
-    online = (await authenticated_client.get("/bookings/review")).json()
+    online = (await authenticated_client.get(f"{TERM}/bookings/review")).json()
     online_slot = online["programs"][0]["courses"][0]["components"][0]["slots"][0]
     assert online_slot["bookable"] is False
     assert online_slot["disabled_reason"] == "online"
@@ -273,7 +276,7 @@ async def test_review_caps_booking_fetch_to_ews_limit(
 
     _seed(bookings_repo, courses=_occurrence_courses())
     bookings_repo.set_term(
-        TermConfig(
+        make_term(
             name="Fall 2026",
             semester=TermConfig.DateRange(
                 start_date=dtm.date(2026, 8, 24),
@@ -284,7 +287,7 @@ async def test_review_caps_booking_fetch_to_ews_limit(
     mock_booking_client.get_all_bookings.return_value = []
     mock_booking_client.get_auto_bookings.return_value = []
 
-    response = await authenticated_client.get("/bookings/review")
+    response = await authenticated_client.get(f"{TERM}/bookings/review")
     assert response.status_code == 200
     mock_booking_client.get_all_bookings.assert_awaited_once()
     start, end = mock_booking_client.get_all_bookings.await_args.args
@@ -387,7 +390,7 @@ async def test_review_lists_extra_auto_bookings(
         )
     ]
 
-    response = await authenticated_client.get("/bookings/review")
+    response = await authenticated_client.get(f"{TERM}/bookings/review")
     assert response.status_code == 200
     extras = response.json()["extra_auto_bookings"]
     assert len(extras) == 1

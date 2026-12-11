@@ -29,9 +29,12 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     CoursesConfig,
     ScheduleConfig,
     SectionsConfig,
-    TermConfig,
+    TermPeriod,
 )
-from src.schedule_assistant.modules.schedule_config.semester_windows import union_semester_window
+from src.schedule_assistant.modules.schedule_config.semester_windows import (
+    program_semester_or_term,
+    union_semester_window,
+)
 
 # This is the reviewed one-time migration data, not a business-logic default.
 FALL_2026_TEACHING_WINDOWS = {
@@ -64,17 +67,24 @@ def prepare_repair(
             raise ValueError(f"Unsupported study year for {key}: {year}")
         program = programs[key]
         start, end = FALL_2026_TEACHING_WINDOWS[year]
-        window = TermConfig.DateRange(start_date=dtm.date.fromisoformat(start), end_date=dtm.date.fromisoformat(end))
+        period = TermPeriod(
+            id=f"year_{year}",
+            name=f"Year {year}",
+            name_ru=f"{year} курс",
+            start_date=dtm.date.fromisoformat(start),
+            end_date=dtm.date.fromisoformat(end),
+        )
         changes.append(
             {
                 "program": key,
                 "year": year,
-                "before": (program.semester or config.term.semester).model_dump(mode="json"),
-                "after": window.model_dump(mode="json"),
+                "before": program_semester_or_term(config.term, program.code).model_dump(mode="json"),
+                "after": {"start_date": start, "end_date": end},
                 "selectors": [f"@{program.code}", *[f"@{program.code}/{track.code}" for track in program.tracks]],
             }
         )
-        program.semester = window
+        revised.term.periods = [item for item in revised.term.periods if item.id != period.id] + [period]
+        program.period = period.id
     sections = SectionsConfig(sections=revised.term.sections, students_groups=revised.students_groups)
     slots = build_bookable_slots(
         CoursesConfig(courses=revised.courses),

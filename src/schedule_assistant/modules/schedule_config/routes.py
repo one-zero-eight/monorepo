@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from src.schedule_assistant.dependencies import (
     ModeratorDep,
+    ReadableScheduleConfigRepoDep,
     ScheduleConfigRepoDep,
     VerifyTokenDep,
     is_moderator_email,
@@ -25,7 +26,7 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
 )
 from src.schedule_assistant.modules.schedule_config.visibility import filter_scheduled_instructors
 
-router = APIRouter(prefix="/schedule-config", tags=["Schedule config"])
+router = APIRouter(prefix="/terms/{term_id}/schedule-config", tags=["Schedule config"])
 
 YamlBody = Annotated[str, Body(media_type="text/yaml")]
 
@@ -56,7 +57,7 @@ def _parse_yaml_schedule_config_update(text: str) -> ScheduleConfigUpdate:
         except ValidationError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=exc.errors(),
+                detail=exc.errors(include_url=False, include_context=False, include_input=False),
             ) from exc
 
 
@@ -75,7 +76,7 @@ def _assembled_for_user(config_repo: ScheduleConfigRepository, user_and_token: V
 
 @router.get("/")
 async def get_schedule_config(
-    config_repo: ScheduleConfigRepoDep, response: Response, user_and_token: VerifyTokenDep
+    config_repo: ReadableScheduleConfigRepoDep, response: Response, user_and_token: VerifyTokenDep
 ) -> ScheduleConfig:
     _set_revision_etag(response, config_repo.get_revision())
     return _assembled_for_user(config_repo, user_and_token)
@@ -128,8 +129,10 @@ async def put_schedule_config_yaml_file(
 
 
 @router.get("/term")
-async def get_term(config_repo: ScheduleConfigRepoDep, _user_and_token: VerifyTokenDep) -> TermConfig | None:
-    return config_repo.get_term()
+async def get_term(config_repo: ReadableScheduleConfigRepoDep) -> TermConfig:
+    term = config_repo.get_term()
+    assert term is not None, "ReadableScheduleConfigRepoDep returns only existing terms"
+    return term
 
 
 @router.put("/term")
@@ -142,7 +145,9 @@ async def put_term(
 
 
 @router.get("/courses")
-async def list_courses(config_repo: ScheduleConfigRepoDep, _user_and_token: VerifyTokenDep) -> list[CourseConfig]:
+async def list_courses(
+    config_repo: ReadableScheduleConfigRepoDep,
+) -> list[CourseConfig]:
     return config_repo.list_courses()
 
 
@@ -157,7 +162,8 @@ async def create_course(
 
 @router.get("/courses/{course_name:path}")
 async def get_course(
-    config_repo: ScheduleConfigRepoDep, course_name: str, _user_and_token: VerifyTokenDep
+    config_repo: ReadableScheduleConfigRepoDep,
+    course_name: str,
 ) -> CourseConfig:
     course = config_repo.get_course(course_name)
     if course is None:
@@ -188,15 +194,14 @@ async def delete_course(
 
 @router.get("/instructors")
 async def list_instructors(
-    config_repo: ScheduleConfigRepoDep, _user_and_token: VerifyTokenDep
+    config_repo: ReadableScheduleConfigRepoDep,
 ) -> list[InstructorConfig.Instructor]:
     return config_repo.list_instructors()
 
 
 @router.get("/instructors/meetings-counts")
 async def instructor_meetings_counts(
-    config_repo: ScheduleConfigRepoDep,
-    _user_and_token: VerifyTokenDep,
+    config_repo: ReadableScheduleConfigRepoDep,
     instructor_id: Annotated[list[str] | None, Query()] = None,
 ) -> InstructorMeetingsCountsResponse:
     """Count placed term meetings for instructors.
@@ -231,7 +236,8 @@ async def create_instructor(
 
 @router.get("/instructors/{instructor_id:path}")
 async def get_instructor(
-    config_repo: ScheduleConfigRepoDep, instructor_id: str, _user_and_token: VerifyTokenDep
+    config_repo: ReadableScheduleConfigRepoDep,
+    instructor_id: str,
 ) -> InstructorConfig.Instructor:
     instructor = config_repo.get_instructor(instructor_id)
     if instructor is None:
@@ -262,7 +268,7 @@ async def delete_instructor(
 
 @router.get("/student-groups")
 async def list_student_groups(
-    config_repo: ScheduleConfigRepoDep, _user_and_token: VerifyTokenDep
+    config_repo: ReadableScheduleConfigRepoDep,
 ) -> list[StudentsGroups]:
     return config_repo.list_student_groups()
 
@@ -278,7 +284,8 @@ async def create_student_group(
 
 @router.get("/student-groups/{code:path}")
 async def get_student_group(
-    config_repo: ScheduleConfigRepoDep, code: str, _user_and_token: VerifyTokenDep
+    config_repo: ReadableScheduleConfigRepoDep,
+    code: str,
 ) -> StudentsGroups:
     group = config_repo.get_student_group(code)
     if group is None:
@@ -308,7 +315,9 @@ async def delete_student_group(
 
 
 @router.get("/rooms")
-async def list_rooms(config_repo: ScheduleConfigRepoDep, _user_and_token: VerifyTokenDep) -> list[RoomConfig.Room]:
+async def list_rooms(
+    config_repo: ReadableScheduleConfigRepoDep,
+) -> list[RoomConfig.Room]:
     return config_repo.list_rooms()
 
 
@@ -323,7 +332,8 @@ async def create_room(
 
 @router.get("/rooms/{room_id:path}")
 async def get_room(
-    config_repo: ScheduleConfigRepoDep, room_id: str, _user_and_token: VerifyTokenDep
+    config_repo: ReadableScheduleConfigRepoDep,
+    room_id: str,
 ) -> RoomConfig.Room:
     room = config_repo.get_room(room_id)
     if room is None:

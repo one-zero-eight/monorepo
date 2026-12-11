@@ -24,6 +24,7 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     TermTimeSlot,
 )
 from src.schedule_assistant.modules.schedule_config.semester_windows import (
+    resolve_audience_days,
     resolve_session_window,
     union_semester_window,
 )
@@ -281,7 +282,7 @@ def expand_meetings(config: ScheduleConfig) -> list[ExportMeeting]:
                     )
 
                 for slot in session.weekly_pattern or []:
-                    if term.days and slot.weekday not in term.days:
+                    if slot.weekday not in resolve_audience_days(term, list(tokens)):
                         continue
                     window = resolve_session_window(term, list(tokens), session.active)
                     if window is None:
@@ -367,7 +368,7 @@ def _compact_occupied_slots(
     meetings: list[ExportMeeting],
     term: TermConfig,
 ) -> list[tuple[Weekday, TermTimeSlot]]:
-    slots = list(term.time_slots)
+    slots = list(term.main_grid.time_slots)
     slot_starts = {slot.start_time for slot in slots}
     occupied: set[tuple[Weekday, dtm.time]] = set()
     extra_slots: dict[dtm.time, TermTimeSlot] = {}
@@ -503,7 +504,7 @@ def _style_triple_block(
 
 
 def _term_days(term: TermConfig) -> list[Weekday]:
-    return list(term.days) if term.days else list(Weekday)[:6]
+    return list(term.teaching_days)
 
 
 def _program_blocks(columns: list[ExportColumn]) -> list[ProgramBlock]:
@@ -623,7 +624,7 @@ def _write_groups_sheet(
     course_colors: dict[str, str | None],
 ) -> None:
     days = _term_days(term)
-    slots = list(term.time_slots)
+    slots = list(term.main_grid.time_slots)
     blocks = _program_blocks(columns)
 
     for block in blocks:
@@ -969,7 +970,7 @@ def _write_calendar_sheet(
     legend_rows: list[tuple[str, str, str]] | None = None,
 ) -> None:
     days = _term_days(term)
-    slots = list(term.time_slots)
+    slots = list(term.main_grid.time_slots)
     weeks = _term_weeks(term)
 
     # Index meetings by date + slot start
@@ -1341,7 +1342,7 @@ def _write_section_sheet(
             config,
             include_unused=layout == "compact_groups",
         )
-        cells = _collapse_weekly_cells(meetings, config.term.time_slots)
+        cells = _collapse_weekly_cells(meetings, config.term.main_grid.time_slots)
         if layout == "compact_groups":
             _write_compact_groups_sheet(
                 ws,

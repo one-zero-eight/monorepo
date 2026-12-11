@@ -35,7 +35,7 @@ def resource_weeks(teaching_weeks: tuple[dtm.date, ...] | None) -> tuple[dtm.dat
 
 
 def teaching_days(cfg: ScheduleConfig) -> list[str]:
-    configured_days = list(dict.fromkeys(cfg.term.days))
+    configured_days = list(dict.fromkeys(cfg.term.teaching_days))
     if not configured_days:
         return []
     start_day = cfg.term.starting_day

@@ -50,8 +50,17 @@ def _row_to_record(row: DistributionUploadRow) -> DistributionUploadRecord:
 
 
 class DistributionUploadRepository:
-    def __init__(self, session: Session) -> None:
+    """Distribution uploads of one term."""
+
+    def __init__(self, session: Session, term_id: str) -> None:
         self.session = session
+        self.term_id = term_id
+
+    def _row(self, upload_id: str) -> DistributionUploadRow | None:
+        row = self.session.get(DistributionUploadRow, upload_id)
+        if row is None or row.term_id != self.term_id:
+            return None
+        return row
 
     def create(
         self,
@@ -73,6 +82,7 @@ class DistributionUploadRepository:
         upload_id = str(uuid.uuid4())
         row = DistributionUploadRow(
             id=upload_id,
+            term_id=self.term_id,
             section_code=section_code,
             filename=filename,
             content_type=content_type or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -94,20 +104,25 @@ class DistributionUploadRepository:
         return _row_to_record(row)
 
     def list_uploads(self, *, section_code: str | None = None, limit: int = 50) -> list[DistributionUploadRecord]:
-        stmt = select(DistributionUploadRow).order_by(DistributionUploadRow.uploaded_at.desc()).limit(limit)
+        stmt = (
+            select(DistributionUploadRow)
+            .where(DistributionUploadRow.term_id == self.term_id)
+            .order_by(DistributionUploadRow.uploaded_at.desc())
+            .limit(limit)
+        )
         if section_code:
             stmt = stmt.where(DistributionUploadRow.section_code == section_code)
         rows = self.session.scalars(stmt).all()
         return [_row_to_record(row) for row in rows]
 
     def get(self, upload_id: str) -> DistributionUploadRecord | None:
-        row = self.session.get(DistributionUploadRow, upload_id)
+        row = self._row(upload_id)
         if row is None:
             return None
         return _row_to_record(row)
 
     def get_file(self, upload_id: str) -> tuple[str, str, bytes]:
-        row = self.session.get(DistributionUploadRow, upload_id)
+        row = self._row(upload_id)
         if row is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

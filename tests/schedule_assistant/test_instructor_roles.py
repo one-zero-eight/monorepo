@@ -14,6 +14,7 @@ from src.schedule_assistant.modules.schedule_config.validation import (
     validate_courses,
     validate_instructors,
 )
+from tests.schedule_assistant.terms import make_term
 
 
 def _term(
@@ -22,7 +23,7 @@ def _term(
     roles: list[str] | None = None,
     tags: list[str] | None = None,
 ) -> TermConfig:
-    return TermConfig(
+    return make_term(
         name="Test",
         semester=TermConfig.DateRange(
             start_date=dtm.date(2026, 9, 1),

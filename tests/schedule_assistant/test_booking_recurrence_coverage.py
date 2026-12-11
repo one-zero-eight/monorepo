@@ -15,6 +15,7 @@ from src.schedule_assistant.modules.bookings.review import (
 )
 from src.schedule_assistant.modules.issues.booking_slots import build_bookable_slots
 from src.schedule_assistant.modules.schedule_config.schemas import CoursesConfig, SectionsConfig, TermConfig
+from tests.schedule_assistant.terms import make_term
 
 
 def payload() -> dict:
@@ -151,9 +152,7 @@ def zubkova_slots():
             ]
         }
     )
-    term = TermConfig.model_validate(
-        {"name": "Fall", "semester": {"start_date": "2026-09-11", "end_date": "2026-09-25"}}
-    )
+    term = make_term("Fall", TermConfig.DateRange(start_date=dtm.date(2026, 9, 11), end_date=dtm.date(2026, 9, 25)))
     sessions = []
     for group, start, end in [
         (3, "12:40", "14:10"),

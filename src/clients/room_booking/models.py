@@ -64,6 +64,7 @@ class BmpModifiedOccurrence(BaseModel):
     booking_id: str
     original_start: datetime
     room_response: RoomResponse | None
+    participant_emails: list[str]
 
 
 class BmpBooking(BaseModel):
@@ -81,6 +82,7 @@ class BmpBooking(BaseModel):
     deleted_occurrences: list[datetime]
     modified_occurrences: list[BmpModifiedOccurrence]
     room_response: RoomResponse | None
+    participant_emails: list[str]
 
 
 class Weekday(StrEnum):
@@ -152,6 +154,7 @@ class BmpExpectedPlacement(BaseModel):
     start: datetime
     end: datetime
     recurrence: str | None = None
+    participant_emails: list[str] | None = None
 
 
 class BmpRoomRelease(BaseModel):
@@ -195,6 +198,7 @@ class BmpUpdateRequest(BaseModel):
     expected: BmpExpectedPlacement
     occurrence_start: datetime | None = None
     recurrence: RecurrencePattern | None = None
+    participant_emails: list[str] | None = None
 
 
 class BmpUpdated(BaseModel):

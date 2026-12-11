@@ -24,11 +24,12 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
 )
 from src.schedule_assistant.weekday import Weekday
 from tests.conftest_auth import MakeServiceToken
+from tests.schedule_assistant.terms import TERM, TERM_ID, make_term
 
 
 def _seed_config(repo: ScheduleConfigRepository, *, student_email: str = "test@test.com") -> None:
     repo.set_term(
-        TermConfig(
+        make_term(
             name="Summer 2026",
             semester=TermConfig.DateRange(
                 start_date=dtm.date(2026, 6, 1),
@@ -179,7 +180,7 @@ async def test_my_groups_returns_membership(
     )
     _seed_config(schedule_data_repo)
 
-    response = await authenticated_client.get("/schedule/my-groups")
+    response = await authenticated_client.get(f"{TERM}/schedule/my-groups")
     assert response.status_code == 200
     assert response.json() == [
         {
@@ -202,7 +203,7 @@ async def test_group_schedule_accessible_for_any_authenticated_user(
     )
     _seed_config(schedule_data_repo)
 
-    response = await authenticated_client.get("/schedule/groups/SUM26-AAI")
+    response = await authenticated_client.get(f"{TERM}/schedule/groups/SUM26-AAI")
     assert response.status_code == 200
     payload = response.json()
     assert len(payload["courses"]) == 1
@@ -220,7 +221,7 @@ async def test_group_schedule_not_found(
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
     _seed_config(schedule_data_repo)
 
-    response = await authenticated_client.get("/schedule/groups/UNKNOWN-GROUP")
+    response = await authenticated_client.get(f"{TERM}/schedule/groups/UNKNOWN-GROUP")
     assert response.status_code == 404
 
 
@@ -231,7 +232,7 @@ async def test_instructor_schedule_returns_only_their_meetings(
 ) -> None:
     _seed_config(schedule_data_repo)
 
-    response = await authenticated_client.get("/schedule/instructors/teacher@innopolis.ru")
+    response = await authenticated_client.get(f"{TERM}/schedule/instructors/teacher@innopolis.ru")
     assert response.status_code == 200
     payload = response.json()
     assert len(payload["courses"]) == 2
@@ -252,7 +253,7 @@ async def test_instructor_schedule_requires_exact_id(
 ) -> None:
     _seed_config(schedule_data_repo)
 
-    response = await authenticated_client.get("/schedule/instructors/Teacher%20One")
+    response = await authenticated_client.get(f"{TERM}/schedule/instructors/Teacher%20One")
     assert response.status_code == 404
 
 
@@ -263,7 +264,7 @@ async def test_instructor_schedule_not_found(
 ) -> None:
     _seed_config(schedule_data_repo)
 
-    response = await authenticated_client.get("/schedule/instructors/unknown@innopolis.ru")
+    response = await authenticated_client.get(f"{TERM}/schedule/instructors/unknown@innopolis.ru")
     assert response.status_code == 404
 
 
@@ -411,6 +412,7 @@ async def test_predefined_aliases_normalize_email(
     fastapi_test_client: AsyncClient,
     schedule_data_repo: ScheduleConfigRepository,
     service_headers: dict[str, str],
+    during_seeded_term: None,
 ) -> None:
     _seed_config(schedule_data_repo, student_email=" Student@Innopolis.University ")
 
@@ -446,6 +448,7 @@ async def test_user_groups_cover_student_and_taught_groups_without_members(
     fastapi_test_client: AsyncClient,
     schedule_data_repo: ScheduleConfigRepository,
     service_headers: dict[str, str],
+    during_seeded_term: None,
 ) -> None:
     _seed_config(schedule_data_repo, student_email=" Student@Innopolis.University ")
     schedule_data_repo.update_student_group(
@@ -600,7 +603,7 @@ def test_group_ics_handles_database_times_with_mixed_timezone_awareness(
     schedule_data_repo.set_courses(courses)
 
     with open_session() as session:
-        ics_bytes = service.get_group_ics(ScheduleConfigRepository(session), "english-b25-cse-01")
+        ics_bytes = service.get_group_ics([ScheduleConfigRepository(session, TERM_ID)], "english-b25-cse-01")
     calendar = icalendar.Calendar.from_ical(ics_bytes)
     events = [cast(icalendar.Event, component) for component in calendar.walk("VEVENT")]
 
@@ -637,7 +640,7 @@ def test_weekly_ics_uses_rrule_exdate_and_recurrence_override(
     schedule_data_repo.set_courses(courses)
 
     with open_session() as session:
-        ics_bytes = service.get_group_ics(ScheduleConfigRepository(session), "english-b25-cse-01")
+        ics_bytes = service.get_group_ics([ScheduleConfigRepository(session, TERM_ID)], "english-b25-cse-01")
     calendar = icalendar.Calendar.from_ical(ics_bytes)
     events = [cast(icalendar.Event, component) for component in calendar.walk("VEVENT")]
 

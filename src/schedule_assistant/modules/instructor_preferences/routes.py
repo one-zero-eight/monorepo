@@ -1,11 +1,13 @@
 import datetime as dtm
 
 from fastapi import APIRouter, HTTPException, status
+from sqlalchemy.orm import Session
 
 from src.schedule_assistant.dependencies import (
     ModeratorDep,
     PreferenceInviteRepoDep,
     ScheduleConfigRepoDep,
+    SessionDep,
     VerifyTokenDep,
 )
 from src.schedule_assistant.modules.instructor_preferences.repository import PreferenceInviteRepository
@@ -21,6 +23,7 @@ from src.schedule_assistant.modules.schedule_config.visibility import find_instr
 from src.schedule_assistant.modules.solver.instructor_preferences import validate_instructor_slot_preferences
 
 router = APIRouter(prefix="/instructor-preferences", tags=["Instructor Preferences"])
+term_router = APIRouter(prefix="/terms/{term_id}/instructor-preferences", tags=["Instructor Preferences"])
 
 
 def _preference_form(
@@ -31,6 +34,7 @@ def _preference_form(
     if term is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term is not configured")
     return InstructorPreferenceForm(
+        term_id=config_repo.term_id,
         instructor_id=instructor.id,
         instructor_name=instructor.name_ru or instructor.name_en or instructor.email or instructor.id,
         email=instructor.email,
@@ -66,26 +70,29 @@ def _save_slot_preferences(
 
 
 def _instructor_for_invite_key(
-    config_repo: ScheduleConfigRepository,
+    session: Session,
     invites: PreferenceInviteRepository,
     token: str,
-) -> InstructorConfig.Instructor:
+) -> tuple[ScheduleConfigRepository, InstructorConfig.Instructor]:
+    """The config of the invite's term and its instructor; invites are bound to one term."""
     invite = invites.get_active_by_key(token)
     if invite is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Invalid or expired preference link",
         )
+    config_repo = ScheduleConfigRepository(session, invite.term_id)
     instructor = config_repo.get_instructor(invite.instructor_id)
     if instructor is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instructor not found")
-    return instructor
+    return config_repo, instructor
 
 
-@router.get("/me")
+@term_router.get("/me")
 async def get_my_preferences(
     user_and_token: VerifyTokenDep, config_repo: ScheduleConfigRepoDep
 ) -> InstructorPreferenceForm:
+    """Preference form of the caller's own instructor profile, also in hidden terms where preferences are gathered."""
     user, _token = user_and_token
     instructor = find_instructor_by_email(
         config_repo.get_instructors(),
@@ -99,7 +106,7 @@ async def get_my_preferences(
     return _preference_form(config_repo, instructor)
 
 
-@router.put("/me")
+@term_router.put("/me")
 async def update_my_preferences(
     user_and_token: VerifyTokenDep,
     body: InstructorPreferenceUpdate,
@@ -123,7 +130,7 @@ async def update_my_preferences(
     return _preference_form(config_repo, saved)
 
 
-@router.post("/{instructor_id:path}/share-link")
+@term_router.post("/{instructor_id:path}/share-link")
 async def create_preference_share_link(
     instructor_id: str,
     moderator: ModeratorDep,
@@ -136,6 +143,7 @@ async def create_preference_share_link(
 
     user, _tok = moderator
     invite = invites.get_or_create_for_instructor(
+        config_repo.term_id,
         instructor.id,
         created_by=user.email,
     )
@@ -147,19 +155,20 @@ async def create_preference_share_link(
 
 @router.get("/link/{token}")
 async def get_preferences_by_token(
-    token: str, config_repo: ScheduleConfigRepoDep, invites: PreferenceInviteRepoDep
+    token: str, session: SessionDep, invites: PreferenceInviteRepoDep
 ) -> InstructorPreferenceForm:
-    return _preference_form(config_repo, _instructor_for_invite_key(config_repo, invites, token))
+    """Preference form of the invite's term, even while the term is hidden."""
+    return _preference_form(*_instructor_for_invite_key(session, invites, token))
 
 
 @router.put("/link/{token}")
 async def update_preferences_by_token(
     token: str,
     body: InstructorPreferenceUpdate,
-    config_repo: ScheduleConfigRepoDep,
+    session: SessionDep,
     invites: PreferenceInviteRepoDep,
 ) -> InstructorPreferenceForm:
-    instructor = _instructor_for_invite_key(config_repo, invites, token)
+    config_repo, instructor = _instructor_for_invite_key(session, invites, token)
     saved = _save_slot_preferences(
         config_repo,
         instructor,

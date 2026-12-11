@@ -18,15 +18,16 @@ from src.schedule_assistant.modules.schedule.ics import render_calendar
 from src.schedule_assistant.modules.schedule_config.helpers import resolve_selector_map
 from src.schedule_assistant.modules.schedule_config.instructor_meetings import count_meetings_by_instructor
 from src.schedule_assistant.modules.schedule_config.schemas import (
-    BlockRef,
     ComponentSessionSeries,
     CoursesConfig,
     InstructorConfig,
+    PeriodRef,
     RoomConfig,
     ScheduleConfig,
     SectionsConfig,
     SessionOccurrence,
     TermConfig,
+    TermPeriod,
     WeeklyPatternSlotEdit,
 )
 from src.schedule_assistant.modules.schedule_config.semester_windows import resolve_session_window
@@ -34,10 +35,20 @@ from src.schedule_assistant.modules.schedule_config.validation import Validation
 from src.schedule_assistant.modules.schedule_config.weekly_pattern_canonicalization import canonicalize_courses
 from src.schedule_assistant.modules.solver.helpers import resource_weeks, scheduling_targets
 from src.schedule_assistant.weekday import Weekday
+from tests.schedule_assistant.terms import TERM, make_term, term_payload
 
 
 def _range(start: str, end: str) -> TermConfig.DateRange:
     return TermConfig.DateRange(start_date=dtm.date.fromisoformat(start), end_date=dtm.date.fromisoformat(end))
+
+
+def _set_program_period(term: TermConfig, start: str, end: str) -> None:
+    window = _range(start, end)
+    term.periods = [
+        *term.periods,
+        TermPeriod(id="audience", name="Audience", start_date=window.start_date, end_date=window.end_date),
+    ]
+    term.sections[0].programs[0].period = "audience"
 
 
 def _active(start: str, end: str) -> TermConfig.DateRange:
@@ -47,17 +58,17 @@ def _active(start: str, end: str) -> TermConfig.DateRange:
 def _config() -> ScheduleConfig:
     return ScheduleConfig.model_validate(
         {
-            "term": {
-                "name": "Fall",
-                "semester": {"start_date": "2026-09-01", "end_date": "2026-10-31"},
-                "blocks": [
+            "term": term_payload(
+                "Fall",
+                {"start_date": "2026-09-01", "end_date": "2026-10-31"},
+                periods=[
                     {"id": "first", "name": "First", "start_date": "2026-09-01", "end_date": "2026-09-30"},
                     {"id": "second", "name": "Second", "start_date": "2026-10-01", "end_date": "2026-10-31"},
                 ],
-                "sections": [
+                sections=[
                     {"code": "core", "name": "Core", "programs": [{"code": "BS", "name": "BS", "groups": ["G1"]}]}
                 ],
-            },
+            ),
             "rooms": [{"id": "108", "name": "108", "capacity": 30}],
             "instructors": [{"id": "teacher"}, {"id": "other"}],
             "students_groups": [{"code": "G1"}],
@@ -130,14 +141,16 @@ def _errors(config: ScheduleConfig) -> list[str]:
 
 def test_schema_defaults_and_required_block_fields() -> None:
     assert ComponentSessionSeries().active is None
-    term = TermConfig(name="Fall", semester=_range("2026-09-01", "2026-10-31"))
-    assert term.blocks == []
+    term = make_term(name="Fall", semester=_range("2026-09-01", "2026-10-31"))
+    assert [period.id for period in term.periods] == ["main"]
     course = _config().courses[0]
-    assert "blocks" not in course.model_dump()
+    assert "periods" not in course.model_dump()
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-        type(course).model_validate(course.model_dump() | {"blocks": ["first"]})
-    with pytest.raises(ValidationError):
-        TermConfig.model_validate({"name": "Fall", "semester": term.semester.model_dump(), "blocks": [{"id": "first"}]})
+        type(course).model_validate(course.model_dump() | {"periods": ["first"]})
+    with pytest.raises(ValidationError, match="main_period 'missing' is not in periods"):
+        TermConfig.model_validate(term.model_dump() | {"main_period": "missing"})
+    with pytest.raises(ValidationError, match="main_time_grid 'missing' is not in time_grids"):
+        TermConfig.model_validate(term.model_dump() | {"main_time_grid": "missing"})
 
 
 @pytest.mark.parametrize(
@@ -146,14 +159,12 @@ def test_schema_defaults_and_required_block_fields() -> None:
         ("id", "", "id must not be empty"),
         ("name", "  ", "name must not be empty"),
         ("id", "second", "is duplicated"),
-        ("start_date", dtm.date(2026, 8, 31), "inside term.semester"),
         ("end_date", dtm.date(2026, 8, 31), "on or before"),
-        ("end_date", dtm.date(2026, 10, 1), "overlaps"),
     ],
 )
-def test_block_validation(field, value, message) -> None:
+def test_period_validation(field, value, message) -> None:
     config = _config()
-    setattr(config.term.blocks[0], field, value)
+    setattr(config.term.periods[1], field, value)
     assert any(message in error for error in validate_term(config.term))
 
 
@@ -163,8 +174,8 @@ def test_block_validation(field, value, message) -> None:
         "first",
         {},
         {"start_date": "2026-09-01"},
-        {"start_date": {"block": "first"}, "end_date": "2026-09-29"},
-        {"block": "first", "start_date": "2026-09-01", "end_date": "2026-09-29"},
+        {"start_date": {"period": "first"}, "end_date": "2026-09-29"},
+        {"period": "first", "start_date": "2026-09-01", "end_date": "2026-09-29"},
         {"start_date": "not-a-date", "end_date": "2026-09-29"},
     ],
 )
@@ -175,15 +186,15 @@ def test_session_active_shape_is_validated(active) -> None:
 
 def test_unknown_block_selector_is_rejected() -> None:
     config = _config()
-    _sessions(config)[0].active = BlockRef(block="missing")
-    assert any("Unknown term block" in error for error in _errors(config))
+    _sessions(config)[0].active = PeriodRef(period="missing")
+    assert any("Unknown term period" in error for error in _errors(config))
 
 
 @pytest.mark.parametrize(
     ("start", "end", "message"),
     [
         ("2026-09-29", "2026-09-08", "is after end"),
-        ("2026-08-31", "2026-09-29", "inside term.semester"),
+        ("2026-08-31", "2026-09-29", "inside the term periods"),
         ("2026-09-09", "2026-09-09", "no source dates"),
     ],
 )
@@ -226,9 +237,9 @@ def test_occurrences_and_edit_sources_and_destinations_must_fit_window(change, b
     if block_bound:
         active = session.active
         assert isinstance(active, TermConfig.DateRange)
-        config.term.blocks[0].start_date = active.start_date
-        config.term.blocks[0].end_date = active.end_date
-        session.active = BlockRef(block="first")
+        config.term.periods[1].start_date = active.start_date
+        config.term.periods[1].end_date = active.end_date
+        session.active = PeriodRef(period="first")
     _sessions(config)[0] = ComponentSessionSeries.model_validate(session.model_dump() | change)
     assert any("effective session window" in error for error in _errors(config))
 
@@ -246,16 +257,16 @@ def test_partial_first_week_edit_uses_source_date_not_week_anchor() -> None:
 def test_block_window_resolves_current_dates_then_intersects_audience() -> None:
     config = _config()
     term = config.term
-    term.sections[0].programs[0].semester = _range("2026-08-25", "2026-09-22")
-    assert resolve_session_window(term, ["G1"], BlockRef(block="first")) == _range("2026-09-01", "2026-09-22")
-    term.blocks[0].start_date = dtm.date(2026, 9, 8)
-    assert resolve_session_window(term, ["G1"], BlockRef(block="first")) == _range("2026-09-08", "2026-09-22")
-    assert resolve_session_window(term, ["G1"], BlockRef(block="second")) is None
+    _set_program_period(term, "2026-08-25", "2026-09-22")
+    assert resolve_session_window(term, ["G1"], PeriodRef(period="first")) == _range("2026-09-01", "2026-09-22")
+    term.periods[1].start_date = dtm.date(2026, 9, 8)
+    assert resolve_session_window(term, ["G1"], PeriodRef(period="first")) == _range("2026-09-08", "2026-09-22")
+    assert resolve_session_window(term, ["G1"], PeriodRef(period="second")) is None
     assert resolve_session_window(term, ["G1"], None) == _range("2026-08-25", "2026-09-22")
-    with pytest.raises(ValueError, match="Unknown term block"):
-        resolve_session_window(term, ["G1"], BlockRef(block="missing"))
+    with pytest.raises(ValueError, match="Unknown term period"):
+        resolve_session_window(term, ["G1"], PeriodRef(period="missing"))
     session = _sessions(config)[0]
-    session.active = BlockRef(block="second")
+    session.active = PeriodRef(period="second")
     assert any("empty intersection" in error for error in _errors(config))
     courses, sections = _parts(config)
     assert meetings_from_schedule_config(courses, sections, term) == []
@@ -264,7 +275,7 @@ def test_block_window_resolves_current_dates_then_intersects_audience() -> None:
 
 def test_active_intersects_audience_and_null_preserves_program_override() -> None:
     config = _config()
-    config.term.sections[0].programs[0].semester = _range("2026-08-25", "2026-09-22")
+    _set_program_period(config.term, "2026-08-25", "2026-09-22")
     courses, sections = _parts(config)
     meetings = meetings_from_schedule_config(courses, sections, config.term)
     assert [date.isoformat() for date in _occurrence_dates(meetings)] == ["2026-09-08", "2026-09-15", "2026-09-22"]
@@ -285,15 +296,16 @@ def test_expansion_booking_ics_export_counts_share_window_alternation_and_edits(
     session.active = _active("2026-09-08", "2026-10-20")
     if block_bound:
         assert isinstance(session.active, TermConfig.DateRange)
-        config.term.blocks = [
-            config.term.blocks[0].model_copy(
+        config.term.periods = [
+            config.term.periods[0],
+            config.term.periods[1].model_copy(
                 update={
                     "start_date": session.active.start_date,
                     "end_date": session.active.end_date,
                 }
-            )
+            ),
         ]
-        session.active = BlockRef(block="first")
+        session.active = PeriodRef(period="first")
     assert session.weekly_pattern
     session.weekly_pattern[0] = session.weekly_pattern[0].model_validate(
         session.weekly_pattern[0].model_dump()
@@ -333,9 +345,9 @@ def test_explicit_occurrences_remain_visible_but_invalid_dates_cannot_be_booked(
     config = _config()
     session = _sessions(config)[0]
     if block_bound:
-        config.term.blocks[0].start_date = dtm.date(2026, 9, 8)
-        config.term.blocks[0].end_date = dtm.date(2026, 9, 29)
-        session.active = BlockRef(block="first")
+        config.term.periods[1].start_date = dtm.date(2026, 9, 8)
+        config.term.periods[1].end_date = dtm.date(2026, 9, 29)
+        session.active = PeriodRef(period="first")
     session.weekly_pattern = None
     session.dates_pattern = [
         SessionOccurrence(
@@ -369,8 +381,8 @@ def test_split_series_concurrency_counts_respect_windows(block_bound: bool) -> N
     second = first.model_copy(deep=True, update={"active": _active("2026-10-01", "2026-10-31")})
     _sessions(config).append(second)
     if block_bound:
-        first.active = BlockRef(block="first")
-        second.active = BlockRef(block="second")
+        first.active = PeriodRef(period="first")
+        second.active = PeriodRef(period="second")
     courses, sections = _parts(config)
     assert not per_week_issues_from_schedule_config(courses, sections, config.term)
     patterns = meetings_from_schedule_config(courses, sections, config.term, expand_weekly=False)
@@ -396,7 +408,7 @@ def test_solver_targets_expand_selectors_and_split_shared_window_audiences(per_g
     component.audience = ["@BS"]
     component.per_group = per_group
     if block_bound:
-        _sessions(config)[0].active = BlockRef(block="first")
+        _sessions(config)[0].active = PeriodRef(period="first")
     _sessions(config)[0].audience = ["@BS"]
     targets = scheduling_targets(component, resolve_selector_map(config))
     assert targets == ([(["G1"], 0, 1), (["G2"], 0, 1)] if per_group else [(["G1", "G2"], 0, 1)])
@@ -451,9 +463,9 @@ def test_canonicalization_uses_window_without_changing_other_blocks(block_bound:
     second.weekly_pattern[0].edits = None
     _sessions(config).append(second)
     if block_bound:
-        config.term.blocks[0].end_date = dtm.date(2026, 9, 15)
-        first.active = BlockRef(block="first")
-        second.active = BlockRef(block="second")
+        config.term.periods[1].end_date = dtm.date(2026, 9, 15)
+        first.active = PeriodRef(period="first")
+        second.active = PeriodRef(period="second")
     before = expand_meetings(config)
     config.courses, _ = canonicalize_courses(config.courses, config.term)
     assert expand_meetings(config) == before
@@ -473,60 +485,60 @@ async def test_crud_persists_blocks_and_windows_and_public_contract(
 ) -> None:
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
     config = _config()
-    _sessions(config)[0].active = BlockRef(block="first")
-    response = await authenticated_client.put("/schedule-config/", json=config.model_dump(mode="json"))
+    _sessions(config)[0].active = PeriodRef(period="first")
+    response = await authenticated_client.put(f"{TERM}/schedule-config/", json=config.model_dump(mode="json"))
     assert response.status_code == 200, response.text
     original_revision = response.headers["etag"]
-    saved = (await authenticated_client.get("/schedule-config/")).json()
-    assert saved["term"]["blocks"] == config.term.model_dump(mode="json")["blocks"]
-    assert "blocks" not in saved["courses"][0]
+    saved = (await authenticated_client.get(f"{TERM}/schedule-config/")).json()
+    assert saved["term"]["periods"] == config.term.model_dump(mode="json")["periods"]
+    assert "periods" not in saved["courses"][0]
     active = saved["courses"][0]["components"][0]["sessions"][0]["active"]
-    public = (await authenticated_client.get("/timetable")).json()
-    assert public["term"]["blocks"] == saved["term"]["blocks"]
-    assert public["courses"][0]["blocks"] == ["first"]
+    public = (await authenticated_client.get(f"{TERM}/timetable")).json()
+    assert public["term"]["periods"] == saved["term"]["periods"]
+    assert public["courses"][0]["periods"] == ["first"]
     assert public["courses"][0]["components"][0]["sessions"][0]["active"] == active
     schema = (await authenticated_client.get("/openapi.json")).json()["components"]["schemas"]
-    assert "blocks" in schema["TermConfig"]["properties"]
+    assert "periods" in schema["TermConfig"]["properties"]
     assert "active" in schema["ComponentSessionSeries"]["properties"]
     assert "block_id" not in schema["ComponentSessionSeries"]["properties"]
-    assert "blocks" not in schema["CourseConfig"]["properties"]
-    assert public["courses"][0]["components"][0]["sessions"][0]["active"] == {"block": "first"}
-    assert "TermBlock" in schema
+    assert "periods" not in schema["CourseConfig"]["properties"]
+    assert public["courses"][0]["components"][0]["sessions"][0]["active"] == {"period": "first"}
+    assert "TermPeriod" in schema
     original_series = saved["courses"][0]["components"][0]["sessions"][0]
     courses, sections = _parts(schedule_config_repo.get_assembled())
     before = meetings_from_schedule_config(courses, sections, schedule_config_repo.get_term())
     assert _occurrence_dates(before)[-1] == dtm.date(2026, 9, 29)
     # Moving a term block changes generated dates without rewriting its series.
     term = saved["term"]
-    term["blocks"][0]["name"] = "Renamed"
-    term["blocks"][0]["end_date"] = "2026-09-20"
-    updated = await authenticated_client.put("/schedule-config/term", json=term)
+    term["periods"][1]["name"] = "Renamed"
+    term["periods"][1]["end_date"] = "2026-09-20"
+    updated = await authenticated_client.put(f"{TERM}/schedule-config/term", json=term)
     assert updated.status_code == 200, updated.text
     assert updated.headers["etag"] != original_revision
-    course = (await authenticated_client.get("/schedule-config/courses/Algebra")).json()
+    course = (await authenticated_client.get(f"{TERM}/schedule-config/courses/Algebra")).json()
     assert course["components"][0]["sessions"][0] == original_series
     moved = schedule_config_repo.get_assembled()
     assert [meeting.date for meeting in expand_meetings(moved)][-1] == dtm.date(2026, 9, 15)
-    public = (await authenticated_client.get("/timetable")).json()
-    assert public["term"]["blocks"][0]["end_date"] == "2026-09-20"
+    public = (await authenticated_client.get(f"{TERM}/timetable")).json()
+    assert public["term"]["periods"][1]["end_date"] == "2026-09-20"
     assert public["courses"][0]["components"][0]["sessions"][0]["active"] == original_series["active"]
-    term["blocks"] = term["blocks"][1:]
-    rejected = await authenticated_client.put("/schedule-config/term", json=term)
+    term["periods"] = [term["periods"][0], *term["periods"][2:]]
+    rejected = await authenticated_client.put(f"{TERM}/schedule-config/term", json=term)
     assert rejected.status_code == 422
     assert "referenced" in rejected.text
-    assert len(schedule_config_repo.get_term().blocks) == 2
-    partial = await authenticated_client.put("/schedule-config/", json={"term": {"blocks": term["blocks"]}})
+    assert len(schedule_config_repo.get_term().periods) == 3
+    partial = await authenticated_client.put(f"{TERM}/schedule-config/", json={"term": {"periods": term["periods"]}})
     assert partial.status_code == 422
     course["components"][0]["sessions"][0]["active"] = None
-    updated = await authenticated_client.put("/schedule-config/courses/Algebra", json=course)
+    updated = await authenticated_client.put(f"{TERM}/schedule-config/courses/Algebra", json=course)
     assert updated.status_code == 200, updated.text
-    assert "blocks" not in updated.json()
-    public = (await authenticated_client.get("/timetable")).json()
-    assert public["courses"][0]["blocks"] is None
-    assert (await authenticated_client.put("/schedule-config/term", json=term)).status_code == 200
-    assert (await authenticated_client.delete("/schedule-config/courses/Algebra")).status_code == 204
-    assert (await authenticated_client.post("/schedule-config/courses", json=course)).status_code == 201
-    assert "blocks" not in schedule_config_repo.get_assembled().courses[0].model_dump()
+    assert "periods" not in updated.json()
+    public = (await authenticated_client.get(f"{TERM}/timetable")).json()
+    assert public["courses"][0]["periods"] is None
+    assert (await authenticated_client.put(f"{TERM}/schedule-config/term", json=term)).status_code == 200
+    assert (await authenticated_client.delete(f"{TERM}/schedule-config/courses/Algebra")).status_code == 204
+    assert (await authenticated_client.post(f"{TERM}/schedule-config/courses", json=course)).status_code == 201
+    assert "periods" not in schedule_config_repo.get_assembled().courses[0].model_dump()
 
 
 @pytest.mark.asyncio
@@ -538,47 +550,47 @@ async def test_course_api_creates_series_and_switches_block_custom_and_whole_sem
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
     config = _config()
     course = config.courses.pop().model_dump(mode="json")
-    seeded = await authenticated_client.put("/schedule-config/", json=config.model_dump(mode="json"))
+    seeded = await authenticated_client.put(f"{TERM}/schedule-config/", json=config.model_dump(mode="json"))
     assert seeded.status_code == 200, seeded.text
     session = course["components"][0]["sessions"][0]
-    session["active"] = {"block": "first"}
-    created = await authenticated_client.post("/schedule-config/courses", json=course)
+    session["active"] = {"period": "first"}
+    created = await authenticated_client.post(f"{TERM}/schedule-config/courses", json=course)
     assert created.status_code == 201, created.text
     assert created.json()["components"][0]["sessions"][0]["active"] == session["active"]
     for active, blocks, first_date, last_date in [
-        ({"block": "second"}, ["second"], "2026-10-06", "2026-10-27"),
+        ({"period": "second"}, ["second"], "2026-10-06", "2026-10-27"),
         ({"start_date": "2026-09-08", "end_date": "2026-09-15"}, None, "2026-09-08", "2026-09-15"),
         (None, None, "2026-09-01", "2026-10-27"),
-        ({"block": "first"}, ["first"], "2026-09-01", "2026-09-29"),
+        ({"period": "first"}, ["first"], "2026-09-01", "2026-09-29"),
     ]:
         session["active"] = active
-        updated = await authenticated_client.put("/schedule-config/courses/Algebra", json=course)
+        updated = await authenticated_client.put(f"{TERM}/schedule-config/courses/Algebra", json=course)
         assert updated.status_code == 200, updated.text
         stored = schedule_config_repo.get_assembled()
         assert _sessions(stored)[0].model_dump(mode="json")["active"] == active
         dates = [meeting.date.isoformat() for meeting in expand_meetings(stored)]
         assert dates[0] == first_date
         assert dates[-1] == last_date
-        public = (await authenticated_client.get("/timetable")).json()
-        assert public["courses"][0]["blocks"] == blocks
+        public = (await authenticated_client.get(f"{TERM}/timetable")).json()
+        assert public["courses"][0]["periods"] == blocks
         assert public["courses"][0]["components"][0]["sessions"][0]["active"] == active
     # Several block series live under the same logical component, with distinct metadata.
     second = deepcopy(session)
-    second["active"] = {"block": "second"}
+    second["active"] = {"period": "second"}
     course["components"][0]["sessions"].extend([second, deepcopy(second)])
-    updated = await authenticated_client.put("/schedule-config/courses/Algebra", json=course)
+    updated = await authenticated_client.put(f"{TERM}/schedule-config/courses/Algebra", json=course)
     assert updated.status_code == 200, updated.text
-    public = (await authenticated_client.get("/timetable")).json()["courses"][0]
+    public = (await authenticated_client.get(f"{TERM}/timetable")).json()["courses"][0]
     assert len(public["components"]) == 1
     assert len(public["components"][0]["sessions"]) == 3
-    assert public["blocks"] == ["first", "second"]
+    assert public["periods"] == ["first", "second"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("active", "message"),
     [
-        ({"block": "unknown"}, "Unknown term block"),
+        ({"period": "unknown"}, "Unknown term period"),
         ({"start_date": "not-a-boundary", "end_date": "2026-09-15"}, "validation error"),
     ],
 )
@@ -591,17 +603,17 @@ async def test_course_api_rejects_invalid_series_binding_on_create_and_update(
 ) -> None:
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
     config = _config()
-    seeded = await authenticated_client.put("/schedule-config/", json=config.model_dump(mode="json"))
+    seeded = await authenticated_client.put(f"{TERM}/schedule-config/", json=config.model_dump(mode="json"))
     assert seeded.status_code == 200, seeded.text
     course = config.courses[0].model_dump(mode="json")
     session = course["components"][0]["sessions"][0]
     session["active"] = active
-    updated = await authenticated_client.put("/schedule-config/courses/Algebra", json=course)
+    updated = await authenticated_client.put(f"{TERM}/schedule-config/courses/Algebra", json=course)
     assert updated.status_code == 422
     assert message in updated.text
     assert _sessions(schedule_config_repo.get_assembled())[0].active is not None
     course["name"] = "Invalid"
-    created = await authenticated_client.post("/schedule-config/courses", json=course)
+    created = await authenticated_client.post(f"{TERM}/schedule-config/courses", json=course)
     assert created.status_code == 422
     assert message in created.text
     assert schedule_config_repo.get_course("Invalid") is None
@@ -618,30 +630,36 @@ async def test_term_and_section_updates_cannot_invalidate_session_windows(
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
     config = _config()
     if block_bound:
-        _sessions(config)[0].active = BlockRef(block="first")
-    assert (await authenticated_client.put("/schedule-config/", json=config.model_dump(mode="json"))).status_code == 200
+        _sessions(config)[0].active = PeriodRef(period="first")
+    assert (
+        await authenticated_client.put(f"{TERM}/schedule-config/", json=config.model_dump(mode="json"))
+    ).status_code == 200
     if block_bound:
-        blocks = config.term.model_dump(mode="json")["blocks"]
-        blocks[0]["end_date"] = "2026-09-01"
-        blocks[0]["start_date"] = "2026-09-01"
+        periods = config.term.model_dump(mode="json")["periods"]
+        periods[1]["end_date"] = "2026-09-01"
+        periods[1]["start_date"] = "2026-09-01"
         sessions = config.courses[0].components[0].sessions
         assert sessions is not None
         session = sessions[0].model_dump(mode="json")
         session["dates_pattern"] = [{"date": "2026-09-08", "start_time": "09:00", "end_time": "10:30"}]
         course = config.courses[0].model_dump(mode="json")
         course["components"][0]["sessions"] = [session]
-        updated = await authenticated_client.put("/schedule-config/courses/Algebra", json=course)
+        updated = await authenticated_client.put(f"{TERM}/schedule-config/courses/Algebra", json=course)
         assert updated.status_code == 200, updated.text
-        rejected = await authenticated_client.put("/schedule-config/", json={"term": {"blocks": blocks}})
+        rejected = await authenticated_client.put(f"{TERM}/schedule-config/", json={"term": {"periods": periods}})
         assert rejected.status_code == 422
         assert "outside the effective session window" in rejected.text
-        assert schedule_config_repo.get_term().blocks[0].end_date == dtm.date(2026, 9, 30)
+        assert schedule_config_repo.get_term().periods[1].end_date == dtm.date(2026, 9, 30)
     sections = deepcopy(config.term.model_dump(mode="json")["sections"])
-    sections[0]["programs"][0]["semester"] = {"start_date": "2026-10-01", "end_date": "2026-10-31"}
-    response = await authenticated_client.put("/schedule-config/", json={"term": {"sections": sections}})
-    assert response.status_code == 422
-    assert schedule_config_repo.get_term().sections[0].programs[0].semester is None
+    sections[0]["programs"][0]["period"] = "october"
+    october = {"id": "october", "name": "October", "start_date": "2026-10-01", "end_date": "2026-10-31"}
     response = await authenticated_client.put(
-        "/schedule-config/", json={"courses": [config.courses[0].model_dump(mode="json") | {"blocks": ["unknown"]}]}
+        f"{TERM}/schedule-config/", json={"term": {"periods": [october], "sections": sections}}
+    )
+    assert response.status_code == 422
+    assert schedule_config_repo.get_term().sections[0].programs[0].period is None
+    response = await authenticated_client.put(
+        f"{TERM}/schedule-config/",
+        json={"courses": [config.courses[0].model_dump(mode="json") | {"periods": ["unknown"]}]},
     )
     assert response.status_code == 422

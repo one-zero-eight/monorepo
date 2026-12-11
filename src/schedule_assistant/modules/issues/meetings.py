@@ -14,7 +14,10 @@ from src.schedule_assistant.modules.schedule_config.schemas import (
     SectionsConfig,
     TermConfig,
 )
-from src.schedule_assistant.modules.schedule_config.semester_windows import resolve_session_window
+from src.schedule_assistant.modules.schedule_config.semester_windows import (
+    resolve_audience_days,
+    resolve_session_window,
+)
 from src.schedule_assistant.modules.schedule_config.validation import build_selector_map, expand_group_tokens
 from src.schedule_assistant.modules.schedule_config.weekly_dates import expand_weekly_slot
 
@@ -82,7 +85,7 @@ def _session_is_placed(
     return any(
         resolved.occurrence is not None
         for slot in session.weekly_pattern or []
-        if not term.days or slot.weekday in term.days
+        if slot.weekday in resolve_audience_days(term, list(session.audience or component_groups), sections=sections)
         for resolved in expand_weekly_slot(slot, window, term.starting_day)
     )
 

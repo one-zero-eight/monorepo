@@ -11,6 +11,7 @@ from src.schedule_assistant.modules.bookings.review import build_review_index, c
 from src.schedule_assistant.modules.bookings.schemas import ReviewKind
 from src.schedule_assistant.modules.issues.booking_slots import build_bookable_slots
 from src.schedule_assistant.modules.schedule_config.repository import ScheduleConfigRepository
+from tests.schedule_assistant.terms import TERM
 from tests.schedule_assistant.test_booking_flow import (
     MSK,
     _freeze_booking_now,
@@ -60,6 +61,7 @@ def _with_edited_date(actual: BookingDTO, room_id: str = "210") -> list[BookingD
         booking_id="existing",
         uid="series-uid",
         operation_id="sa.1",
+        participant_emails=[],
         room_id=str(actual.room_id),
         title=actual.title,
         start=actual.start_time,
@@ -71,6 +73,7 @@ def _with_edited_date(actual: BookingDTO, room_id: str = "210") -> list[BookingD
         modified_occurrences=[
             BmpModifiedOccurrence(
                 booking_id="edited",
+                participant_emails=[],
                 original_start=edited,
                 room_id=room_id,
                 start=edited,
@@ -159,6 +162,7 @@ def test_an_occurrence_override_moves_one_date_and_the_new_room_is_covered() -> 
         booking_id="existing",
         uid="series-uid",
         operation_id="sa.1",
+        participant_emails=[],
         room_id="209",
         title=actual.title,
         start=actual.start_time,
@@ -170,6 +174,7 @@ def test_an_occurrence_override_moves_one_date_and_the_new_room_is_covered() -> 
         modified_occurrences=[
             BmpModifiedOccurrence(
                 booking_id="modified",
+                participant_emails=[],
                 original_start=source_start,
                 room_id="210",
                 start=target_start,
@@ -203,10 +208,12 @@ async def test_update_job_checks_new_room_and_never_creates_a_second_booking(
     ]
     mock_booking_client.get_all_bookings.return_value = []
     mock_booking_client.update_bookings.return_value = [BmpUpdated(booking_id="existing", updated=True)]
-    review = await authenticated_client.get("/bookings/review")
+    review = await authenticated_client.get(f"{TERM}/bookings/review")
     assert review.status_code == 200
     [update] = review.json()["updates"]
-    response = await authenticated_client.post("/bookings/jobs/update", json={"update_ids": [update["update_id"]]})
+    response = await authenticated_client.post(
+        f"{TERM}/bookings/jobs/update", json={"update_ids": [update["update_id"]]}
+    )
     assert response.status_code == 200, response.text
     job = await wait_job(authenticated_client, response.json()["job_id"])
     assert job["kind"] == "update" and job["counts"]["updated"] == 1
@@ -221,6 +228,8 @@ async def test_update_job_checks_new_room_and_never_creates_a_second_booking(
             {"title": "Other booking", "room_id": "107", "start": slot.payload["start"], "end": slot.payload["end"]}
         )
     ]
-    blocked = await authenticated_client.post("/bookings/jobs/update", json={"update_ids": [update["update_id"]]})
+    blocked = await authenticated_client.post(
+        f"{TERM}/bookings/jobs/update", json={"update_ids": [update["update_id"]]}
+    )
     assert blocked.status_code == 409 and "busy" in blocked.json()["detail"]
     assert mock_booking_client.update_bookings.await_count == 1

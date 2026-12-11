@@ -965,7 +965,7 @@ def apply_warm_start_hints(
     day_to_idx = {d: i for i, d in enumerate(days)}
     room_to_idx = {r: i for i, r in enumerate(room_ids)}
     slot_to_idx: dict[str, int] = {}
-    for i, slot in enumerate(cfg.term.time_slots):
+    for i, slot in enumerate(cfg.term.main_grid.time_slots):
         start = slot.start_time
         slot_to_idx[start.strftime("%H:%M:%S")] = i
         slot_to_idx[start.strftime("%H:%M")] = i
@@ -1425,7 +1425,7 @@ def solve_schedule(
     if num_days == 0:
         return _empty_result("no teaching days in term")
 
-    slots_per_day = len(cfg.term.time_slots)
+    slots_per_day = len(cfg.term.main_grid.time_slots)
     room_ids = [r.id for r in cfg.rooms]
     if not room_ids:
         return _empty_result("no rooms in config")
@@ -1552,7 +1552,9 @@ def solve_schedule(
 
     weekend_day_indices = frozenset(i for i, d in enumerate(days) if Weekday(d).day_index >= 5)
     late_cutoff = dtm.time(18, 0)
-    late_slot_indices = frozenset(i for i, slot in enumerate(cfg.term.time_slots) if slot.end_time > late_cutoff)
+    late_slot_indices = frozenset(
+        i for i, slot in enumerate(cfg.term.main_grid.time_slots) if slot.end_time > late_cutoff
+    )
 
     banned_cells, discouraged_weights = resolve_preference_grids_from_config(cfg)
 
@@ -1661,7 +1663,7 @@ def solve_schedule(
                 inst_opt_idx = solver.Value(prepared.inst_choice_vars[m_idx])
 
                 day_name = days[di]
-                term_slot = cfg.term.time_slots[t_idx]
+                term_slot = cfg.term.main_grid.time_slots[t_idx]
                 room_id = room_ids[r_val]
                 chosen_insts = m.instructor_options[inst_opt_idx] if m.instructor_options else []
                 chosen_inst_entry: str | list[str] | None
