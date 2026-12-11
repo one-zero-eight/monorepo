@@ -111,6 +111,32 @@ guard = [
     "google-auth>=2.58.0", # ~871 KiB
     "google-auth-oauthlib>=1.4.1", # ~52 KiB
 ]
+music-room = [
+    { include-group = "postgres-deps" },
+    "cairosvg>=2.9.1", # ~156 KiB
+    "icalendar>=7.3.0", # ~460 KiB
+    "python-docx>=1.2.0", # ~250 KiB
+]
+music-room-bot = [
+    { include-group = "mongodb-deps" },
+    { include-group = "aiogram-deps" },
+]
+# Native/ML dependencies: installed only in printers.Dockerfile, excluded from api.Dockerfile.
+printers = [
+    { include-group = "mongodb-deps" },
+    "beautifulsoup4>=4.15.0", # ~105 KiB
+    "cachetools>=5.5.2", # ~40 KiB, aiogram-dialog requires <6; only TTLCache is used
+    "numpy>=2.5.3", # ~17.8 MiB
+    "onnxruntime>=1.32.0", # ~17 MiB, CPU build
+    "pycups>=2.0.4; sys_platform != 'win32'", # sdist only, needs CUPS headers
+    "pymupdf>=1.28.2,<2", # ~65 MiB; 2.x pulls pymupdf4llm/onnxruntime layout extras
+    "pypdf>=6.21.4", # ~1.4 MiB
+    "unoserver>=3.7", # ~50 KiB
+]
+printers-bot = [
+    { include-group = "mongodb-deps" },
+    { include-group = "aiogram-deps" },
+]
 student-affairs = []
 board-games = [
     { include-group = "mongodb-deps" },
@@ -132,7 +158,7 @@ constraint-dependencies = ["urllib3>=2.8.0", "idna>=3.15"] # for security relate
 requests-curl = { git = "https://github.com/paivett/requests-curl.git", rev = "82a7fc1" }
 
 [tool.ruff]
-extend-exclude = [".agents/skills", "src/clients/clubs", "src/clients/events", "src/clients/room_booking", "src/clients/schedule_assistant", "src/clients/music_room", "src/clients/sport_v3"]
+extend-exclude = [".agents/skills", "typings", "src/clients/clubs", "src/clients/events", "src/clients/room_booking", "src/clients/schedule_assistant", "src/clients/music_room", "src/clients/music_room_bot", "src/clients/printers", "src/clients/sport_v3"]
 force-exclude = true
 line-length = 120
 lint.preview = true
@@ -169,6 +195,9 @@ target-version = "py314"
 "scripts/**" = ["INP001"] # scripts are entrypoints, not packages
 "scripts/schedule_assistant/**" = ["E402", "DTZ", "N806", "SIM115", "INP001"]
 "**/alembic/**" = ["INP001"] # alembic loads by path, not as packages
+"src/music_room_bot/constants.py" = ["RUF027"] # gettext templates are formatted after translation
+"src/printers_bot/**" = ["S101"] # asserts narrow the typed FSM data
+"src/printers/modules/scanning/repository.py" = ["S501"] # eSCL scanners use self-signed certificates
 [tool.ruff.lint.flake8-builtins]
 ignorelist = ["id"]
 [tool.ruff.lint.flake8-import-conventions]
@@ -178,6 +207,9 @@ datetime = "dtm"
 time = "tm"
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "__future__.annotations".msg = "Python 3.14+ uses deferred annotations by default; do not use this future import."
+
+[tool.ty.environment]
+extra-paths = ["typings"] # generated stubs for compiled libraries without typing information (pycups)
 
 [tool.ty.src]
 exclude-scripts = true # PEP 723 scripts use isolated dependencies, not the project environment.
@@ -191,6 +223,8 @@ exclude = [
     "src/clients/room_booking",
     "src/clients/schedule_assistant",
     "src/clients/music_room",
+    "src/clients/music_room_bot",
+    "src/clients/printers",
     "src/clients/sport_v3",
 ]
 

@@ -9,7 +9,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
 CalendarDate = date
@@ -43,6 +43,13 @@ class HTTPValidationError(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     detail: list[ValidationError] = None
+
+
+class SyncTelegramAliasRequest(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    telegram_id: int
+    username: str = Field(min_length=1)
 
 
 class UserStatus(StrEnum):

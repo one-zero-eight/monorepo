@@ -1,13 +1,16 @@
 import pytest
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
+from pydantic import SecretStr
 
 import src.dependencies as dependencies
 from src.dependencies import (
+    BotTokenAuth,
     IncorrectCredentialsException,
     NotAdminException,
     ensure_innohassle_admin,
     get_innohassle_token_auth,
+    parse_bot_token,
 )
 from src.inh_accounts_sdk import UserTokenData, inh_accounts
 
@@ -106,3 +109,37 @@ async def test_ensure_innohassle_admin_rejects_missing_user():
         await ensure_innohassle_admin(auth)
 
     assert exc_info.value.status_code == 403
+
+
+BOT_TOKEN = SecretStr("123456:bot-secret")
+
+
+@pytest.mark.parametrize(
+    ("token", "expected"),
+    [
+        ("123456:bot-secret", BotTokenAuth(telegram_id=None)),
+        ("42:123456:bot-secret", BotTokenAuth(telegram_id=42)),
+        ("123456:other-secret", None),
+        ("42:123456:other-secret", None),
+        ("some-jwt", None),
+        ("", None),
+    ],
+)
+def test_parse_bot_token_recognizes_service_and_user_forms(token: str, expected: BotTokenAuth | None):
+    assert parse_bot_token(token, BOT_TOKEN) == expected
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "abc:123456:bot-secret",
+        ":123456:bot-secret",
+        "-1:123456:bot-secret",
+        "١:123456:bot-secret",
+        f"{'1' * 5000}:123456:bot-secret",
+    ],
+)
+def test_parse_bot_token_rejects_malformed_telegram_id(token: str):
+    with pytest.raises(IncorrectCredentialsException) as exc_info:
+        parse_bot_token(token, BOT_TOKEN)
+    assert exc_info.value.status_code == 401

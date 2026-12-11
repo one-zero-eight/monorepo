@@ -27,10 +27,11 @@ CLIENTS = {
     "room_booking": "RoomBookingClient",
     "schedule_assistant": "ScheduleAssistantClient",
     "music_room": "MusicRoomClient",
+    "music_room_bot": "MusicRoomBotClient",
+    "printers": "PrintersClient",
     "sport_v3": "SportV3Client",
 }
 EXTERNAL_SCHEMAS = {
-    "music_room": "https://api.innohassle.ru/music-room/v0/openapi.json",
     "sport_v3": "https://sport.innopolis.university/api/v3/openapi.json",
 }
 
@@ -60,9 +61,6 @@ def client_schema(service: str, spec: dict[str, Any]) -> OpenAPISpec:
             for path in ("/clubs/", "/clubs/by-id/{id}", "/clubs/owned-by/{innohassle_id}")
         }
     elif service == "music_room":
-        # Upstream omits the binary response annotation for its generated PNG.
-        operation = spec["paths"]["/bookings/form_schedule"]["get"]
-        operation["responses"]["200"]["content"]["image/png"]["schema"] = {"type": "string", "format": "binary"}
         # A named date reference avoids generated parameter/type shadowing,
         # without changing the wire format or editing generated packages.
         spec["components"]["schemas"]["CalendarDate"] = {"type": "string", "format": "date"}
@@ -70,6 +68,14 @@ def client_schema(service: str, spec: dict[str, Any]) -> OpenAPISpec:
             for parameter in spec["paths"][path]["get"]["parameters"]:
                 if parameter["name"] == "date":
                     parameter["schema"]["anyOf"] = [{"$ref": "#/components/schemas/CalendarDate"}, {"type": "null"}]
+    elif service == "printers":
+        # httpxgen does not support XML responses; this debug endpoint is not used by clients.
+        del spec["paths"]["/scan/debug/get_scanner_capabilities"]
+        # FastAPI describes uploads with OpenAPI 3.1 `contentMediaType`; httpxgen sends file parts for `binary`.
+        for schema in spec["components"]["schemas"].values():
+            for field in schema.get("properties", {}).values():
+                if field.get("contentMediaType") == "application/octet-stream":
+                    field["format"] = "binary"
     parsed = OpenAPISpec.model_validate(spec)
     if service in {"clubs", "schedule_assistant"}:
         # Keep only reachable schemas, avoiding unrelated date-field collisions.
