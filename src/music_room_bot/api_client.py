@@ -58,12 +58,12 @@ class MusicRoomApi:
 
     async def start_registration(self, telegram_id: int) -> tuple[bool | None, str]:
         try:
-            await self._client(telegram_id).auth_registration(telegram_id)
+            await self._client(telegram_id).auth_registration()
         except ApiError as error:
             if error.status_code == 400:
                 return None, "A user did not connect telegram to the account."
             if error.status_code == 409:
-                return False, "A user with the provided telegram is already registered."
+                return False, "A user is already registered."
             raise
         return True, "A user has been successfully registered."
 

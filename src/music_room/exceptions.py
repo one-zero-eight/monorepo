@@ -90,9 +90,7 @@ class UserExists(HTTPException):
             detail=self.responses[409]["description"],
         )
 
-    responses: ClassVar = {
-        409: {"description": "User with this telegram id already exists", "model": ExceptionWithDetail}
-    }
+    responses: ClassVar = {409: {"description": "User is already registered", "model": ExceptionWithDetail}}
 
 
 class UserDidNotConnectTelegram(HTTPException):

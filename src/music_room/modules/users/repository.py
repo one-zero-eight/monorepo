@@ -2,11 +2,13 @@ __all__ = ["SqlUserRepository"]
 
 import datetime as dtm
 
-from sqlalchemy import and_, extract, insert, or_, select, update
+from sqlalchemy import and_, extract, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.common_datetime import moscow_today
+from src.music_room.exceptions import UserExists
 from src.music_room.models import Booking, User
 from src.music_room.modules.users.schemas import CreateUser, FillUserProfile, UserStatus, ViewUser
 from src.music_room.tools import count_duration
@@ -18,8 +20,12 @@ class SqlUserRepository:
 
     async def create(self, user: CreateUser) -> ViewUser:
         session = self.session
-        query = insert(User).values(**user.model_dump()).returning(User)
+        query = (
+            insert(User).values(**user.model_dump()).on_conflict_do_nothing(index_elements=[User.email]).returning(User)
+        )
         obj = await session.scalar(query)
+        if obj is None:
+            raise UserExists()
         await session.flush()
         return ViewUser.model_validate(obj)
 

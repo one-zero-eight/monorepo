@@ -114,7 +114,6 @@ def bot_user_headers(telegram_id: int) -> dict[str, str]:
 def registered_user(music_room_client: TestClient) -> dict:
     response = music_room_client.post(
         "/auth/registration",
-        params={"telegram_id": REGISTERED_TELEGRAM_ID},
         headers=bot_user_headers(REGISTERED_TELEGRAM_ID),
     )
     assert response.status_code == 200, response.text

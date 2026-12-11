@@ -88,10 +88,6 @@ class AuthIsUserExistsParams(BaseModel):
     telegram_id: int | None = None
 
 
-class AuthRegistrationParams(BaseModel):
-    telegram_id: int
-
-
 class BookingsDailyBookingsParams(BaseModel):
     date: date
 

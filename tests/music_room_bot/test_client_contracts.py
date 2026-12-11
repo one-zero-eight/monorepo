@@ -41,6 +41,51 @@ async def test_public_and_per_user_calls_preserve_credentials_without_leaking_be
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "expected"),
+    [
+        (200, (True, "A user has been successfully registered.")),
+        (400, (None, "A user did not connect telegram to the account.")),
+        (409, (False, "A user is already registered.")),
+    ],
+)
+async def test_registration_sends_identity_only_in_credentials(status_code: int, expected: tuple[bool | None, str]):
+    captured = []
+
+    def boundary(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        if status_code != 200:
+            return httpx.Response(status_code, json={"detail": "Registration rejected"})
+        return httpx.Response(
+            200,
+            json={
+                "id": 1,
+                "telegram_id": 1001,
+                "email": "test-user-1@innopolis.university",
+                "name": "Test User One",
+                "alias": "test_user_one",
+                "status": "free",
+                "is_using_music_room": True,
+            },
+        )
+
+    api = MusicRoomApi("https://music-room.test", MUSIC_ROOM_BOT_TOKEN)
+    await api.aclose()
+    api._http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    try:
+        assert await api.start_registration(1001) == expected
+        assert len(captured) == 1
+        request = captured[0]
+        assert request.method == "POST"
+        assert request.url.path == "/auth/registration"
+        assert request.headers["Authorization"] == f"Bearer 1001:{MUSIC_ROOM_BOT_TOKEN}"
+        assert request.url.query == b""
+        assert request.content == b""
+    finally:
+        await api.aclose()
+
+
+@pytest.mark.asyncio
 async def test_api_to_bot_generated_request_matches_standalone_webhook_contract():
     captured = []
 
