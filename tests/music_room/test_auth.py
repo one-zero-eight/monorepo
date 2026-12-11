@@ -75,11 +75,12 @@ def test_user_token_of_unknown_accounts_user_is_rejected(music_room_client: Test
     assert music_room_client.get("/users/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
 
 
-def test_bot_cannot_act_for_another_telegram_user(music_room_client: TestClient):
+def test_unlinked_bot_actor_cannot_register_another_telegram_user(music_room_client: TestClient):
     response = music_room_client.post(
         "/auth/registration", params={"telegram_id": REGISTERED_TELEGRAM_ID}, headers=bot_user_headers(4242)
     )
-    assert response.status_code == 403
+    assert response.status_code == 400
+    assert response.json()["detail"] == "User did not connect telegram in InNoHassle-Accounts"
 
 
 def test_sync_telegram_alias_requires_bot_token_without_user(

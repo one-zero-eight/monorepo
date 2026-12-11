@@ -20,7 +20,6 @@ from src.clients.music_room.exceptions import (
 from src.clients.music_room.http_methods import HttpMethods
 from src.clients.music_room.models import (
     AuthIsUserExistsParams,
-    AuthRegistrationParams,
     BookingsDailyBookingsParams,
     BookingsFormScheduleParams,
     CalendarDate,
@@ -142,23 +141,16 @@ class MusicRoomClient:
 
     async def auth_registration(
         self,
-        telegram_id: int,
         *,
         timeout: float | None = None,
-    ) -> ViewUser | None:
+    ) -> ViewUser:
         try:
             path = "/auth/registration"
-
-            params = AuthRegistrationParams(
-                telegram_id=telegram_id,
-            )
-            query: list[tuple[str, str]] = []
-            query.extend(serialize_query("telegram_id", params.telegram_id))
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
 
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            apply_security(self._credentials, [("Bearer",)], headers, [], {})
 
         except ClientError:
             raise
@@ -169,7 +161,6 @@ class MusicRoomClient:
             response = await self._client.request(
                 method=HttpMethods.POST,
                 url=f"{self._base_url}{path}",
-                params=tuple(query),
                 headers=headers,
                 timeout=self._timeout if timeout is None else timeout,
             )
@@ -180,7 +171,7 @@ class MusicRoomClient:
 
         try:
             if response.status_code == 200:
-                return TypeAdapter(ViewUser | None).validate_python(response.json())
+                return ViewUser.model_validate(response.json())
             if response.status_code == 400:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -192,9 +183,6 @@ class MusicRoomClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 409:
                 detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)

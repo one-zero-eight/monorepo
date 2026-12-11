@@ -18,11 +18,10 @@ def booking_body(day_offset: int = 1, hour: int = 10, duration: float = 1) -> di
 def test_registration_conflicts_and_unknown_accounts(music_room_client: TestClient, registered_user: dict):
     duplicate = music_room_client.post(
         "/auth/registration",
-        params={"telegram_id": REGISTERED_TELEGRAM_ID},
         headers=bot_user_headers(REGISTERED_TELEGRAM_ID),
     )
     assert duplicate.status_code == 409
-    unknown = music_room_client.post("/auth/registration", params={"telegram_id": 4242}, headers=bot_user_headers(4242))
+    unknown = music_room_client.post("/auth/registration", headers=bot_user_headers(4242))
     assert unknown.status_code == 400
 
 
