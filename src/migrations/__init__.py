@@ -3,11 +3,6 @@
 import asyncio
 from pathlib import Path
 
-from beanie.migrations.database import DBHandler
-from beanie.migrations.models import RunningDirections, RunningMode
-from beanie.migrations.runner import MigrationNode
-from pymongo import AsyncMongoClient
-
 from src.config_root_schema import load_root_settings
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +35,11 @@ async def migrate_mongo(
     migration paths are resolved from the repository root, not the process cwd.
     Like Beanie's runner, this entry point must not run concurrently in one process.
     """
+    from beanie.migrations.database import DBHandler
+    from beanie.migrations.models import RunningDirections, RunningMode
+    from beanie.migrations.runner import MigrationNode
+    from pymongo import AsyncMongoClient
+
     path = mongo_migration_path(service_name)
     if migration_path is not None:
         path = migration_path

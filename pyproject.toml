@@ -8,9 +8,9 @@ readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "aiofiles>=25.1.0", # ~43 KiB
-    "beanie>=2.1.0", # ~347 KiB
     "colorlog>=6.12.0", # ~27 KiB
     "cryptography>=50.0.1", # ~13.7 MiB
+    "email-validator>=2.3.0", # ~99 KiB
     "fastapi>=0.141.1", # ~737 KiB
     "fastapi-derive-responses>=0.1.7", # ~25 KiB
     "fastapi-swagger>=0.4.59", # ~1.6 MiB
@@ -18,20 +18,40 @@ dependencies = [
     "gunicorn>=26.2.0", # ~761 KiB
     "httpx>=0.28.1", # ~288 KiB
     "joserfc>=1.7.6", # ~212 KiB
-    "minio>=7.2.20", # ~381 KiB
+    "prometheus-fastapi-instrumentator>=8.1.0", # ~19 KiB
     "pydantic>=2.13.5", # ~1.8 MiB
     "pydantic-settings>=2.15.0", # ~225 KiB
-    "prometheus-fastapi-instrumentator>=8.1.0", # ~19 KiB
     "python-multipart>=0.0.32", # ~101 KiB
     "pytz>=2026.3.post1", # ~988 KiB
     "pyyaml>=6.0.3", # ~2.7 MiB
+    "tzdata>=2026.2", # ~350 KiB; ZoneInfo data for slim images and systems without a timezone database
     "uvicorn>=0.53.0", # ~229 KiB
 ]
 
 [dependency-groups]
+mongodb-deps = [
+    "beanie>=2.1.0", # ~347 KiB
+    "pymongo>=4.17.0", # ~1.5 MiB
+]
+minio-deps = [
+    "minio>=7.2.20", # ~381 KiB
+]
+postgres-deps = [
+    "alembic>=1.20.0", # ~258 KiB
+    "psycopg[binary]>=3.3.5", # ~4.2 MiB; supports synchronous and asynchronous SQLAlchemy engines
+    "sqlalchemy[asyncio]>=2.0.52", # ~3.4 MiB
+]
+aiogram-deps = [
+    "aiogram>=3.34.0", # ~2.0 MiB
+    "aiogram-dialog>=2.6.0", # ~400 KiB
+    "aiogram-media-group>=0.5.1", # ~10 KiB
+    "aiohttp-socks>=0.12.0", # ~40 KiB
+    "babel>=2.19.0", # ~33 MiB; runtime locale resolution in aiogram and Fluent
+    "fluent-runtime>=0.4.0", # ~60 KiB
+    "typing-extensions>=4.16.0",
+]
 dev = [
     "httpxgen==0.3.0",
-    "playwright>=1.65.3", # ~163 MiB, visible OWA windows of the booking stand
     "prek>=0.5.3", # ~14.0 MiB
     "pytest>=9.1.1", # ~1.3 MiB
     "pytest-asyncio>=1.4.0", # ~45 KiB
@@ -46,27 +66,22 @@ dev = [
     "types-pyyaml>=6.0.12.20260906", # ~65 KiB
 ]
 timer = [
-    "alembic>=1.20.0",
-    "asyncpg>=0.31.0",
-    "sqlalchemy[postgresql-asyncpg]>=2.0.52",
+    { include-group = "postgres-deps" },
 ]
 schedule = [
-    "alembic>=1.20.0", # ~258 KiB
-    "asyncpg>=0.31.0", # ~3.4 MiB
+    { include-group = "postgres-deps" },
     "icalendar>=7.3.0", # ~460 KiB
-    "sqlalchemy[postgresql-asyncpg]>=2.0.52", # ~3.4 MiB
 ]
 schedule-assistant = [
-    "alembic>=1.20.0", # ~258 KiB
+    { include-group = "postgres-deps" },
+    "defusedxml>=0.7.1", # XML parsing for room-booking matching
+    "icalendar>=7.3.0", # ~460 KiB
     "numpy>=2.5.3", # ~17.8 MiB
     "openpyxl>=3.1.5", # ~245 KiB
     "pandas>=3.0.5", # ~11.8 MiB
-    "psycopg[binary]>=3.3.5", # ~4.2 MiB
-    "sqlalchemy[postgresql-psycopg]>=2.0.52", # ~3.4 MiB
 ]
 room-booking = [
     "exchangelib>=5.6.0", # ~871 KiB
-    "email-validator>=2.3.0", # ~99 KiB
     "requests-curl", # ~27 KiB
 ]
 maps = [
@@ -75,32 +90,39 @@ maps = [
     "rapidfuzz>=3.14.6", # ~11.5 MiB
 ]
 clubs = [
+    { include-group = "mongodb-deps" },
+    { include-group = "minio-deps" },
     "pillow>=13.0.0", # ~18.6 MiB
 ]
 events = [
+    { include-group = "mongodb-deps" },
+    { include-group = "minio-deps" },
+    "icalendar>=7.3.0", # ~460 KiB
     "pillow>=13.0.0", # ~18.6 MiB
+    "rapidfuzz>=3.14.6", # Shared map lookup for event locations
 ]
 forms = [
+    { include-group = "mongodb-deps" },
     "nanoid>=2.0.0", # ~9 KiB
 ]
 guard = [
+    { include-group = "mongodb-deps" },
     "google-api-python-client>=2.200.0", # ~95.4 MiB
     "google-auth>=2.58.0", # ~871 KiB
     "google-auth-oauthlib>=1.4.1", # ~52 KiB
 ]
-#search = [
-#    "apscheduler>=3.11.2", # ~63 KiB
-#    "beautifulsoup4>=4.14.3", # ~105 KiB
-#    "fake-useragent>=2.2.0", # ~158 KiB
-#    "markdownify>=1.2.2", # ~15 KiB
-#    "motor>=3.7.1", # ~73 KiB
-#    "openai>=2.35.1", # ~1.2 MiB
-#    "requests>=2.33.1", # ~63 KiB
-#    "sentencepiece>=0.2.1", # ~1.9 MiB
-#    "unicorn>=2.1.4", # ~19.6 MiB
-#]
 student-affairs = []
-board-games = []
+board-games = [
+    { include-group = "mongodb-deps" },
+    { include-group = "minio-deps" },
+    "pillow>=13.0.0", # ~18.6 MiB
+]
+tabletennis = [
+    { include-group = "mongodb-deps" },
+]
+when2meet = [
+    { include-group = "mongodb-deps" },
+]
 
 [tool.uv]
 default-groups = "all"
@@ -158,6 +180,7 @@ time = "tm"
 "__future__.annotations".msg = "Python 3.14+ uses deferred annotations by default; do not use this future import."
 
 [tool.ty.src]
+exclude-scripts = true # PEP 723 scripts use isolated dependencies, not the project environment.
 exclude = [
     ".agents/skills",
     "src/schedule_assistant/core_courses",
