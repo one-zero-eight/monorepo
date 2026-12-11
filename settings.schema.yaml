@@ -628,8 +628,8 @@ $defs:
       db_url:
         description: PostgreSQL database connection URL
         examples:
-        - postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/schedule
-        - postgresql+asyncpg://postgres:postgres@postgres:5432/schedule
+        - postgresql+psycopg://postgres:postgres@127.0.0.1:5432/schedule
+        - postgresql+psycopg://postgres:postgres@postgres:5432/schedule
         format: password
         title: Db Url
         type: string
@@ -760,8 +760,8 @@ $defs:
       db_url:
         description: PostgreSQL database connection URL
         examples:
-        - postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/timer
-        - postgresql+asyncpg://postgres:postgres@postgres:5432/timer
+        - postgresql+psycopg://postgres:postgres@127.0.0.1:5432/timer
+        - postgresql+psycopg://postgres:postgres@postgres:5432/timer
         format: password
         title: Db Url
         type: string

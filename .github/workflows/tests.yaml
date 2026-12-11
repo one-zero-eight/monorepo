@@ -113,9 +113,10 @@ jobs:
           set -o pipefail
           mkdir -p reports
 
+          # Keep native allocation profiling separate: Memray can segfault with
+          # Python 3.14.4 and greenlet-backed async SQLAlchemy in TestClient threads.
           uv run -m pytest \
             --color=no \
-            --memray \
             --junitxml=reports/junit.xml \
             --cov-report=xml:reports/coverage.xml \
             --cov-report=markdown:reports/coverage.md \

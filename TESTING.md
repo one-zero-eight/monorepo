@@ -29,7 +29,9 @@ uv run -m pytest tests/clubs/
 uv run -m pytest tests/schedule/ tests/schedule_assistant/
 ```
 
-CI runs the full suite in one job and one pytest process, with shared infrastructure and combined test/coverage reports. To run the full suite locally with parallel workers:
+CI runs the full suite in one job and one pytest process, with shared infrastructure and combined test/coverage reports. Native allocation profiling is separate from this correctness run: `--memray` can segfault with Python 3.14.4 and greenlet-backed async SQLAlchemy in TestClient threads (reproduced with Memray 1.19.3 and 1.21.0, including without coverage). Profile selected tests only after checking that the interpreter/profiler combination is compatible; do not add `--memray` to the required CI command.
+
+To run the full suite locally with parallel workers:
 
 ```bash
 uv run -m pytest -n auto --dist=loadscope
