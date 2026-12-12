@@ -1,36 +1,18 @@
-from collections.abc import AsyncIterator
 from typing import Annotated
 
 import httpx
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserJWT
-from src.auth.scopes import ADMIN_ROLE
 from src.clients.events import EventsClient
 from src.clients.music_room import MusicRoomClient
 from src.clients.room_booking import RoomBookingClient
 from src.common_fastapi import require_integration
+from src.common_sqlalchemy import AsyncSessionDep
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
 from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from src.schedule.modules.tags.repository import SqlTagRepository
 from src.schedule.modules.users.repository import SqlUserRepository
-from src.schedule.storage import SQLAlchemyStorage
-
-
-async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
-    """Request-scoped session. Commit on success, rollback on error."""
-    storage: SQLAlchemyStorage = request.app.state.sql_storage
-    async with storage.sessionmaker() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
-
-
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 
 async def get_schedule_assistant(request: Request) -> ScheduleAssistantClient:
@@ -62,15 +44,15 @@ RoomBookingDep = Annotated[RoomBookingClient, Depends(get_room_booking)]
 SportHttpDep = Annotated[httpx.AsyncClient, Depends(get_sport_http)]
 
 
-def get_user_repository(session: SessionDep) -> SqlUserRepository:
+def get_user_repository(session: AsyncSessionDep) -> SqlUserRepository:
     return SqlUserRepository(session)
 
 
-def get_tag_repository(session: SessionDep) -> SqlTagRepository:
+def get_tag_repository(session: AsyncSessionDep) -> SqlTagRepository:
     return SqlTagRepository(session)
 
 
-def get_event_group_repository(session: SessionDep) -> SqlEventGroupRepository:
+def get_event_group_repository(session: AsyncSessionDep) -> SqlEventGroupRepository:
     return SqlEventGroupRepository(session)
 
 
@@ -89,7 +71,7 @@ ParserDep = Annotated[Auth, Depends(Accept(Parser))]
 
 
 def require_parser_or_admin(auth: Annotated[Auth, Depends(Accept(Parser, User))]) -> Auth:
-    if auth.caller is None and ADMIN_ROLE not in auth.user.roles:
+    if not (auth.caller or auth.is_admin):
         raise HTTPException(403, "Access denied, not enough permissions")
     return auth
 

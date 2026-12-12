@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 from typing import Annotated, Literal
@@ -9,7 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from src.accounts_runtime import AccountsDep
 from src.auth.claims import Claims, ServiceClaims, TvClaims, UserClaims
 from src.auth.errors import VerificationKeysUnavailableError
-from src.auth.scopes import ServiceProfile, ServiceScope
+from src.auth.scopes import ADMIN_ROLE, ServiceProfile, ServiceScope
 from src.logging_ import logger
 
 bearer_scheme = HTTPBearer(
@@ -44,8 +45,24 @@ class Auth:
     def via_bot(self) -> bool:
         return isinstance(self.claims, ServiceClaims) and self.claims.has_profile(ServiceProfile.BOT)
 
+    @property
+    def is_admin(self) -> bool:
+        return ADMIN_ROLE in self.user.roles
+
+    def has_email_role(self, emails: Iterable[str]) -> bool:
+        if self.via_ai:
+            return False
+        email = self.user.email.casefold()
+        return any(entry.casefold() == email for entry in emails)
+
     def require_owner(self, uid: str) -> None:
         if isinstance(self.claims, ServiceClaims) and self.claims.act_sub not in ("all", uid):
+            raise HTTPException(403, "This key is bound to another user")
+
+    def require_owner_email(self, email: str) -> None:
+        if isinstance(self.claims, ServiceClaims) and self.claims.act_sub == "all":
+            return
+        if self.user.email.casefold() != email.casefold():
             raise HTTPException(403, "This key is bound to another user")
 
 

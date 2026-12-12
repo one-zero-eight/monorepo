@@ -1,33 +1,9 @@
-__all__ = [
-    "DistributionUploadRepoDep",
-    "ModeratorDep",
-    "OwnerScheduleDep",
-    "PreferenceInviteRepoDep",
-    "PublicOrAiDep",
-    "ReadableScheduleConfigRepoDep",
-    "RunningScheduleConfigReposDep",
-    "S2SDep",
-    "ScheduleConfigRepoDep",
-    "SessionDep",
-    "TermRepoDep",
-    "UserOrAiDep",
-    "VisibleScheduleConfigReposDep",
-    "get_distribution_upload_repository",
-    "get_preference_invite_repository",
-    "get_schedule_config_repository",
-    "get_session",
-    "is_moderator",
-    "require_visible_term",
-    "verify_moderator_dep",
-]
-
-from collections.abc import Generator
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request, status
-from sqlalchemy.orm import Session, sessionmaker
+from fastapi import Depends, HTTPException, status
 
-from src.auth import Accept, Auth, NoToken, ServiceClaims, ServiceJWT, UserDep, UserJWT
+from src.auth import Accept, Auth, NoToken, ServiceJWT, UserDep, UserJWT
+from src.common_sqlalchemy import SessionDep
 from src.schedule_assistant.config import settings
 from src.schedule_assistant.modules.distributions.repository import DistributionUploadRepository
 from src.schedule_assistant.modules.instructor_preferences.repository import PreferenceInviteRepository
@@ -36,23 +12,6 @@ from src.schedule_assistant.modules.schedule_config.repository import ScheduleCo
 from src.schedule_assistant.modules.terms.repository import TermRepository
 from src.schedule_assistant.modules.terms.schemas import TermStatus
 from src.schedule_assistant.utcnow import utcnow
-
-
-def get_session(request: Request) -> Generator[Session]:
-    """Request-scoped session. Commit on success, rollback on error."""
-    factory: sessionmaker[Session] = request.app.state.sessionmaker
-    session = factory()
-    try:
-        yield session
-        session.commit()
-    except Exception:
-        session.rollback()
-        raise
-    finally:
-        session.close()
-
-
-SessionDep = Annotated[Session, Depends(get_session)]
 
 
 def get_term_repository(session: SessionDep) -> TermRepository:
@@ -112,25 +71,8 @@ UserOrAiDep = Annotated[Auth, Depends(Accept(User, AiTools))]
 PublicOrAiDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))]
 
 
-def require_schedule_owner(email: str, auth: S2SOrDevDep) -> Auth:
-    # Term rosters and instructor records identify people by university email, not Accounts UID.
-    if (
-        isinstance(auth.claims, ServiceClaims)
-        and auth.claims.act_sub != "all"
-        and auth.user.email.casefold() != email.casefold()
-    ):
-        raise HTTPException(403, "This key can read only its owner’s schedule")
-    return auth
-
-
-OwnerScheduleDep = Annotated[Auth, Depends(require_schedule_owner)]
-
-
 def is_moderator(auth: Auth | None) -> bool:
-    if auth is None or auth.via_ai:
-        return False
-    email = auth.user.email.casefold()
-    return any(entry.casefold() == email for entry in settings.moderator_emails)
+    return auth is not None and auth.has_email_role(settings.moderator_emails)
 
 
 async def verify_moderator_dep(auth: UserDep) -> Auth:

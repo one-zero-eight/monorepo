@@ -6,10 +6,10 @@ from fastapi.responses import Response as FastAPIResponse
 
 from src.auth import UserDep
 from src.schedule_assistant.dependencies import (
-    OwnerScheduleDep,
     ReadableScheduleConfigRepoDep,
     RunningScheduleConfigReposDep,
     S2SDep,
+    S2SOrDevDep,
     VisibleScheduleConfigReposDep,
 )
 from src.schedule_assistant.modules.schedule import service
@@ -42,21 +42,23 @@ async def list_event_groups(_: S2SDep, config_repos: VisibleScheduleConfigReposD
 
 @s2s_router.get("/users/{email}/predefined")
 async def get_predefined_aliases(
-    email: str, _: OwnerScheduleDep, config_repos: RunningScheduleConfigReposDep
+    email: str, auth: S2SOrDevDep, config_repos: RunningScheduleConfigReposDep
 ) -> PredefinedAliasesResponse:
     """Aliases of `email` in visible terms that have not ended yet (running or upcoming)."""
+    auth.require_owner_email(email)
     return PredefinedAliasesResponse(event_groups=service.get_predefined_aliases(config_repos, email))
 
 
 @s2s_router.get("/users/{email}/groups")
 async def get_user_groups(
-    email: str, _: OwnerScheduleDep, config_repos: RunningScheduleConfigReposDep
+    email: str, auth: S2SOrDevDep, config_repos: RunningScheduleConfigReposDep
 ) -> UserGroupsResponse:
     """
     Groups of `email` (case-insensitive) in visible terms that have not ended yet, sorted by code: student groups of
     every section whose membership list contains it, and groups the instructor with this email teaches. Membership
     lists are never returned.
     """
+    auth.require_owner_email(email)
     return UserGroupsResponse(
         student_groups=_user_groups(service.get_my_groups(config_repo, email) for config_repo in config_repos),
         taught_groups=_user_groups(service.get_taught_groups(config_repo, email) for config_repo in config_repos),

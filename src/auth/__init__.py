@@ -4,7 +4,6 @@ from fastapi import Depends, HTTPException
 
 from src.auth.accept import Accept, Auth, NoToken, ServiceJWT, TvJWT, UserJWT
 from src.auth.claims import ServiceClaims, TvClaims, UserClaims
-from src.auth.scopes import ADMIN_ROLE
 
 __all__ = [
     "Accept",
@@ -26,7 +25,7 @@ PublicDep = Annotated[Auth | None, Depends(Accept(UserJWT(), NoToken()))]
 
 
 def require_admin(auth: UserDep) -> Auth:
-    if ADMIN_ROLE not in auth.user.roles:
+    if not auth.is_admin:
         raise HTTPException(403, "User is not an admin")
     return auth
 

@@ -4,7 +4,8 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.orm import Session
 
 from src.auth import UserDep
-from src.schedule_assistant.dependencies import ModeratorDep, PreferenceInviteRepoDep, ScheduleConfigRepoDep, SessionDep
+from src.common_sqlalchemy import SessionDep
+from src.schedule_assistant.dependencies import ModeratorDep, PreferenceInviteRepoDep, ScheduleConfigRepoDep
 from src.schedule_assistant.modules.instructor_preferences.repository import PreferenceInviteRepository
 from src.schedule_assistant.modules.instructor_preferences.schemas import (
     InstructorPreferenceForm,

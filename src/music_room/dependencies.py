@@ -1,32 +1,21 @@
-from collections.abc import AsyncGenerator
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException
 from sqlalchemy.exc import MultipleResultsFound
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserJWT
+from src.common_sqlalchemy import AsyncSessionDep
 from src.music_room.models import User as MusicUser
 from src.music_room.modules.bookings.repository import SqlBookingRepository
 from src.music_room.modules.users.repository import SqlUserRepository
 from src.music_room.modules.users.schemas import UserStatus
-from src.music_room.storage import SQLAlchemyStorage
 
 
-async def get_session(request: Request) -> AsyncGenerator[AsyncSession]:
-    storage: SQLAlchemyStorage = request.app.state.sql_storage
-    async with storage.sessionmaker() as session, session.begin():
-        yield session
-
-
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
-
-
-def get_user_repository(session: SessionDep) -> SqlUserRepository:
+def get_user_repository(session: AsyncSessionDep) -> SqlUserRepository:
     return SqlUserRepository(session)
 
 
-def get_booking_repository(session: SessionDep) -> SqlBookingRepository:
+def get_booking_repository(session: AsyncSessionDep) -> SqlBookingRepository:
     return SqlBookingRepository(session)
 
 

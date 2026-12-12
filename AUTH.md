@@ -54,7 +54,9 @@ S2SDep = Annotated[Auth, Depends(Accept(S2S))]
   Reserve `/s2s/` for distinct service behavior. `act_sub="all"` has no user. For owner-bound S2S, check
   `auth.require_owner(target_uid)` or filter results to the owner. Never authorize by the caller's `sub`.
   Only Clubs ownership and Schedule Assistant personal groups accept owner-bound `DevS2S`: these
-  operations can check a single target against the signed UID or university email.
+  operations can check a single target. Clubs compares the signed Accounts UID. Schedule Assistant
+  compares the signed university email case-insensitively because term rosters and instructor records
+  store email addresses, not Accounts UIDs.
 - After changing `Accept`, review `x-accepts` in OpenAPI and update [the route table](tests/auth_routes.txt).
   Run `uv run -m pytest tests/test_auth_routes.py` and `uv run -m scripts.generate_clients`.
 

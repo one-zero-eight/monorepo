@@ -77,7 +77,7 @@ async def test_s2s_can_read_explicit_email_targets_without_impersonation(
     assert "private@innopolis.ru" not in groups.text
     headers = {"Authorization": f"Bearer {make_service_token(S2S, actor=ACTOR_ID)}"}
     for endpoint in ("groups", "predefined"):
-        own = await fastapi_test_client.get(f"/s2s/users/{ACTOR_EMAIL}/{endpoint}", headers=headers)
+        own = await fastapi_test_client.get(f"/s2s/users/{ACTOR_EMAIL.upper()}/{endpoint}", headers=headers)
         assert own.status_code == 200
         foreign = await fastapi_test_client.get(f"/s2s/users/other@example.com/{endpoint}", headers=headers)
         assert foreign.status_code == 403
