@@ -3,11 +3,13 @@
 Each service is a standalone FastAPI app under `src/<service_name>/`, run with `uv run -m src.<service_name>`. Pick a layout tier by complexity and copy the closest reference then trim what you do not need.
 
 Tiers:
-- **Very simple** — (for example, student_affairs service): `app.py` + `routes.py`, handlers only, optional Accounts lifespan.
+- **Very simple** — (for example, student_affairs service): `app.py` + `routes.py`, handlers only.
 - **Simple** — (for example, maps service): above + `*_repo.py`, `schemas.py`, optional static mount.
 - **Normal** — (for example, clubs service): `modules/<area>/`, `dependencies.py`, `mongo.py`, Beanie + MinIO lifespan.
 
 Replace `my_service` / `MyService` in the examples below with your service name.
+Authentication lifecycle, dependencies and delegation setup are documented only in
+[AUTH.md](AUTH.md#adding-service-authentication); add them when protecting the scaffold below.
 
 ---
 
@@ -107,11 +109,8 @@ from .config import settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    from src.inh_accounts_sdk import inh_accounts
     from src.my_service.modules.items.files_repo import files_repo
     from src.my_service.mongo import document_models
-
-    await inh_accounts.update_key_set()
 
     beanie_store = await setup_beanie(settings.mongo.uri, "my_service", document_models)
     minio_store = setup_minio(settings.minio)
@@ -171,14 +170,12 @@ popule_openapi_tags(app, src.my_service.modules.items.routes)
 from fastapi import APIRouter
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
-from src.dependencies import INH_TOKEN_AUTH
-
 router = APIRouter(tags=["MyService"], route_class=AutoDeriveResponsesAPIRoute)
 
 
 @router.get("/hello")
-async def hello(auth: INH_TOKEN_AUTH) -> dict[str, str]:
-    return {"message": f"hello, {auth.email}"}
+async def hello() -> dict[str, str]:
+    return {"message": "hello"}
 ```
 
 
@@ -314,23 +311,8 @@ document_models = [Item]
 
 ### `src/my_service/dependencies.py`
 
-```python
-from typing import Annotated
-
-from fastapi import Depends, HTTPException
-
-from src.dependencies import INH_TOKEN_AUTH
-
-
-async def ensure_admin(auth: INH_TOKEN_AUTH):
-    # load role from DB, external API, etc.
-    if auth.email != "admin@innopolis.university":
-        raise HTTPException(status_code=403, detail="Admin only")
-    return auth
-
-
-MY_SERVICE_ADMIN_AUTH = Annotated[object, Depends(ensure_admin)]
-```
+For the `MY_SERVICE_ADMIN_AUTH` dependency used below, follow
+[service authentication](AUTH.md#adding-service-authentication). Keep auth implementation examples in that guide.
 
 ### `src/my_service/modules/items/routes.py`
 
