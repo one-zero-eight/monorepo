@@ -33,9 +33,9 @@ BOT_ONLY = {
 }
 S2S_PATHS = {
     "/s2s/music-room.ics",
-    "/s2s/users/user_id",
+    "/users/user_id",
     "/s2s/users/{local_user_id}/bookings.ics",
-    "/s2s/users/export",
+    "/users/export",
 }
 
 
@@ -130,9 +130,9 @@ def test_non_admin_own_lookup_usage_and_conflicting_targets(music_room_client, r
     auth = bot_user_headers(REGISTERED_TELEGRAM_ID)
     other = register_other(music_room_client, bot_user_headers)
     for path in ("/users/user_id", "/users/get_user", "/auth/is_user_exists"):
-        assert (
-            music_room_client.get(path, headers=auth, params={"telegram_id": REGISTERED_TELEGRAM_ID}).status_code == 200
-        )
+        assert music_room_client.get(
+            path, headers=auth, params={"telegram_id": REGISTERED_TELEGRAM_ID}
+        ).status_code == (200 if path == "/auth/is_user_exists" else 403)
         assert music_room_client.get(path, headers=auth, params={"telegram_id": 2002}).status_code == 403
         assert (
             music_room_client.get(
@@ -241,10 +241,16 @@ def test_s2s_calendars_lookup_export_targets_and_wide_caller_independence(
     personal_events = []
     for caller in ("schedule", "unrelated-test-caller"):
         auth = token_headers(caller)
-        lookup = music_room_client.get("/s2s/users/user_id", headers=auth, params={"email": registered_user["email"]})
+        lookup = music_room_client.get("/users/user_id", headers=auth, params={"email": registered_user["email"]})
         assert lookup.json() == registered_user["id"]
-        assert music_room_client.get("/s2s/users/user_id", headers=auth).status_code == 422
-        assert music_room_client.get("/s2s/users/user_id", headers=auth, params={"email": "bad"}).status_code == 422
+        assert music_room_client.get("/users/user_id", headers=auth).status_code == 422
+        assert (
+            music_room_client.get(
+                "/users/user_id", headers=auth, params={"email": registered_user["email"], "telegram_id": 2002}
+            ).status_code
+            == 422
+        )
+        assert music_room_client.get("/users/user_id", headers=auth, params={"email": "bad"}).status_code == 422
         for path in ("/s2s/music-room.ics", f"/s2s/users/{registered_user['id']}/bookings.ics"):
             response = music_room_client.get(path, headers=auth)
             assert response.status_code == 200
@@ -252,7 +258,7 @@ def test_s2s_calendars_lookup_export_targets_and_wide_caller_independence(
             events = Calendar.from_ical(response.content).walk("VEVENT")
             assert len(events) == 1
             personal_events.append(events[0])
-        document = music_room_client.get("/s2s/users/export", headers=auth)
+        document = music_room_client.get("/users/export", headers=auth)
         assert document.status_code == 200
         assert document.headers["content-type"].startswith(
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -385,10 +391,10 @@ def test_generated_booking_client(music_room_client, registered_user, make_servi
             machine = generated.MusicRoomClient(
                 http, "http://receiver", headers={"Authorization": "Bearer " + make_service_token("music-room/s2s")}
             )
-            assert await machine.s2s_get_user_id(email=registered_user["email"]) == registered_user["id"]
+            assert await machine.users_get_user_id(email=registered_user["email"]) == registered_user["id"]
             feed = await machine.s2s_get_music_room_ics()
             assert "BEGIN:VCALENDAR" in feed
-            async with machine.stream_s2s_get_list_of_all_users() as export:
+            async with machine.stream_users_get_list_of_all_users() as export:
                 content = b"".join([chunk async for chunk in export.iter_bytes()])
                 assert content.startswith(b"PK")
                 assert export.filename.endswith(".docx")

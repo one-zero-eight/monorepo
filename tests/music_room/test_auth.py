@@ -84,11 +84,15 @@ def test_user_registration_takes_profile_only_from_signed_actor(music_room_clien
 def test_alias_sync_requires_the_real_requester_and_only_their_telegram_id(
     music_room_client, registered_user, bot_headers, bot_user_headers
 ):
-    body = {"telegram_id": REGISTERED_TELEGRAM_ID, "username": "new_alias"}
+    body = {"username": "new_alias"}
     assert music_room_client.post("/users/sync_telegram_alias", json=body, headers=bot_headers).status_code == 403
     assert (
-        music_room_client.post("/users/sync_telegram_alias", json=body, headers=bot_user_headers(2002)).status_code
-        == 403
+        music_room_client.post(
+            "/users/sync_telegram_alias",
+            json={**body, "telegram_id": REGISTERED_TELEGRAM_ID},
+            headers=bot_user_headers(2002),
+        ).status_code
+        == 422
     )
     response = music_room_client.post(
         "/users/sync_telegram_alias", json=body, headers=bot_user_headers(REGISTERED_TELEGRAM_ID)

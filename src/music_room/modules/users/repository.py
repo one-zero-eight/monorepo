@@ -55,13 +55,11 @@ class SqlUserRepository:
         await session.flush()
         return ViewUser.model_validate(obj)
 
-    async def get_status(self, user_id: int | None) -> UserStatus:
-        session = self.session
-        query = select(User.status).where(User.id == user_id)
-        status = await session.scalar(query)
-        if status is None:
-            return UserStatus.FREE
-        return UserStatus(status)
+    async def find_by_identity(self, email: str, telegram_id: int | None) -> User | None:
+        match = User.email == email
+        if telegram_id is not None:
+            match = or_(match, User.telegram_id == telegram_id)
+        return (await self.session.scalars(select(User).where(match))).one_or_none()
 
     async def set_status(self, user_id: int | None, status: UserStatus) -> None:
         session = self.session

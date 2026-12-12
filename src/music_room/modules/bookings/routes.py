@@ -10,11 +10,12 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
 from src.common_datetime import moscow_today
 from src.music_room.dependencies import (
-    ActorDep,
     BookingRepoDep,
     PublicOrBotDep,
     PublicOrBotOrAiDep,
+    UserOrBotOrAiDep,
     UserRepoDep,
+    actor_status,
     resolve_actor,
 )
 from src.music_room.exceptions import (
@@ -39,9 +40,11 @@ def _get_start_of_week() -> dtm.date:
 
 @router.post("/bookings/")
 async def create_booking(
-    user_repo: UserRepoDep, booking_repo: BookingRepoDep, booking: CreateBooking, verified: ActorDep
+    user_repo: UserRepoDep, booking_repo: BookingRepoDep, booking: CreateBooking, auth: UserOrBotOrAiDep
 ) -> ViewBooking | str:
-    user_id = verified.user_id
+    actor = await resolve_actor(auth, user_repo)
+    user_id = actor.id
+    status = actor_status(auth, actor)
     if not is_sc_working(booking.time_start, booking.time_end):
         raise NotWorkingHours()
 
@@ -51,16 +54,10 @@ async def create_booking(
 
     booking_duration = count_duration(booking.time_start, booking.time_end)
 
-    if (
-        await user_repo.remaining_daily_hours(user_id, booking.time_start.date(), verified.status) - booking_duration
-        < 0
-    ):
+    if await user_repo.remaining_daily_hours(user_id, booking.time_start.date(), status) - booking_duration < 0:
         raise NotEnoughDailyHoursToBook()
 
-    if (
-        await user_repo.remaining_weekly_hours(user_id, booking.time_start.date(), verified.status) - booking_duration
-        < 0
-    ):
+    if await user_repo.remaining_weekly_hours(user_id, booking.time_start.date(), status) - booking_duration < 0:
         raise NotEnoughWeeklyHoursToBook()
 
     if not is_offset_correct(booking.time_start):
@@ -70,21 +67,27 @@ async def create_booking(
 
 
 @router.delete("/bookings/{booking_id}")
-async def delete_booking(booking_repo: BookingRepoDep, booking_id: int, verified: ActorDep) -> bool:
+async def delete_booking(
+    user_repo: UserRepoDep, booking_repo: BookingRepoDep, booking_id: int, auth: UserOrBotOrAiDep
+) -> bool:
     booking = await booking_repo.get_booking(booking_id)
 
     if booking is None:
         raise NoSuchBooking()
 
-    if booking.user_id != verified.user_id and verified.status != UserStatus.LORD:
+    actor = await resolve_actor(auth, user_repo)
+    if booking.user_id != actor.id and actor_status(auth, actor) != UserStatus.LORD:
         raise HTTPException(403, "Not enough permissions")
 
     return await booking_repo.delete_booking(booking_id)
 
 
 @router.get("/bookings/my_bookings")
-async def get_my_bookings(booking_repo: BookingRepoDep, verified: ActorDep) -> list[ViewBooking]:
-    return await booking_repo.get_user_bookings(verified.user_id)
+async def get_my_bookings(
+    user_repo: UserRepoDep, booking_repo: BookingRepoDep, auth: UserOrBotOrAiDep
+) -> list[ViewBooking]:
+    actor = await resolve_actor(auth, user_repo)
+    return await booking_repo.get_user_bookings(actor.id)
 
 
 @router.get(
@@ -94,7 +97,6 @@ async def get_my_bookings(booking_repo: BookingRepoDep, verified: ActorDep) -> l
 )
 async def form_schedule(
     booking_repo: BookingRepoDep,
-    user_repo: UserRepoDep,
     auth: PublicOrBotDep,
     start_of_week: Annotated[dtm.date | None, Query(default_factory=_get_start_of_week)],
     from_user_id: int | None = None,
@@ -102,11 +104,10 @@ async def form_schedule(
     if start_of_week is None:
         start_of_week = _get_start_of_week()
     if auth is not None and auth.via_bot:
-        actor = await resolve_actor(auth, user_repo)
         # Historical renderer highlights by Telegram ID, not local database ID.
-        if from_user_id is not None and from_user_id != actor.user.telegram_id:
+        if from_user_id is not None and from_user_id != auth.user.telegram_id:
             raise HTTPException(403, "Not enough permissions")
-        from_user_id = actor.user.telegram_id
+        from_user_id = auth.user.telegram_id
     image_bytes = await booking_repo.form_schedule(start_of_week, from_user_id)
     return Response(content=image_bytes, media_type="image/png")
 

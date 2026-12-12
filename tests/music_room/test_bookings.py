@@ -54,7 +54,7 @@ def test_booking_schedule_calendars_and_cancellation(
         calendar = music_room_client.get(path, headers=s2s_headers)
         assert calendar.status_code == 200
         assert len(Calendar.from_ical(calendar.content).walk("VEVENT")) == 1
-    export = music_room_client.get("/s2s/users/export", headers=s2s_headers)
+    export = music_room_client.get("/users/export", headers=s2s_headers)
     assert export.status_code == 200
     with zipfile.ZipFile(io.BytesIO(export.content)) as document:
         assert b"Test Musician" in document.read("word/document.xml")

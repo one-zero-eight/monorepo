@@ -1,11 +1,12 @@
 from collections.abc import AsyncGenerator
-from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
+from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserDep, UserJWT
+from src.auth import Accept, Auth, NoToken, ServiceJWT, UserJWT
+from src.music_room.models import User as MusicUser
 from src.music_room.modules.bookings.repository import SqlBookingRepository
 from src.music_room.modules.users.repository import SqlUserRepository
 from src.music_room.modules.users.schemas import UserStatus
@@ -43,64 +44,28 @@ PublicOrBotOrAiDep = Annotated[Auth | None, Depends(Accept(User, Bot, AiTools, N
 S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 
 
-@dataclass(frozen=True)
-class MusicActor:
-    user: UserClaims
-    local_user_id: int | None
-    status: UserStatus
-
-    @property
-    def user_id(self) -> int:
-        if self.local_user_id is None:
-            raise HTTPException(403, "Not enough permissions")
-        return self.local_user_id
+UserOrBotOrS2SDep = Annotated[Auth, Depends(Accept(User, Bot, S2S))]
 
 
-async def resolve_actor(auth: Auth, users: SqlUserRepository) -> MusicActor:
-    telegram_id = auth.user.telegram_id
-    email = auth.user.email
-    email_id = await users.get_user_id(email=email)
-    telegram_user_id = await users.get_user_id(telegram_id=telegram_id) if telegram_id is not None else None
-    if email_id is not None and telegram_user_id is not None and email_id != telegram_user_id:
+async def resolve_actor(auth: Auth, users: SqlUserRepository) -> MusicUser:
+    user = auth.user
+    try:
+        actor = await users.find_by_identity(user.email, user.telegram_id)
+    except MultipleResultsFound as error:
+        raise HTTPException(403, "Conflicting Music Room identities") from error
+    if actor is None:
         raise HTTPException(403, "Not enough permissions")
-    user_id = email_id if email_id is not None else telegram_user_id
-    status = await users.get_status(user_id) if user_id is not None else UserStatus.FREE
+    return actor
+
+
+def actor_status(auth: Auth, actor: MusicUser) -> UserStatus:
+    status = UserStatus(actor.status)
     if auth.via_ai and status in (UserStatus.ADMIN, UserStatus.LORD):
-        status = UserStatus.FREE
-    return MusicActor(auth.user, user_id, status)
+        return UserStatus.FREE
+    return status
 
 
-async def get_bot_actor(auth: UserOrBotDep, users: UserRepoDep) -> MusicActor:
-    return await resolve_actor(auth, users)
-
-
-async def get_actor(auth: UserOrBotOrAiDep, users: UserRepoDep) -> MusicActor:
-    return await resolve_actor(auth, users)
-
-
-async def get_user_actor(auth: UserDep, users: UserRepoDep) -> MusicActor:
-    return await resolve_actor(auth, users)
-
-
-BotActorDep = Annotated[MusicActor, Depends(get_bot_actor)]
-ActorDep = Annotated[MusicActor, Depends(get_actor)]
-UserActorDep = Annotated[MusicActor, Depends(get_user_actor)]
-
-
-def require_role(actor: MusicActor, roles: frozenset[UserStatus]) -> None:
-    if actor.status not in roles:
+async def require_role(auth: Auth, users: SqlUserRepository, roles: frozenset[UserStatus]) -> None:
+    actor = await resolve_actor(auth, users)
+    if actor_status(auth, actor) not in roles:
         raise HTTPException(403, "Not enough permissions")
-
-
-async def check_lookup(
-    actor: MusicActor, users: SqlUserRepository, *, telegram_id: int | None, email: str | None, alias: str | None
-) -> None:
-    """Own lookups need no admin role; every supplied selector must be own."""
-    own = await users.get_user(actor.local_user_id)
-    if any((telegram_id is not None, email is not None, alias is not None)) and (
-        (telegram_id is None or telegram_id == actor.user.telegram_id)
-        and (email is None or email == actor.user.email)
-        and (alias is None or (own is not None and alias == own.alias))
-    ):
-        return
-    require_role(actor, frozenset({UserStatus.ADMIN, UserStatus.LORD}))

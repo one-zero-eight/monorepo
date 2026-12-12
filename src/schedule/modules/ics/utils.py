@@ -217,7 +217,7 @@ async def get_music_room_ics(music_room: MusicRoomClient, user_id: int | None = 
 
 
 async def get_personal_music_room_ics(user: ViewUser, music_room: MusicRoomClient) -> bytes:
-    user_id = await music_room.s2s_get_user_id(email=user.email)
+    user_id = await music_room.users_get_user_id(email=user.email)
     if user_id is None:
         raise HTTPException(status_code=404, detail="User not found in music room service")
     return await get_music_room_ics(music_room, user_id)

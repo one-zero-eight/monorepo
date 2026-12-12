@@ -54,7 +54,8 @@ class FillUserProfile(BaseModel):
 
 
 class SyncTelegramAliasRequest(BaseModel):
-    telegram_id: int
+    model_config = ConfigDict(extra="forbid")
+
     username: str = Field(min_length=1)
 
 

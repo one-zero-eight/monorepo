@@ -16,7 +16,8 @@ class RegisteredUserFilter(Filter):
         if username:
             api_user_id = await api_client.sync_telegram_alias(telegram_id, username)
         else:
-            api_user_id = await api_client.get_user_id(telegram_id)
+            me = await api_client.get_me(telegram_id)
+            api_user_id = me.id if me else None
 
         if api_user_id is None:
             return False

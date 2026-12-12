@@ -44,14 +44,8 @@ class MusicRoomApi:
             raise
         return True, "A user has been successfully registered."
 
-    async def get_user_id(self, telegram_id: int) -> int | None:
-        try:
-            return await self.client.users_get_user_id(telegram_id=telegram_id, x__telegram__user__id=telegram_id)
-        except ApiError:
-            return None
-
     async def sync_telegram_alias(self, telegram_id: int, username: str) -> int | None:
-        body = SyncTelegramAliasRequest(telegram_id=telegram_id, username=username)
+        body = SyncTelegramAliasRequest(username=username)
         return await self.client.users_sync_telegram_alias(body, x__telegram__user__id=telegram_id)
 
     async def get_me(self, telegram_id: int) -> ViewUser | None:
@@ -150,12 +144,7 @@ class MusicRoomApi:
 
     async def _export_users(self, telegram_id: int | None) -> tuple[bytes, str] | None:
         try:
-            export = (
-                self.client.stream_s2s_get_list_of_all_users()
-                if telegram_id is None
-                else self.client.stream_users_get_list_of_all_users(x__telegram__user__id=telegram_id)
-            )
-            async with export as stream:
+            async with self.client.stream_users_get_list_of_all_users(x__telegram__user__id=telegram_id) as stream:
                 content = b"".join([chunk async for chunk in stream.iter_bytes()])
                 filename = stream.filename
         except ApiError:

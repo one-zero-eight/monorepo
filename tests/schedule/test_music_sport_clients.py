@@ -85,9 +85,9 @@ def test_music_room_personal_generated_client(schedule_client: TestClient, user_
         assert schedule_client.get(path, params={"access_key": "wrong"}).status_code == 403
         params = {"access_key": key}
     with respx.mock(assert_all_called=True) as mock:
-        lookup = mock.get(
-            f"{MUSIC_URL}/s2s/users/user_id", params={"email": "test-user-1@innopolis.university"}
-        ).respond(200, json=42)
+        lookup = mock.get(f"{MUSIC_URL}/users/user_id", params={"email": "test-user-1@innopolis.university"}).respond(
+            200, json=42
+        )
         calendar = mock.get(f"{MUSIC_URL}/s2s/users/42/bookings.ics").respond(200, text=ICAL)
         response = schedule_client.get(path, params=params, headers={} if keyed else user_headers)
     assert response.status_code == 200
@@ -98,9 +98,7 @@ def test_music_room_personal_generated_client(schedule_client: TestClient, user_
 
 def test_music_room_missing_user(schedule_client: TestClient, user_headers: dict[str, str]):
     with respx.mock(assert_all_called=True) as mock:
-        mock.get(f"{MUSIC_URL}/s2s/users/user_id").respond(
-            200, text="null", headers={"Content-Type": "application/json"}
-        )
+        mock.get(f"{MUSIC_URL}/users/user_id").respond(200, text="null", headers={"Content-Type": "application/json"})
         response = schedule_client.get("/users/me/music-room.ics", headers=user_headers)
     assert response.status_code == 404
     assert response.json()["detail"] == "User not found in music room service"

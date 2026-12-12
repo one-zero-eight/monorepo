@@ -48,7 +48,7 @@ async def test_per_request_actor_and_process_token_do_not_leak_between_users_or_
         await api.export_users(1002)
         assert [r.headers.get("X-Telegram-User-Id") for r in captured] == ["1001", "1001", "1002", "1001", None, "1002"]
         assert all(r.headers["Authorization"] == "Bearer inh_svc_test-process-token" for r in captured)
-        assert captured[-2].url.path == "/s2s/users/export"
+        assert captured[-2].url.path == "/users/export"
         assert captured[-1].url.path == "/users/export"
         assert all("as_bot" not in r.url.params for r in captured)
         assert "Authorization" not in http.headers

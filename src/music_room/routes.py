@@ -3,9 +3,9 @@
 from fastapi import APIRouter, HTTPException, Response
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
-from src.auth import PublicDep
+from src.auth import PublicDep, UserDep
 from src.music_room.calendars import booking_calendar
-from src.music_room.dependencies import BookingRepoDep, UserActorDep
+from src.music_room.dependencies import BookingRepoDep, UserRepoDep, resolve_actor
 
 router = APIRouter(tags=["Root"], route_class=AutoDeriveResponsesAPIRoute)
 
@@ -36,7 +36,8 @@ async def get_music_room_ics(booking_repo: BookingRepoDep, _: PublicDep) -> Resp
     response_class=Response,
     tags=["Users", "ICS"],
 )
-async def get_user_ics(booking_repo: BookingRepoDep, user_id: int, verification: UserActorDep) -> Response:
-    if user_id != verification.user_id:
+async def get_user_ics(booking_repo: BookingRepoDep, user_id: int, auth: UserDep, user_repo: UserRepoDep) -> Response:
+    actor = await resolve_actor(auth, user_repo)
+    if user_id != actor.id:
         raise HTTPException(403, "Not enough permissions")
     return await booking_calendar(booking_repo, user_id)

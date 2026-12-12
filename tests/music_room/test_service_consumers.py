@@ -39,7 +39,7 @@ def test_actual_bot_adapter_registration_self_booking_png_usage_alias_and_backgr
             assert (await api.start_registration(4242))[0] is None
             me = await api.get_me(REGISTERED_TELEGRAM_ID)
             assert me is not None
-            assert await api.get_user_id(REGISTERED_TELEGRAM_ID) == me.id
+
             assert await api.sync_telegram_alias(REGISTERED_TELEGRAM_ID, "new_own_alias") == me.id
             assert (await api.fill_profile(REGISTERED_TELEGRAM_ID, "Test Musician", "new_own_alias"))[0] is True
             body = booking_body()
