@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from starlette.responses import RedirectResponse, Response
 
+from src.clients.clubs import ClientError, ClubsClient
 from src.events import repo as events_repo
 from src.events.calendars import published_calendar
 from src.events.clubs_client import ClubsDep
@@ -17,14 +18,14 @@ from src.events.dependencies import (
     PublicOrS2SDep,
     UserOrAiDep,
     event_viewer,
-    resolve_user_roles,
 )
 from src.events.images_repo import images_repo
-from src.events.mongo import EnrollmentType, Event, PublicEvent
-from src.events.schemas import EventListItem, EventOut
-from src.events.service import load_clubs_for_hosts, resolve_public_hosts, to_public_hosts, utcnow
+from src.events.mongo import EnrollmentType, Event, HostType, PublicEvent
+from src.events.schemas import EventListItem, EventOut, EventViewer
+from src.events.service import can_edit_draft, load_clubs_for_hosts, to_public_hosts, utcnow
 from src.events.time_utils import TZAwareDateTime
 from src.events.views import build_event_list_item, build_event_out
+from src.logging_ import logger
 
 router = APIRouter(
     prefix="/events",
@@ -81,45 +82,67 @@ async def get_events_ics(_: PublicOrS2SDep, *, clubs_client: ClubsDep) -> Respon
     return Response(content=await published_calendar(clubs_client=clubs_client), media_type="text/calendar")
 
 
+async def _published_event_out(
+    event: Event, public: PublicEvent, viewer: EventViewer | None, clubs_client: ClubsClient
+) -> EventOut:
+    hosts = public.data.hosts
+    lookup = hosts
+    if viewer and viewer.innohassle_id != event.creator_id:
+        lookup = [*hosts, *event.draft.data.hosts]
+    try:
+        clubs = await load_clubs_for_hosts(lookup, clubs_client=clubs_client)
+    except ClientError:
+        # Enrollment is local. Never grant editing rights or invent a club name during an outage.
+        logger.warning("Clubs unavailable for published event %s", event.id)
+        clubs = {}
+        hosts = [host for host in hosts if host.type == HostType.EXTERNAL]
+
+    can_edit = False
+    if viewer:
+        owned = {
+            club_id
+            for club_id, club in clubs.items()
+            if viewer.is_club_moderator or club.leader_innohassle_id == viewer.innohassle_id
+        }
+        can_edit = can_edit_draft(event, viewer.innohassle_id, owned)
+    return build_event_out(event, public, to_public_hosts(hosts, clubs), viewer, can_edit=can_edit)
+
+
 @router.get("/{id}")
 async def get_event(id: PydanticObjectId, auth: PublicOrAiDep, *, clubs_client: ClubsDep) -> EventOut:
     """Get a published event."""
-    roles = await resolve_user_roles(auth, clubs_client) if auth else None
     event, public = await _get_published_or_404(id)
-    hosts = await resolve_public_hosts(public.data.hosts, clubs_client=clubs_client)
-    return build_event_out(event, public, hosts, roles)
+    return await _published_event_out(event, public, event_viewer(auth), clubs_client)
 
 
 @router.post("/{id}/enroll")
 async def enroll(id: PydanticObjectId, auth: UserOrAiDep, *, clubs_client: ClubsDep) -> EventOut:
     """Enroll the current user in the event (stores email)."""
-    roles = await resolve_user_roles(auth, clubs_client)
+    email = auth.user.email
     event, public = await _get_published_or_404(id)
     enrollment = public.data.enrollment
     if (
         enrollment.type == EnrollmentType.INTERNAL
         and enrollment.capacity is not None
-        and roles.email not in public.enrolled_emails
+        and email not in public.enrolled_emails
         and len(public.enrolled_emails) >= enrollment.capacity
     ):
         raise HTTPException(status_code=400, detail="Event is at capacity")
-    if roles.email not in public.enrolled_emails:
-        public.enrolled_emails.append(roles.email)
+    if email not in public.enrolled_emails:
+        public.enrolled_emails.append(email)
         await event.save()
-    hosts = await resolve_public_hosts(public.data.hosts, clubs_client=clubs_client)
-    return build_event_out(event, public, hosts, roles)
+    return await _published_event_out(event, public, event_viewer(auth), clubs_client)
 
 
 @router.post("/{id}/unenroll")
 async def unenroll(id: PydanticObjectId, auth: UserOrAiDep, *, clubs_client: ClubsDep) -> EventOut:
     """Unenroll the current user from the event."""
-    roles = await resolve_user_roles(auth, clubs_client)
+    email = auth.user.email
     event, public = await _get_published_or_404(id)
-    if roles.email in public.enrolled_emails:
-        public.enrolled_emails.remove(roles.email)
+    if email in public.enrolled_emails:
+        public.enrolled_emails.remove(email)
         await event.save()
-    hosts = await resolve_public_hosts(public.data.hosts, clubs_client=clubs_client)
-    return build_event_out(event, public, hosts, roles)
+    return await _published_event_out(event, public, event_viewer(auth), clubs_client)
 
 
 @router.delete("/{id}")

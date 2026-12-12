@@ -6,6 +6,7 @@ from starlette.responses import RedirectResponse
 from src.auth import UserDep
 from src.events import repo as events_repo
 from src.events.clubs_client import ClubsDep
+from src.events.config import settings
 from src.events.dependencies import ModeratorDep, resolve_user_roles
 from src.events.images_repo import images_repo
 from src.events.mongo import Event, Moderation, ModerationStatus, PublicEvent, Submission
@@ -52,12 +53,10 @@ async def submit_draft(id: PydanticObjectId, auth: UserDep, clubs_client: ClubsD
 @router.get("/")
 async def list_submissions(
     auth: UserDep,
-    clubs_client: ClubsDep,
     status: ModerationStatus | None = None,
 ) -> list[SubmissionListItem]:
     """List submissions; moderators see all, others see only their own."""
-    roles = await resolve_user_roles(auth, clubs_client)
-    if roles.is_moderator:
+    if auth.has_role(settings.moderator_emails):
         events = await events_repo.list_with_submission()
     else:
         events = await events_repo.list_with_submission_by_creator(auth.user.uid)
@@ -72,11 +71,10 @@ async def list_submissions(
 
 
 @router.get("/{id}")
-async def get_submission(id: PydanticObjectId, auth: UserDep, clubs_client: ClubsDep) -> SubmissionOut:
+async def get_submission(id: PydanticObjectId, auth: UserDep) -> SubmissionOut:
     """Get a submission; visible to its author and to moderators."""
-    roles = await resolve_user_roles(auth, clubs_client)
     event, submission = await _get_submission_or_404(id)
-    if not roles.is_moderator and event.creator_id != auth.user.uid:
+    if not auth.has_role(settings.moderator_emails) and event.creator_id != auth.user.uid:
         raise HTTPException(status_code=404, detail="Submission not found")
     return build_submission_out(event, submission)
 

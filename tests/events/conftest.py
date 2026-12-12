@@ -55,13 +55,6 @@ def mock_clubs_service(clubs_owned_by: dict[str, list[dict]], clubs_by_id: dict[
         innohassle_id = request.url.path.rsplit("/", 1)[-1]
         return httpx.Response(200, json=clubs_owned_by.get(innohassle_id, []))
 
-    def by_id_handler(request: httpx.Request) -> httpx.Response:
-        club_id = request.url.path.rsplit("/", 1)[-1]
-        club = clubs_by_id.get(club_id)
-        if club is None:
-            return httpx.Response(404, json={"detail": "Club not found"})
-        return httpx.Response(200, json=club)
-
     def all_clubs_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=list(clubs_by_id.values()))
 
@@ -72,9 +65,8 @@ def mock_clubs_service(clubs_owned_by: dict[str, list[dict]], clubs_by_id: dict[
 
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as respx_mock:
         respx_mock.get(url__regex=rf"{re.escape(api_url)}/s2s/clubs/owned-by/.+").mock(side_effect=owned_by_handler)
-        respx_mock.get(url__regex=rf"{re.escape(api_url)}/s2s/clubs/by-id/.+").mock(side_effect=by_id_handler)
-        respx_mock.get(f"{api_url}/s2s/clubs/").mock(side_effect=all_clubs_handler)
-        yield
+        respx_mock.get(f"{api_url}/s2s/clubs/", name="catalog").mock(side_effect=all_clubs_handler)
+        yield respx_mock
 
 
 @pytest.fixture(scope="session")

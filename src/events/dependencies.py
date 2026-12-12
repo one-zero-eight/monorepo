@@ -6,7 +6,7 @@ from src.auth import Accept, Auth, NoToken, ServiceJWT, UserDep, UserJWT
 from src.clients.clubs import ClubsClient
 from src.events.clubs_client import list_all_clubs, list_owned_clubs
 from src.events.config import settings
-from src.events.schemas import EventViewer, UserRoles
+from src.events.schemas import EventViewer, OwnedClub, UserRoles
 
 User = UserJWT()
 AiTools = ServiceJWT("events/ai-tools", act_sub="uid")
@@ -22,7 +22,10 @@ def event_viewer(auth: Auth | None) -> EventViewer | None:
     if auth is None:
         return None
     return EventViewer(
-        innohassle_id=auth.user.uid, email=auth.user.email, is_moderator=auth.has_role(settings.moderator_emails)
+        innohassle_id=auth.user.uid,
+        email=auth.user.email,
+        is_moderator=auth.has_role(settings.moderator_emails),
+        is_club_moderator=auth.has_role(settings.club_moderator_emails),
     )
 
 
@@ -30,7 +33,8 @@ async def resolve_user_roles(auth: Auth, clubs_client: ClubsClient) -> UserRoles
     user = auth.user
     is_club_moderator = auth.has_role(settings.club_moderator_emails)
     if is_club_moderator:
-        clubs = await list_all_clubs(clubs_client)
+        catalog = await list_all_clubs(clubs_client)
+        clubs = [OwnedClub(club_id=club_id, title=club.title) for club_id, club in catalog.items()]
     else:
         clubs = await list_owned_clubs(clubs_client, user.uid)
     clubs.sort(key=lambda club: club.title.casefold())

@@ -1,11 +1,15 @@
 from io import BytesIO
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from tests.events.conftest import CLUB_SLUG, CLUB_TITLE
+from tests.events.conftest import CLUB_ID, CLUB_ID_2, CLUB_SLUG, CLUB_TITLE, CLUB_TITLE_2
 from tests.events.helpers import (
+    add_club_host,
     add_external_host,
+    approve,
     assert_resolved_location,
     create_and_publish,
     create_draft,
@@ -145,6 +149,31 @@ def test_events_host_resolves_club(
     assert listed_host["link"] == expected["link"]
 
 
+def test_club_hosts_and_edit_access_use_one_catalog_request(
+    events_client,
+    club_moderator_headers,
+    club_leader_headers,
+    superadmin_headers,
+    clubs_by_id,
+    mock_clubs_service,
+    monkeypatch,
+):
+    event_id = create_draft(events_client, club_moderator_headers)["id"]
+    for club_id in (CLUB_ID, CLUB_ID_2):
+        add_club_host(events_client, event_id, club_moderator_headers, club_id)
+    fill_locales(events_client, event_id, club_moderator_headers)
+    submit(events_client, event_id, club_moderator_headers)
+    approve(events_client, event_id, superadmin_headers)
+    monkeypatch.setitem(clubs_by_id[CLUB_ID], "leader_innohassle_id", "507f1f77bcf86cd799439053")
+
+    before = len(mock_clubs_service.calls)
+    response = events_client.get(f"/events/{event_id}", headers=club_leader_headers)
+    assert response.status_code == 200
+    assert response.json()["can_edit_draft"] is True
+    assert [host["display_name"] for host in response.json()["data"]["hosts"]] == [CLUB_TITLE, CLUB_TITLE_2]
+    assert len(mock_clubs_service.calls) == before + 1
+
+
 def test_enroll_and_unenroll(events_client: TestClient, user_headers: dict[str, str], superadmin_headers):
     draft = create_and_publish(events_client, user_headers, superadmin_headers)
 
@@ -161,6 +190,31 @@ def test_enroll_and_unenroll(events_client: TestClient, user_headers: dict[str, 
     assert unenrolled.status_code == 200
     assert unenrolled.json()["enrolled"] is False
     assert unenrolled.json()["enrolled_count"] == 0
+
+
+@pytest.mark.parametrize("host", ["external", "club"])
+def test_enrollment_survives_clubs_outage(
+    events_client,
+    user_headers,
+    club_leader_headers,
+    superadmin_headers,
+    plain_user_headers,
+    host,
+    monkeypatch,
+    mock_clubs_service,
+):
+    author = club_leader_headers if host == "club" else user_headers
+    draft = create_and_publish(events_client, author, superadmin_headers, host=host)
+    path = f"/events/{draft['id']}"
+    before = len(mock_clubs_service.calls)
+    monkeypatch.setattr(mock_clubs_service["catalog"], "side_effect", httpx.ConnectError("Clubs offline"))
+    for method, suffix, enrolled in [("GET", "", False), ("POST", "/enroll", True), ("POST", "/unenroll", False)]:
+        response = events_client.request(method, path + suffix, headers=plain_user_headers)
+        assert response.status_code == 200
+        assert response.json()["enrolled"] is enrolled
+        assert response.json()["can_edit_draft"] is False
+        assert len(response.json()["data"]["hosts"]) == (0 if host == "club" else 1)
+    assert len(mock_clubs_service.calls) == before + (3 if host == "club" else 0)
 
 
 def test_enroll_respects_capacity(

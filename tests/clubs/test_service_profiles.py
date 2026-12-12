@@ -12,7 +12,7 @@ from src.clients.clubs import ClubsClient
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, PendingClubUpdate, UserRole
 from src.common_config import ServiceToServiceSettings
-from src.events.clubs_client import get_clubs, list_all_clubs, list_owned_clubs
+from src.events.clubs_client import list_all_clubs, list_owned_clubs
 
 ACTOR = "507f1f77bcf86cd799439011"
 OTHER = "507f1f77bcf86cd799439012"
@@ -112,10 +112,10 @@ def test_generated_ai_client_roundtrips_current_actor_and_public_dto(clubs_clien
                 "http://receiver",
                 headers={"Authorization": "Bearer " + make_service_token("clubs/ai-tools", actor=ACTOR)},
             )
-            catalog = await api.get_clubs_list_clubs__get()
+            catalog = await api.clubs_get_clubs_list()
             assert catalog[0].id == seeded
             assert catalog[0].pending_update is None
-            leaders = await api.get_all_leaders_leaders__get()
+            leaders = await api.leaders_get_all_leaders()
             leader = leaders[ACTOR]
             assert leader is not None
             assert leader.email == EMAIL
@@ -142,8 +142,7 @@ def test_actual_events_adapter_uses_process_scope_and_target_over_signed_clubs_h
         ) as adapter:
             assert (await list_owned_clubs(adapter, ACTOR))[0].club_id == seeded
             assert await list_owned_clubs(adapter, OTHER) == []
-            assert (await list_all_clubs(adapter))[0].club_id == seeded
-            club = (await get_clubs(adapter, {seeded}))[seeded]
+            club = (await list_all_clubs(adapter))[seeded]
             assert club.title == "Approved"
             assert club.slug == "approved"
 

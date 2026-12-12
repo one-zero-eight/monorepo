@@ -25,6 +25,7 @@ from src.events.service import (
     can_edit_draft,
     draft_status,
     eligibility_reasons,
+    owned_club_ids,
     pick_event_name,
     resolve_location,
     resolve_optional_location,
@@ -121,7 +122,7 @@ def build_draft_out(event: Event, roles: UserRoles) -> DraftOut:
         revision=event.draft.revision,
         data=_draft_data_out(event.draft.data),
         invitations=list(event.invitations),
-        can_edit=can_edit_draft(event, roles),
+        can_edit=can_edit_draft(event, roles.innohassle_id, owned_club_ids(roles)),
         can_submit=not reasons,
         cannot_submit_reasons=reasons,
         feedback=feedback,
@@ -180,15 +181,17 @@ def _set_viewer_fields(item: EventOut | EventListItem, public: PublicEvent, view
         item.approved_by = public.approved_by
 
 
-def build_event_out(event: Event, public: PublicEvent, hosts: list[PublicHost], roles: UserRoles | None) -> EventOut:
+def build_event_out(
+    event: Event, public: PublicEvent, hosts: list[PublicHost], viewer: EventViewer | None, *, can_edit: bool
+) -> EventOut:
     out = EventOut(
         id=event.id,
         creator_id=event.creator_id,
         data=_event_data_out(public.data, hosts),
         enrolled_count=len(public.enrolled_emails),
-        can_edit_draft=can_edit_draft(event, roles) if roles is not None else False,
+        can_edit_draft=can_edit,
     )
-    _set_viewer_fields(out, public, roles)
+    _set_viewer_fields(out, public, viewer)
     return out
 
 

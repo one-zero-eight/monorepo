@@ -10,6 +10,7 @@ from src.common_beanie import setup_beanie
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
+    generate_unique_operation_id,
     popule_openapi_tags,
     tune_fastapi,
 )
@@ -61,6 +62,7 @@ Admins can manage the clubs information.
     ],
     root_path=settings.app_root_path,
     root_path_in_servers=False,
+    generate_unique_id_function=generate_unique_operation_id,
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
