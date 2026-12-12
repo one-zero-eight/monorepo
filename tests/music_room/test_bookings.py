@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from icalendar import Calendar
 
 from src.common_datetime import MOSCOW_TZ, moscow_today
-from tests.music_room.conftest import REGISTERED_TELEGRAM_ID, bot_user_headers
+from tests.music_room.conftest import REGISTERED_TELEGRAM_ID
 
 
 def booking_body(day_offset: int = 1, hour: int = 10, duration: float = 1) -> dict:
@@ -15,18 +15,21 @@ def booking_body(day_offset: int = 1, hour: int = 10, duration: float = 1) -> di
     return {"time_start": start.isoformat(), "time_end": (start + dtm.timedelta(hours=duration)).isoformat()}
 
 
-def test_registration_conflicts_and_unknown_accounts(music_room_client: TestClient, registered_user: dict):
+def test_registration_conflicts_and_unknown_accounts(
+    music_room_client: TestClient, registered_user: dict, bot_user_headers
+):
     duplicate = music_room_client.post(
         "/auth/registration",
+        params={"telegram_id": REGISTERED_TELEGRAM_ID},
         headers=bot_user_headers(REGISTERED_TELEGRAM_ID),
     )
     assert duplicate.status_code == 409
-    unknown = music_room_client.post("/auth/registration", headers=bot_user_headers(4242))
-    assert unknown.status_code == 400
+    unknown = music_room_client.post("/auth/registration", params={"telegram_id": 4242}, headers=bot_user_headers(4242))
+    assert unknown.status_code == 403
 
 
 def test_booking_schedule_calendars_and_cancellation(
-    music_room_client: TestClient, registered_user: dict, bot_headers: dict, api_key_headers: dict
+    music_room_client: TestClient, registered_user: dict, s2s_headers: dict, bot_user_headers
 ):
     headers = bot_user_headers(REGISTERED_TELEGRAM_ID)
     profile = music_room_client.post(
@@ -47,11 +50,11 @@ def test_booking_schedule_calendars_and_cancellation(
     schedule = music_room_client.get("/bookings/form_schedule")
     assert schedule.status_code == 200
     assert schedule.content.startswith(bytes.fromhex("89504e470d0a1a0a"))
-    for path in ("/music-room.ics", f"/users/{registered_user['id']}/bookings.ics"):
-        calendar = music_room_client.get(path, headers=api_key_headers)
+    for path in ("/s2s/music-room.ics", f"/s2s/users/{registered_user['id']}/bookings.ics"):
+        calendar = music_room_client.get(path, headers=s2s_headers)
         assert calendar.status_code == 200
         assert len(Calendar.from_ical(calendar.content).walk("VEVENT")) == 1
-    export = music_room_client.get("/users/export", headers=bot_headers, params={"as_bot": True})
+    export = music_room_client.get("/s2s/users/export", headers=s2s_headers)
     assert export.status_code == 200
     with zipfile.ZipFile(io.BytesIO(export.content)) as document:
         assert b"Test Musician" in document.read("word/document.xml")
@@ -62,7 +65,7 @@ def test_booking_schedule_calendars_and_cancellation(
     assert missing.status_code == 404
 
 
-def test_booking_collisions_and_daily_limit(music_room_client: TestClient, registered_user: dict):
+def test_booking_collisions_and_daily_limit(music_room_client: TestClient, registered_user: dict, bot_user_headers):
     headers = bot_user_headers(REGISTERED_TELEGRAM_ID)
     first = music_room_client.post("/bookings/", headers=headers, json=booking_body())
     assert first.status_code == 200
@@ -85,6 +88,7 @@ def test_booking_collisions_and_daily_limit(music_room_client: TestClient, regis
 def test_booking_uses_calendar_week_allowance(
     music_room_client: TestClient,
     registered_user: dict,
+    bot_user_headers,
     booked_weekdays: tuple[int, int],
     remaining_hours: int,
     expected_status: int,
@@ -137,7 +141,9 @@ def test_booking_window_interprets_naive_api_times_in_moscow(
     assert tools.is_offset_correct(booking_time) is expected
 
 
-def test_booking_rejects_closed_hours_and_distant_dates(music_room_client: TestClient, registered_user: dict):
+def test_booking_rejects_closed_hours_and_distant_dates(
+    music_room_client: TestClient, registered_user: dict, bot_user_headers
+):
     headers = bot_user_headers(REGISTERED_TELEGRAM_ID)
     closed_hours = music_room_client.post("/bookings/", headers=headers, json=booking_body(hour=6))
     assert closed_hours.status_code == 403

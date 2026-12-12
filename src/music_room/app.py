@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from sqlalchemy import select
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
@@ -16,7 +17,6 @@ from src.common_fastapi import (
     popule_openapi_tags,
     tune_fastapi,
 )
-from src.inh_accounts_sdk import inh_accounts
 from src.logging_ import logger
 from src.music_room.config import settings
 from src.music_room.notifications import run_booking_notifications
@@ -25,22 +25,21 @@ from src.music_room.storage import SQLAlchemyStorage
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
-    notifications: asyncio.Task[None] | None = None
-    try:
-        await inh_accounts.update_key_set()
-        async with storage.engine.connect() as connection:
-            await connection.execute(select(1))
-        app.state.sql_storage = storage
-        notifications = asyncio.create_task(run_booking_notifications(storage), name="booking-notifications")
-        yield
-    finally:
-        if notifications is not None:
-            notifications.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await notifications
-        await storage.close_connection()
-        await inh_accounts.aclose()
+    async with accounts_lifespan(app, "music-room", settings):
+        storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
+        notifications: asyncio.Task[None] | None = None
+        try:
+            async with storage.engine.connect() as connection:
+                await connection.execute(select(1))
+            app.state.sql_storage = storage
+            notifications = asyncio.create_task(run_booking_notifications(storage), name="booking-notifications")
+            yield
+        finally:
+            if notifications is not None:
+                notifications.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await notifications
+            await storage.close_connection()
 
 
 app = FastAPI(
@@ -96,6 +95,7 @@ app.add_middleware(
 
 import src.music_room.modules.auth.routes  # noqa: E402
 import src.music_room.modules.bookings.routes  # noqa: E402
+import src.music_room.modules.s2s.routes  # noqa: E402
 import src.music_room.modules.users.routes  # noqa: E402
 import src.music_room.routes  # noqa: E402
 
@@ -107,3 +107,5 @@ app.include_router(src.music_room.modules.bookings.routes.router)
 popule_openapi_tags(app, src.music_room.modules.bookings.routes)
 app.include_router(src.music_room.modules.users.routes.router)
 popule_openapi_tags(app, src.music_room.modules.users.routes)
+app.include_router(src.music_room.modules.s2s.routes.router)
+popule_openapi_tags(app, src.music_room.modules.s2s.routes)

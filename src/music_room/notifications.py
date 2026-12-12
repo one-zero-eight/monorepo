@@ -13,6 +13,8 @@ import datetime as dtm
 import httpx
 from sqlalchemy import func, select
 
+from src.accounts_runtime import get_accounts
+from src.auth.neighbors import NeighborAuth
 from src.clients.music_room_bot import BookingInfo, ClientError, MusicRoomBotClient
 from src.common_datetime import MOSCOW_TZ, moscow_now
 from src.logging_ import logger
@@ -31,7 +33,7 @@ CHECK_ATTEMPTS = 3
 
 
 async def notify_user_about_booking(client: MusicRoomBotClient, telegram_id: int, booking: ViewBooking) -> None:
-    """Deliver the reminder to the bot, retrying until it is accepted."""
+    """At-least-once delivery: retry after an error may duplicate an already sent message."""
     base_log_message = f"Notification webhook booking(id={booking.id}), user(id={telegram_id})"
     body = BookingInfo(
         telegram_id=telegram_id,
@@ -78,13 +80,9 @@ async def check_bookings(client: MusicRoomBotClient, storage: SQLAlchemyStorage)
 
 async def run_booking_notifications(storage: SQLAlchemyStorage) -> None:
     """Send booking reminders while this process owns the advisory lock, otherwise wait for the owner to stop."""
-    async with httpx.AsyncClient() as http:
-        client = MusicRoomBotClient(
-            http,
-            settings.bot_webhook_url,
-            credentials={"Bearer": settings.bot_token.get_secret_value()},
-            timeout=5,
-        )
+    neighbor = settings.music_room_bot
+    async with httpx.AsyncClient(auth=NeighborAuth(get_accounts("music-room"), neighbor, "music-room-bot")) as http:
+        client = MusicRoomBotClient(http, neighbor.api_url, timeout=5)
         while True:
             try:
                 async with storage.engine.connect() as connection:

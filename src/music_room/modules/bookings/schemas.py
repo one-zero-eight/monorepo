@@ -1,8 +1,15 @@
-__all__ = ["CreateBooking", "ViewBooking"]
+__all__ = ["BusyBooking", "CreateBooking", "ViewBooking"]
 
 import datetime as dtm
 
 from pydantic import BaseModel, ConfigDict, NaiveDatetime, model_validator
+
+
+class BusyBooking(BaseModel):
+    """Anonymous occupancy, with no foreign booking/user ID or Telegram contact."""
+
+    time_start: dtm.datetime
+    time_end: dtm.datetime
 
 
 class CreateBooking(BaseModel):
