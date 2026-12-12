@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from src.auth import UserDep
-from src.schedule_assistant.dependencies import AiReadableScheduleConfigRepoDep, UserOrAiDep, is_moderator
+from src.schedule_assistant.dependencies import ScheduleConfigRepoDep, UserOrAiDep, is_moderator, require_visible_term
 from src.schedule_assistant.modules.schedule import service as schedule_service
 from src.schedule_assistant.schema_base import ScheduleAssistantSchema
 
@@ -17,10 +17,10 @@ class MeResponse(ScheduleAssistantSchema):
 
 
 @term_router.get("/student-groups")
-async def get_my_student_groups(auth: UserOrAiDep, config_repo: AiReadableScheduleConfigRepoDep) -> list[str]:
-    """Return only group codes belonging to the verified actor in a visible term, never membership lists."""
-    user = auth.user
-    return [group.code for group in schedule_service.get_my_groups(config_repo, user.email)]
+async def get_my_student_groups(auth: UserOrAiDep, config_repo: ScheduleConfigRepoDep) -> list[str]:
+    """List the student’s groups in this term."""
+    require_visible_term(config_repo, auth)
+    return [group.code for group in schedule_service.get_my_groups(config_repo, auth.user.email)]
 
 
 @router.get("/me")

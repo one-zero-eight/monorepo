@@ -1,10 +1,9 @@
 __all__ = [
-    "AiReadableScheduleConfigRepoDep",
     "DistributionUploadRepoDep",
     "ModeratorDep",
     "OwnerScheduleDep",
     "PreferenceInviteRepoDep",
-    "PublicScheduleConfigRepoDep",
+    "PublicOrAiDep",
     "ReadableScheduleConfigRepoDep",
     "RunningScheduleConfigReposDep",
     "S2SDep",
@@ -18,6 +17,7 @@ __all__ = [
     "get_schedule_config_repository",
     "get_session",
     "is_moderator",
+    "require_visible_term",
     "verify_moderator_dep",
 ]
 
@@ -145,40 +145,19 @@ async def verify_moderator_dep(auth: UserDep) -> Auth:
 ModeratorDep = Annotated[Auth, Depends(verify_moderator_dep)]
 
 
-def readable_config(config_repo: ScheduleConfigRepository, auth: Auth | None) -> ScheduleConfigRepository:
+def require_visible_term(config_repo: ScheduleConfigRepository, auth: Auth | None) -> None:
     if config_repo.get_status() == TermStatus.HIDDEN and not is_moderator(auth):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Term not found: {config_repo.term_id!r}")
-    return config_repo
-
-
-def get_public_schedule_config_repository(
-    config_repo: ScheduleConfigRepoDep, auth: PublicOrAiDep
-) -> ScheduleConfigRepository:
-    return readable_config(config_repo, auth)
-
-
-PublicScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_public_schedule_config_repository)]
 
 
 def get_readable_schedule_config_repository(
     config_repo: ScheduleConfigRepoDep, auth: UserDep
 ) -> ScheduleConfigRepository:
-    """User-only reads retain moderator previews and existing per-term permissions."""
-    return readable_config(config_repo, auth)
+    require_visible_term(config_repo, auth)
+    return config_repo
 
 
 ReadableScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_readable_schedule_config_repository)]
-
-
-def get_ai_readable_schedule_config_repository(
-    config_repo: ScheduleConfigRepoDep, auth: UserOrAiDep
-) -> ScheduleConfigRepository:
-    return readable_config(config_repo, auth)
-
-
-AiReadableScheduleConfigRepoDep = Annotated[
-    ScheduleConfigRepository, Depends(get_ai_readable_schedule_config_repository)
-]
 
 
 def get_distribution_upload_repository(

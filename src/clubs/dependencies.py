@@ -19,12 +19,9 @@ S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 S2SOrDevDep = Annotated[Auth, Depends(Accept(S2S, DevS2S))]
 
 
-def catalog_viewer_id(auth: PublicOrAiDep) -> str | None:
+def catalog_viewer_id(auth: Auth | None) -> str | None:
     # Only a direct user session can preview changes as a leader or administrator.
     return auth.user.uid if auth and not auth.via_ai else None
-
-
-CatalogViewerIdDep = Annotated[str | None, Depends(catalog_viewer_id)]
 
 
 async def ensure_clubs_admin(auth: UserDep) -> Auth:
