@@ -8,6 +8,7 @@ from .exceptions import (ApiError, ClientError, RequestValidationError, Response
 from .http_methods import HttpMethods
 from .transport import (AsyncHttpClient, BinaryContent, BinaryStream, HttpResponse, UploadFile)
 from .models import (
+    BusyBooking,
     CalendarDate,
     CreateBooking,
     FillUserProfile,
@@ -24,6 +25,7 @@ __all__ = [
     "AsyncHttpClient",
     "BinaryContent",
     "BinaryStream",
+    "BusyBooking",
     "CalendarDate",
     "ClientError",
     "CreateBooking",

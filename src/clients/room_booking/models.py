@@ -12,13 +12,6 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
-class AccessToRoom(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    email: str
-    reason: str = ""
-
-
 class BookingStatus(StrEnum):
     ACCEPT = "Accept"
     TENTATIVE = "Tentative"
@@ -33,17 +26,6 @@ class Attendee(BaseModel):
     email: str
     status: BookingStatus | None
     assosiated_room_id: str | None
-
-
-class AttendeeDetails(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    name: str | None
-    email: str | None
-    telegram_username: str | None
-    is_staff: bool
-    is_student: bool
-    is_college: bool
 
 
 class RoomResponse(StrEnum):
@@ -85,6 +67,9 @@ class BmpBooking(BaseModel):
     participant_emails: list[str]
 
 
+CalendarDate = date
+
+
 class Weekday(StrEnum):
     MONDAY = "monday"
     TUESDAY = "tuesday"
@@ -100,8 +85,8 @@ class RecurrencePattern(BaseModel):
 
     kind: Literal["weekly_until"] = "weekly_until"
     weekday: Weekday
-    start_date: date
-    until_date: date
+    start_date: CalendarDate
+    until_date: CalendarDate
     interval: int = Field(1, ge=1.0)
 
 
@@ -301,25 +286,6 @@ class Room(BaseModel):
     restrict_daytime: bool = False
 
 
-class Status(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    status: int
-    time: str
-    ping: int | None
-
-
-class UptimeSchema(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    uptime: list[Status]
-
-
-class BmpSpecialistListBookingsParams(BaseModel):
-    start: datetime
-    end: datetime
-
-
 class BookingsBookingsParams(BaseModel):
     room_id: str | None = None
     room_ids: list[str] | None = None
@@ -328,26 +294,9 @@ class BookingsBookingsParams(BaseModel):
     include_red: bool = False
 
 
-class BookingsGetBookingByEntryIdParams(BaseModel):
-    room_id: str
-
-
-class BookingsDeleteBookingByEntryIdParams(BaseModel):
-    room_id: str
-
-
 class BookingsMyBookingsParams(BaseModel):
     start: datetime | None = None
     end: datetime | None = None
-
-
-class BookingsGetAttendeeDetailsParams(BaseModel):
-    user_email: str
-
-
-class RoomsRoomBookingsRouteParams(BaseModel):
-    start: datetime
-    end: datetime
 
 
 class RoomsRoomCanBookRouteParams(BaseModel):
@@ -360,6 +309,42 @@ class RoomsRoomsParams(BaseModel):
     include_red: bool = False
 
 
-class BookingsGetUserBookingsParams(BaseModel):
+class BmpSpecialistListBookingsParams(BaseModel):
+    start: datetime
+    end: datetime
+
+
+class RoomBookingS2SBookingsParams(BaseModel):
+    room_id: str | None = None
+    room_ids: list[str] | None = None
+    start: datetime | None = None
+    end: datetime | None = None
+    include_red: bool = False
+
+
+class RoomBookingS2SCreateBookingParams(BaseModel):
+    actor_user_id: str = Field(pattern='^[0-9a-f]{24}$')
+
+
+class RoomBookingS2SDeleteBookingParams(BaseModel):
+    actor_user_id: str = Field(pattern='^[0-9a-f]{24}$')
+
+
+class RoomBookingS2SUpdateBookingParams(BaseModel):
+    actor_user_id: str = Field(pattern='^[0-9a-f]{24}$')
+
+
+class RoomBookingS2SCanBookParams(BaseModel):
+    start: datetime
+    end: datetime
+    is_update: bool = False
+    actor_user_id: str = Field(pattern='^[0-9a-f]{24}$')
+
+
+class RoomBookingS2SRoomsParams(BaseModel):
+    include_red: bool = False
+
+
+class RoomBookingS2SGetUserBookingsParams(BaseModel):
     start: datetime | None = None
     end: datetime | None = None

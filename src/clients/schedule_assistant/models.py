@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from datetime import date
+from enum import StrEnum
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -14,6 +16,9 @@ class BatchAliasesIcsRequest(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     aliases: list[str] = None
+
+
+CalendarDate = date
 
 
 class ValidationError(BaseModel):
@@ -53,6 +58,213 @@ class PredefinedAliasesResponse(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     event_groups: list[str]
+
+
+class PublicDateRange(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    start_date: CalendarDate
+    end_date: CalendarDate
+
+
+class PublicPeriodRef(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    period: str
+
+
+class PublicSessionOccurrence(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    date: CalendarDate
+    start_time: str
+    end_time: str
+    room: str | None = None
+    instructor: str | list[str] | None = None
+
+
+class PublicWeeklyAlternation(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    anchor_week: CalendarDate
+
+
+class PublicWeeklyPatternSlotEdit(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    select_week: CalendarDate
+    cancel: bool = False
+    date: CalendarDate | None = None
+    start_time: str | None = None
+    end_time: str | None = None
+    room: str | None = None
+    instructor: str | list[str] | None = None
+
+
+class Weekday(StrEnum):
+    MONDAY = "MONDAY"
+    TUESDAY = "TUESDAY"
+    WEDNESDAY = "WEDNESDAY"
+    THURSDAY = "THURSDAY"
+    FRIDAY = "FRIDAY"
+    SATURDAY = "SATURDAY"
+    SUNDAY = "SUNDAY"
+
+
+class PublicWeeklyPatternSlot(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    weekday: Weekday
+    start_time: str
+    end_time: str
+    room: str | None = None
+    instructor: str | list[str] | None = None
+    alternation: PublicWeeklyAlternation | None = None
+    edits: list[PublicWeeklyPatternSlotEdit] | None = None
+
+
+class PublicComponentSessionSeries(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    audience: list[str] = None
+    active: PublicDateRange | PublicPeriodRef | None = None
+    weekly_pattern: list[PublicWeeklyPatternSlot] | None = None
+    dates_pattern: list[PublicSessionOccurrence] | None = None
+
+
+class PublicComponent(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    tag: str
+    audience: list[str] = None
+    sessions: list[PublicComponentSessionSeries] | None = None
+
+
+class PublicCourseInstructor(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    id: str
+    role: str
+
+
+class PublicCourse(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    name: str
+    color: str | None = None
+    section_code: str
+    periods: list[str] | None = None
+    short_name: str | None = None
+    name_ru: str | None = None
+    short_name_ru: str | None = None
+    notes: str = ""
+    moodle_url: str | None = None
+    instructors: list[PublicCourseInstructor] = None
+    components: list[PublicComponent]
+
+
+class PublicInstructor(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    id: str
+    name_en: str | None = None
+    name_ru: str | None = None
+    email: str | None = None
+    alias: str | None = None
+    position: str | None = None
+
+
+class PublicTrack(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    code: str
+    name: str
+    groups: list[str] = None
+
+
+class PublicProgram(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    code: str
+    name: str
+    tracks: list[PublicTrack] = None
+    groups: list[str] = None
+    period: str | None = None
+    time_grid: str | None = None
+
+
+class PublicRoom(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    id: str
+    name: str
+    capacity: int | None = None
+
+
+class PublicSection(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    code: str
+    name: str
+    name_ru: str | None = None
+    default_layout: Literal["groups", "compact_groups", "calendar"] | None = None
+    programs: list[PublicProgram] = None
+
+
+class PublicStudentGroup(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    code: str
+    name: str | None = None
+
+
+class PublicTermPeriod(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    start_date: CalendarDate
+    end_date: CalendarDate
+    id: str
+    name: str
+    name_ru: str | None = None
+
+
+class PublicTimeSlot(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    start_time: str
+    end_time: str
+
+
+class PublicTermTimeGrid(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    id: str
+    name: str
+    name_ru: str | None = None
+    days: list[Weekday]
+    time_slots: list[PublicTimeSlot]
+
+
+class PublicTerm(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    name: str
+    periods: list[PublicTermPeriod]
+    main_period: str
+    time_grids: list[PublicTermTimeGrid]
+    main_time_grid: str
+    starting_day: Weekday
+    sections: list[PublicSection] = None
+
+
+class PublicTimetable(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    term: PublicTerm
+    rooms: list[PublicRoom] = None
+    instructors: list[PublicInstructor] = None
+    students_groups: list[PublicStudentGroup] = None
+    courses: list[PublicCourse] = None
 
 
 class UserGroup(BaseModel):

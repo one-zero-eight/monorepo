@@ -21,13 +21,14 @@ from src.clients.schedule_assistant.models import (
     HTTPValidationError,
     ListVirtualEventGroupsResponse,
     PredefinedAliasesResponse,
+    PublicTimetable,
     UserGroupsResponse,
 )
 from src.clients.schedule_assistant.serialization import (
-    apply_security,
     merge_headers,
     serialize_json_body,
     serialize_path,
+    serialize_simple,
     set_header,
 )
 from src.clients.schedule_assistant.transport import AsyncHttpClient
@@ -64,12 +65,10 @@ class ScheduleAssistantClient:
         timeout: float | None = None,
     ) -> ListVirtualEventGroupsResponse:
         try:
-            path = "/integration/event-groups"
+            path = "/s2s/event-groups"
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
 
         except ClientError:
             raise
@@ -91,6 +90,12 @@ class ScheduleAssistantClient:
         try:
             if response.status_code == 200:
                 return ListVirtualEventGroupsResponse.model_validate(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -108,12 +113,10 @@ class ScheduleAssistantClient:
         timeout: float | None = None,
     ) -> str:
         try:
-            path = "/integration/event-groups/schedule.ics"
+            path = "/s2s/event-groups/schedule.ics"
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "text/calendar, application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
 
             body_arguments: dict[str, Any] = {}
             body_arguments["json"] = serialize_json_body(
@@ -144,6 +147,12 @@ class ScheduleAssistantClient:
         try:
             if response.status_code == 200:
                 return response.text
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -164,13 +173,11 @@ class ScheduleAssistantClient:
         timeout: float | None = None,
     ) -> str:
         try:
-            path = "/integration/event-groups/{alias}/schedule.ics"
+            path = "/s2s/event-groups/{alias}/schedule.ics"
             path = path.replace("{alias}", serialize_path("alias", alias))
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "text/calendar, application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
 
         except ClientError:
             raise
@@ -192,6 +199,12 @@ class ScheduleAssistantClient:
         try:
             if response.status_code == 200:
                 return response.text
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -212,13 +225,11 @@ class ScheduleAssistantClient:
         timeout: float | None = None,
     ) -> UserGroupsResponse:
         try:
-            path = "/integration/users/{email}/groups"
+            path = "/s2s/users/{email}/groups"
             path = path.replace("{email}", serialize_path("email", email))
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
 
         except ClientError:
             raise
@@ -240,6 +251,12 @@ class ScheduleAssistantClient:
         try:
             if response.status_code == 200:
                 return UserGroupsResponse.model_validate(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -260,13 +277,11 @@ class ScheduleAssistantClient:
         timeout: float | None = None,
     ) -> PredefinedAliasesResponse:
         try:
-            path = "/integration/users/{email}/predefined"
+            path = "/s2s/users/{email}/predefined"
             path = path.replace("{email}", serialize_path("email", email))
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
 
         except ClientError:
             raise
@@ -288,6 +303,126 @@ class ScheduleAssistantClient:
         try:
             if response.status_code == 200:
                 return PredefinedAliasesResponse.model_validate(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 422:
+                detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+
+            raise ApiError(response.status_code, response.text, response=response)
+        except ClientError:
+            raise
+        except Exception as error:
+            validation_error = ResponseValidationError(
+                response.status_code, response, error
+            )
+            raise validation_error from error
+
+    async def users_get_my_student_groups(
+        self,
+        term_id: str,
+        x__innohassle__user__id: str | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> list[str]:
+        try:
+            path = "/terms/{term_id}/me/student-groups"
+            path = path.replace("{term_id}", serialize_path("term_id", term_id))
+
+            headers = dict(self._headers)
+            set_header(headers, "Accept", "application/json", default=True)
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+
+        except ClientError:
+            raise
+        except Exception as error:
+            raise RequestValidationError(error) from error
+
+        try:
+            response = await self._client.request(
+                method=HttpMethods.GET,
+                url=f"{self._base_url}{path}",
+                headers=headers,
+                timeout=self._timeout if timeout is None else timeout,
+            )
+        except ClientError:
+            raise
+        except Exception as error:
+            raise TransportError(error) from error
+
+        try:
+            if response.status_code == 200:
+                return TypeAdapter(list[str]).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 422:
+                detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+
+            raise ApiError(response.status_code, response.text, response=response)
+        except ClientError:
+            raise
+        except Exception as error:
+            validation_error = ResponseValidationError(
+                response.status_code, response, error
+            )
+            raise validation_error from error
+
+    async def public_timetable_get_timetable(
+        self,
+        term_id: str,
+        x__innohassle__user__id: str | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> PublicTimetable:
+        try:
+            path = "/terms/{term_id}/timetable"
+            path = path.replace("{term_id}", serialize_path("term_id", term_id))
+
+            headers = dict(self._headers)
+            set_header(headers, "Accept", "application/json", default=True)
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+
+        except ClientError:
+            raise
+        except Exception as error:
+            raise RequestValidationError(error) from error
+
+        try:
+            response = await self._client.request(
+                method=HttpMethods.GET,
+                url=f"{self._base_url}{path}",
+                headers=headers,
+                timeout=self._timeout if timeout is None else timeout,
+            )
+        except ClientError:
+            raise
+        except Exception as error:
+            raise TransportError(error) from error
+
+        try:
+            if response.status_code == 200:
+                return PublicTimetable.model_validate(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)

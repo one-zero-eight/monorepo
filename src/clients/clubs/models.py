@@ -51,21 +51,21 @@ class PendingClubUpdate(BaseModel):
 PydanticObjectId = Annotated[str, Field(min_length=24, max_length=24, pattern='^[0-9a-f]{24}$')]
 
 
-class Club(BaseModel):
+class ClubView(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    id: PydanticObjectId | None
-    is_active: bool = Field(json_schema_extra={'default': True})
+    id: PydanticObjectId
+    is_active: bool = True
     slug: str
     title: str
     short_description: str
     description: str
-    logo_file_id: str | None
+    logo_file_id: str | None = None
     type: ClubType
-    leader_innohassle_id: str | None
-    links: list[LinkSchema]
-    sport_id: str | None
-    pending_update: PendingClubUpdate | None
+    leader_innohassle_id: str | None = None
+    links: list[LinkSchema] = None
+    sport_id: str | None = None
+    pending_update: PendingClubUpdate | None = None
 
 
 class ValidationError(BaseModel):
@@ -84,8 +84,33 @@ class HTTPValidationError(BaseModel):
     detail: list[ValidationError] = None
 
 
+class Leader(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    innohassle_id: str
+    name: str | None
+    email: str | None
+    telegram_alias: str | None
+
+
 class OwnedClub(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     club_id: str
     title: str
+
+
+class PublicClub(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    id: PydanticObjectId
+    is_active: bool = True
+    slug: str
+    title: str
+    short_description: str
+    description: str
+    logo_file_id: str | None = None
+    type: ClubType
+    leader_innohassle_id: str | None = None
+    links: list[LinkSchema] = None
+    sport_id: str | None = None

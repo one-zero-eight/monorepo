@@ -128,9 +128,7 @@ class SecurityScheme(NamedTuple):
     prefix: str = ""
 
 
-SECURITY_SCHEMES: dict[str, SecurityScheme] = {
-    "Bearer": SecurityScheme("bearer", "header", "Authorization", "Bearer"),
-}
+SECURITY_SCHEMES: dict[str, SecurityScheme] = {}
 
 
 def scalar(value: Any) -> str:

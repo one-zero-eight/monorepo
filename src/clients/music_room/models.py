@@ -12,6 +12,13 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
+class BusyBooking(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    time_start: datetime
+    time_end: datetime
+
+
 CalendarDate = date
 
 
@@ -89,16 +96,16 @@ class AuthIsUserExistsParams(BaseModel):
 
 
 class BookingsDailyBookingsParams(BaseModel):
-    date: date
+    date: CalendarDate
 
 
 class BookingsFormScheduleParams(BaseModel):
-    start_of_week: date | None = None
+    start_of_week: CalendarDate | None = None
     from_user_id: int | None = None
 
 
-class UsersGetListOfAllUsersParams(BaseModel):
-    as_bot: bool = False
+class S2SGetUserIdParams(BaseModel):
+    email: str
 
 
 class UsersGetUserParams(BaseModel):
@@ -127,7 +134,6 @@ class UsersSetUserStatusParams(BaseModel):
     telegram_id: int | None = None
     email: str | None = None
     alias: str | None = None
-    as_bot: bool = False
 
 
 class UsersGetUserIdParams(BaseModel):

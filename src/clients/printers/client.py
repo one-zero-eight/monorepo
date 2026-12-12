@@ -26,10 +26,7 @@ from src.clients.printers.models import (
     PrintActualPrintParams,
     PrintCancelPreparationParams,
     PrintCancelPrintingParams,
-    PrintCreateJobParams,
     PrintGetFileParams,
-    PrintGetJobAttributesParams,
-    PrintGetPrinterAttributesParams,
     PrintGetPrinterStatusParams,
     PrintJobStatusParams,
     Printer,
@@ -41,21 +38,18 @@ from src.clients.printers.models import (
     ScanManualRemoveLastPageParams,
     ScanManualStartScanParams,
     ScanManualWaitAndMergeParams,
-    ScanScanOnePageParams,
-    ScanStartScanParams,
     Scanner,
     ScannerStatus,
-    ScanningOptions,
     ScanningResult,
 )
 from src.clients.printers.serialization import (
     UNSET,
     UnsetType,
-    apply_security,
     merge_headers,
     scalar,
     serialize_json_body,
     serialize_query,
+    serialize_simple,
     set_header,
 )
 from src.clients.printers.transport import (
@@ -95,6 +89,8 @@ class PrintersClient:
     async def print_cancel_printing(
         self,
         job_id: int,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> Any:
@@ -109,8 +105,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -134,6 +136,9 @@ class PrintersClient:
             if response.status_code == 200:
                 return TypeAdapter(Any).validate_python(response.json())
             if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
@@ -155,6 +160,8 @@ class PrintersClient:
     async def print_cancel_preparation(
         self,
         filename: str,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> Any:
@@ -169,8 +176,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -196,183 +209,10 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def print_create_job(
-        self,
-        printer: str,
-        file_upload_file: UploadInput,
-        *,
-        timeout: float | None = None,
-    ) -> int:
-        try:
-            path = "/print/debug/createJob"
-
-            params = PrintCreateJobParams(
-                printer=printer,
-            )
-            query: list[tuple[str, str]] = []
-            query.extend(serialize_query("printer", params.printer))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
-
-            files: list[tuple[str, FilePart]] = []
-            files.append(("file_upload_file", upload_file_part(file_upload_file)))
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.POST,
-                url=f"{self._base_url}{path}",
-                params=tuple(query),
-                headers=headers,
-                files=files,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(int).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def print_get_job_attributes(
-        self,
-        job_id: int,
-        *,
-        timeout: float | None = None,
-    ) -> dict[str, Any]:
-        try:
-            path = "/print/debug/getJobAttributes"
-
-            params = PrintGetJobAttributesParams(
-                job_id=job_id,
-            )
-            query: list[tuple[str, str]] = []
-            query.extend(serialize_query("job_id", params.job_id))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.POST,
-                url=f"{self._base_url}{path}",
-                params=tuple(query),
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(dict[str, Any]).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def print_get_printer_attributes(
-        self,
-        printer_cups_name: str,
-        *,
-        timeout: float | None = None,
-    ) -> dict[str, Any]:
-        try:
-            path = "/print/debug/getPrinterAttributes"
-
-            params = PrintGetPrinterAttributesParams(
-                printer_cups_name=printer_cups_name,
-            )
-            query: list[tuple[str, str]] = []
-            query.extend(serialize_query("printer_cups_name", params.printer_cups_name))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.POST,
-                url=f"{self._base_url}{path}",
-                params=tuple(query),
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(dict[str, Any]).validate_python(response.json())
-            if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
@@ -391,11 +231,15 @@ class PrintersClient:
     async def print_get_file(
         self,
         filename: str,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> bytes:
         async with self.stream_print_get_file(
             filename=filename,
+            x__innohassle__user__id=x__innohassle__user__id,
+            x__telegram__user__id=x__telegram__user__id,
             timeout=timeout,
         ) as stream:
 
@@ -407,6 +251,8 @@ class PrintersClient:
     async def stream_print_get_file(
         self,
         filename: str,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> AsyncIterator[BinaryStream]:
@@ -421,8 +267,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/pdf, application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -458,6 +310,9 @@ class PrintersClient:
                     if response.status_code == 401:
                         detail = None
                         raise ApiError(response.status_code, response.text, detail, response)
+                    if response.status_code == 403:
+                        detail = None
+                        raise ApiError(response.status_code, response.text, detail, response)
                     if response.status_code == 404:
                         detail = None
                         raise ApiError(response.status_code, response.text, detail, response)
@@ -479,6 +334,8 @@ class PrintersClient:
     async def print_get_printer_status(
         self,
         printer_cups_name: str,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> PrinterStatus:
@@ -493,8 +350,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -523,6 +386,9 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -538,6 +404,8 @@ class PrintersClient:
 
     async def print_get_printers(
         self,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> list[Printer]:
@@ -546,8 +414,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -572,6 +446,9 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -584,6 +461,8 @@ class PrintersClient:
 
     async def print_get_printers_status(
         self,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> list[PrinterStatus]:
@@ -592,8 +471,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -618,6 +503,9 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -631,6 +519,8 @@ class PrintersClient:
     async def print_job_status(
         self,
         job_id: int,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> JobAttributes:
@@ -645,8 +535,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -672,6 +568,12 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 404:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -688,6 +590,8 @@ class PrintersClient:
     async def print_prepare_printing(
         self,
         file: UploadInput,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> PreparePrintingResponse:
@@ -696,8 +600,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
             files: list[tuple[str, FilePart]] = []
             files.append(("file", upload_file_part(file)))
@@ -729,6 +639,9 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -746,6 +659,8 @@ class PrintersClient:
         self,
         filename: str,
         printer_cups_name: str,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         body: BodyPrintActualPrint | UnsetType = UNSET,
         *,
         timeout: float | None = None,
@@ -763,8 +678,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
             body_arguments: dict[str, Any] = {}
             if body is not UNSET:
@@ -803,6 +724,9 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -822,6 +746,8 @@ class PrintersClient:
     async def scan_get_scanner_status(
         self,
         scanner_name: str,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> ScannerStatus:
@@ -836,8 +762,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -863,223 +795,7 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def scan_get_scanners_status(
-        self,
-        *,
-        timeout: float | None = None,
-    ) -> list[ScannerStatus]:
-        try:
-            path = "/scan/debug/get_scanners_status"
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.GET,
-                url=f"{self._base_url}{path}",
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(list[ScannerStatus]).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def scan_scan_one_page(
-        self,
-        scanner_name: str,
-        body: ScanningOptions,
-        *,
-        timeout: float | None = None,
-    ) -> bytes:
-        async with self.stream_scan_scan_one_page(
-            scanner_name=scanner_name,
-            body=body,
-            timeout=timeout,
-        ) as stream:
-
-            if isinstance(stream, BinaryStream):
-                return b"".join([chunk async for chunk in stream.iter_bytes()])
-            return stream
-
-    @asynccontextmanager
-    async def stream_scan_scan_one_page(
-        self,
-        scanner_name: str,
-        body: ScanningOptions,
-        *,
-        timeout: float | None = None,
-    ) -> AsyncIterator[BinaryStream]:
-        try:
-            path = "/scan/debug/scan_one_page"
-
-            params = ScanScanOnePageParams(
-                scanner_name=scanner_name,
-            )
-            query: list[tuple[str, str]] = []
-            query.extend(serialize_query("scanner_name", params.scanner_name))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/pdf, application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
-
-            body_arguments: dict[str, Any] = {}
-            body_arguments["json"] = serialize_json_body(
-                body, ScanningOptions
-            )
-            if body_arguments["json"] is None:
-                body_arguments = {"content": b"null"}
-            set_header(headers, "Content-Type", "application/json", default=True)
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        async with AsyncExitStack() as response_stack:
-            try:
-                response_context = self._client.stream(
-                    method=HttpMethods.POST,
-                    url=f"{self._base_url}{path}",
-                    params=tuple(query),
-                    headers=headers,
-                    **body_arguments,
-                    timeout=self._timeout if timeout is None else timeout,
-                )
-                response = await response_stack.enter_async_context(response_context)
-            except ClientError:
-                raise
-            except Exception as error:
-                raise TransportError(error) from error
-
-            try:
-                stream_result: Any = None
-                if response.status_code == 200:
-                    response_content_type = response.headers.get("Content-Type", "")
-                    response_content_type = response_content_type.split(";", 1)[0].strip().lower()
-                    if response_content_type == "application/pdf":
-                        stream_result = BinaryStream(response, response_content_type)
-                    else:
-                        raise ValueError(f"unsupported response Content-Type: {response_content_type}")
-                else:
-                    await response.aread()
-                    if response.status_code == 401:
-                        detail = None
-                        raise ApiError(response.status_code, response.text, detail, response)
-                    if response.status_code == 404:
-                        detail = None
-                        raise ApiError(response.status_code, response.text, detail, response)
-                    if response.status_code == 422:
-                        detail = HTTPValidationError.model_validate(response.json())
-                        raise ApiError(response.status_code, response.text, detail, response)
-                    if response.status_code == 503:
-                        detail = None
-                        raise ApiError(response.status_code, response.text, detail, response)
-                    raise ApiError(response.status_code, response.text, response=response)
-
-            except ClientError:
-                raise
-            except Exception as error:
-                validation_error = ResponseValidationError(
-                    response.status_code, response, error
-                )
-                raise validation_error from error
-
-            yield stream_result
-
-    async def scan_start_scan(
-        self,
-        scanner_name: str,
-        body: ScanningOptions,
-        *,
-        timeout: float | None = None,
-    ) -> str | None:
-        try:
-            path = "/scan/debug/start_scan"
-
-            params = ScanStartScanParams(
-                scanner_name=scanner_name,
-            )
-            query: list[tuple[str, str]] = []
-            query.extend(serialize_query("scanner_name", params.scanner_name))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
-
-            body_arguments: dict[str, Any] = {}
-            body_arguments["json"] = serialize_json_body(
-                body, ScanningOptions
-            )
-            if body_arguments["json"] is None:
-                body_arguments = {"content": b"null"}
-            set_header(headers, "Content-Type", "application/json", default=True)
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.POST,
-                url=f"{self._base_url}{path}",
-                params=tuple(query),
-                headers=headers,
-                **body_arguments,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(str | None).validate_python(response.json())
-            if response.status_code == 401:
+            if response.status_code == 403:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
@@ -1101,11 +817,15 @@ class PrintersClient:
     async def scan_get_file(
         self,
         filename: str,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> bytes:
         async with self.stream_scan_get_file(
             filename=filename,
+            x__innohassle__user__id=x__innohassle__user__id,
+            x__telegram__user__id=x__telegram__user__id,
             timeout=timeout,
         ) as stream:
 
@@ -1117,6 +837,8 @@ class PrintersClient:
     async def stream_scan_get_file(
         self,
         filename: str,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> AsyncIterator[BinaryStream]:
@@ -1131,8 +853,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/pdf, application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -1168,6 +896,9 @@ class PrintersClient:
                     if response.status_code == 401:
                         detail = None
                         raise ApiError(response.status_code, response.text, detail, response)
+                    if response.status_code == 403:
+                        detail = None
+                        raise ApiError(response.status_code, response.text, detail, response)
                     if response.status_code == 404:
                         detail = None
                         raise ApiError(response.status_code, response.text, detail, response)
@@ -1188,6 +919,8 @@ class PrintersClient:
 
     async def scan_get_scanners(
         self,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> list[Scanner]:
@@ -1196,8 +929,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -1222,6 +961,9 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -1236,6 +978,8 @@ class PrintersClient:
         self,
         scanner_name: str,
         job_id: str,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> Any:
@@ -1252,8 +996,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -1277,6 +1027,9 @@ class PrintersClient:
             if response.status_code == 200:
                 return TypeAdapter(Any).validate_python(response.json())
             if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
@@ -1298,6 +1051,8 @@ class PrintersClient:
     async def scan_manual_delete_file(
         self,
         filename: str,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> Any:
@@ -1312,8 +1067,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -1339,6 +1100,9 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -1358,6 +1122,8 @@ class PrintersClient:
     async def scan_manual_remove_last_page(
         self,
         filename: str,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> ScanningResult:
@@ -1372,8 +1138,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -1399,6 +1171,9 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -1418,6 +1193,8 @@ class PrintersClient:
     async def scan_manual_start_scan(
         self,
         scanner_name: str,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         body: BodyScanManualStartScan | UnsetType = UNSET,
         *,
         timeout: float | None = None,
@@ -1433,8 +1210,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
             body_arguments: dict[str, Any] = {}
             if body is not UNSET:
@@ -1470,6 +1253,9 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -1494,6 +1280,8 @@ class PrintersClient:
         scanner_name: str,
         job_id: str,
         prev_filename: str | None = None,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> ScanningResult | None:
@@ -1513,8 +1301,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -1540,6 +1334,9 @@ class PrintersClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -1558,6 +1355,8 @@ class PrintersClient:
 
     async def user_get_current_user_id(
         self,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> str:
@@ -1566,8 +1365,14 @@ class PrintersClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -1590,6 +1395,9 @@ class PrintersClient:
             if response.status_code == 200:
                 return TypeAdapter(str).validate_python(response.json())
             if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
