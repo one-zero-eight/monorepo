@@ -214,7 +214,7 @@ async def authenticated_client(fastapi_app: FastAPI) -> AsyncGenerator[AsyncClie
     from src.auth import Accept, Auth, UserClaims, UserJWT
 
     async def fake_current_user() -> Auth:
-        return Auth(UserClaims(uid="123", email="test@test.com"))
+        return Auth(UserClaims(uid="123", email="test@test.com"), UserJWT())
 
     fastapi_app.dependency_overrides[Accept(UserJWT())] = fake_current_user
 

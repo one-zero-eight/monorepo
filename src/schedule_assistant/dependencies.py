@@ -63,16 +63,16 @@ PreferenceInviteRepoDep = Annotated[PreferenceInviteRepository, Depends(get_pref
 User = UserJWT()
 AiTools = ServiceJWT("schedule-assistant/ai-tools", act_sub="uid")
 S2S = ServiceJWT("schedule-assistant/s2s", act_sub="all")
-DevS2S = ServiceJWT("schedule-assistant/s2s", act_sub="uid")
+OwnerBoundS2S = ServiceJWT("schedule-assistant/s2s", act_sub="uid")
 
 S2SDep = Annotated[Auth, Depends(Accept(S2S))]
-S2SOrDevDep = Annotated[Auth, Depends(Accept(S2S, DevS2S))]
+S2SOrOwnerDep = Annotated[Auth, Depends(Accept(S2S, OwnerBoundS2S))]
 UserOrAiDep = Annotated[Auth, Depends(Accept(User, AiTools))]
 PublicOrAiDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))]
 
 
 def is_moderator(auth: Auth | None) -> bool:
-    return auth is not None and auth.has_email_role(settings.moderator_emails)
+    return auth is not None and auth.has_role(settings.moderator_emails)
 
 
 async def verify_moderator_dep(auth: UserDep) -> Auth:

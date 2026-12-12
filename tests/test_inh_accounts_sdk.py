@@ -9,7 +9,7 @@ import httpx
 import pytest
 import respx
 from joserfc import jwt
-from joserfc.jwk import OKPKey
+from joserfc.jwk import KeySet, OKPKey
 from pydantic import SecretStr
 
 from src.auth import ServiceClaims, UserClaims
@@ -49,7 +49,7 @@ async def test_user_and_service_contexts_use_uid_or_act_sub_not_subject(accounts
     service = await accounts.verify(token)
     assert isinstance(service, ServiceClaims) and service.sub == "arbitrary-label"
     assert service.actor is not None and service.actor.uid == UID
-    assert service.actor.roles == ["student"]
+    assert service.actor.roles == ["student", "innohassle_admin"]
 
 
 @pytest.mark.parametrize("aud", ["events", ["clubs", "events"], None])
@@ -122,6 +122,16 @@ async def test_missing_required_signed_claims_are_rejected(accounts, internal_si
 
 
 @pytest.mark.asyncio
+async def test_verification_reuses_keys_and_rejects_empty_rotation(accounts, make_internal_token, monkeypatch):
+    token = make_internal_token("clubs", uid=UID)
+    with pytest.raises(ValueError, match="Empty Accounts JWKS"):
+        accounts.key_set = {"keys": []}
+    monkeypatch.setattr(KeySet, "import_key_set", lambda *_: pytest.fail("reimported unchanged keys"))
+    assert isinstance(await accounts.verify(token), UserClaims)
+    assert isinstance(await accounts.verify(token), UserClaims)
+
+
+@pytest.mark.asyncio
 async def test_unknown_kid_refreshes_jwks_before_accepting_rotation(accounts, make_internal_token):
     new = OKPKey.generate_key("Ed25519", {"kid": "rotated"})
     token = make_internal_token("clubs", uid=UID, key=new)
@@ -178,7 +188,6 @@ async def test_service_to_service_auth_uses_api_key_for_gateway_and_explicit_tok
     for url, expected in [
         ("https://api.innohassle.ru/printers/v0", "inh_svc_dev_example"),
         ("https://p.inh.tatar/printers/v0", "inh_svc_dev_example"),
-        ("http://gateway:8080/printers/v0", "inh_svc_dev_example"),
         ("http://127.0.0.1:8014", local),
     ]:
         auth = ServiceToServiceAuth(

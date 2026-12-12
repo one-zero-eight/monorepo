@@ -29,6 +29,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from pydantic import SecretStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from src.auth.openapi import configure_service_openapi
 from src.logging_ import logger
 
 if TYPE_CHECKING:
@@ -83,8 +84,6 @@ def tune_fastapi(
         patch_fastapi(app)
     if use_custom_exception_handlers:
         register_exception_handlers(app)
-
-    from src.auth.openapi import configure_service_openapi
 
     configure_service_openapi(app, production=root_settings.environment == "production")
     metrics_settings = root_settings.metrics

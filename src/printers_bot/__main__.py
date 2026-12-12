@@ -6,13 +6,13 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 
 os.chdir(BASE_DIR)
 
+from src.accounts_runtime import accounts_client  # noqa: E402
+from src.auth.service_to_service import service_client  # noqa: E402
 from src.printers_bot.api_client import PrintersApi  # noqa: E402
 from src.printers_bot.app import bot, create_dispatcher  # noqa: E402
 
 
 async def main() -> None:
-    from src.accounts_runtime import accounts_client
-    from src.auth.service_to_service import service_client
     from src.printers_bot.config import root_settings, settings
 
     async with (

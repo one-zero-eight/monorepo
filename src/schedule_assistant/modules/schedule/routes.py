@@ -9,7 +9,7 @@ from src.schedule_assistant.dependencies import (
     ReadableScheduleConfigRepoDep,
     RunningScheduleConfigReposDep,
     S2SDep,
-    S2SOrDevDep,
+    S2SOrOwnerDep,
     VisibleScheduleConfigReposDep,
 )
 from src.schedule_assistant.modules.schedule import service
@@ -42,7 +42,7 @@ async def list_event_groups(_: S2SDep, config_repos: VisibleScheduleConfigReposD
 
 @s2s_router.get("/users/{email}/predefined")
 async def get_predefined_aliases(
-    email: str, auth: S2SOrDevDep, config_repos: RunningScheduleConfigReposDep
+    email: str, auth: S2SOrOwnerDep, config_repos: RunningScheduleConfigReposDep
 ) -> PredefinedAliasesResponse:
     """Aliases of `email` in visible terms that have not ended yet (running or upcoming)."""
     auth.require_owner_email(email)
@@ -51,7 +51,7 @@ async def get_predefined_aliases(
 
 @s2s_router.get("/users/{email}/groups")
 async def get_user_groups(
-    email: str, auth: S2SOrDevDep, config_repos: RunningScheduleConfigReposDep
+    email: str, auth: S2SOrOwnerDep, config_repos: RunningScheduleConfigReposDep
 ) -> UserGroupsResponse:
     """
     Groups of `email` (case-insensitive) in visible terms that have not ended yet, sorted by code: student groups of

@@ -22,13 +22,13 @@ def event_viewer(auth: Auth | None) -> EventViewer | None:
     if auth is None:
         return None
     return EventViewer(
-        innohassle_id=auth.user.uid, email=auth.user.email, is_moderator=auth.has_email_role(settings.moderator_emails)
+        innohassle_id=auth.user.uid, email=auth.user.email, is_moderator=auth.has_role(settings.moderator_emails)
     )
 
 
 async def resolve_user_roles(auth: Auth, clubs_client: ClubsClient) -> UserRoles:
     user = auth.user
-    is_club_moderator = auth.has_email_role(settings.club_moderator_emails)
+    is_club_moderator = auth.has_role(settings.club_moderator_emails)
     if is_club_moderator:
         clubs = await list_all_clubs(clubs_client)
     else:
@@ -38,15 +38,15 @@ async def resolve_user_roles(auth: Auth, clubs_client: ClubsClient) -> UserRoles
         innohassle_id=user.uid,
         email=user.email,
         is_club_leader=bool(clubs),
-        is_event_manager=auth.has_email_role(settings.event_manager_emails),
-        is_moderator=auth.has_email_role(settings.moderator_emails),
+        is_event_manager=auth.has_role(settings.event_manager_emails),
+        is_moderator=auth.has_role(settings.moderator_emails),
         is_club_moderator=is_club_moderator,
         clubs=clubs,
     )
 
 
 async def ensure_moderator(auth: UserDep) -> Auth:
-    if not auth.has_email_role(settings.moderator_emails):
+    if not auth.has_role(settings.moderator_emails):
         raise HTTPException(status_code=403, detail="Only moderators can perform this action")
     return auth
 

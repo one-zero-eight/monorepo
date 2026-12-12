@@ -28,7 +28,7 @@ Inject `accounts: AccountsDep` from `src.accounts_runtime` for other-user lookup
 uses `accounts_client("printers-bot", settings.accounts, root_settings)` instead. Pass clients to constructors.
 
 Import `UserDep`, `AdminDep` or `PublicDep` from `src.auth`. `AdminDep` requires `innohassle_admin`.
-`PublicDep` returns `None` only when credentials are absent. Declare combinations in the service's `dependencies.py`:
+Use `PublicDep` only when a response depends on the viewer. Public resources and access-key URLs that ignore the viewer do not need `Accept`. Declare combinations in the service's `dependencies.py`:
 
 ```python
 from typing import Annotated
@@ -45,6 +45,7 @@ UserOrBotOrAiDep = Annotated[Auth, Depends(Accept(User, Bot, AiTools))]
 S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 ```
 
+- The first matching alternative in `Accept` wins. `auth.matched` determines the active permissions, not other scopes on the key.
 - Use `auth.user` for a user or signed actor. Pass only needed fields or permissions to business logic.
 - On routes accepting `ai-tools`, the signed actor sees the same data as an ordinary user, including other
   participants' details and the actor's linked calendar settings. AI does not inherit elevated roles such as
@@ -53,10 +54,12 @@ S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 - Share a route when callers need the same result: `Accept(User, Bot, S2S)`. The path is not a permission.
   Reserve `/s2s/` for distinct service behavior. `act_sub="all"` has no user. For owner-bound S2S, check
   `auth.require_owner(target_uid)` or filter results to the owner. Never authorize by the caller's `sub`.
-  Only Clubs ownership and Schedule Assistant personal groups accept owner-bound `DevS2S`: these
+  Only Clubs ownership and Schedule Assistant personal groups accept owner-bound `OwnerBoundS2S`: these
   operations can check a single target. Clubs compares the signed Accounts UID. Schedule Assistant
   compares the signed university email case-insensitively because term rosters and instructor records
   store email addresses, not Accounts UIDs.
+- Music Room identifies the local profile by signed university email. A Telegram relink changes contact
+  information, not profile ownership. The bot reads `/users/me` rather than submitting an alias.
 - After changing `Accept`, review `x-accepts` in OpenAPI and update [the route table](tests/auth_routes.txt).
   Run `uv run -m pytest tests/test_auth_routes.py` and `uv run -m scripts.generate_clients`.
 
@@ -75,7 +78,8 @@ events_service:
 ```
 
 In every environment, Accounts and internal integrations default to `https://api.innohassle.ru/<aud>/v0`.
-Sport uses `https://sport.innopolis.university/api/v3`. An explicit `api_url` overrides the default.
+Each service sets its own `accounts.api_url` and `accounts.api_key`. Set `api_url` inside an integration to override its target.
+Sport uses `https://sport.innopolis.university/api/v3`.
 The example uses local URLs and disables optional integrations. Set `enabled: true` to use one.
 Omitting the block entirely leaves the integration enabled at its default URL.
 Events requires Clubs for permissions and host details. The Music Room and Printers bots require their own APIs.
@@ -89,6 +93,9 @@ When2Meet needs `room-booking/book-for-user` to book rooms. The gateway signs th
 use the owner's development JWT for the target audience. The client checks the signed identity and strips
 actor headers. For bookings that require membership, use a session-issued token or a local test token with the
 appropriate student/staff role, not a roleless developer key.
+
+The SDK caches public keys until rotation and coalesces concurrent Accounts lookups. The checked-in
+dev JWKS allows offline verification; a local issuer is available only outside production.
 
 For Swagger, call Accounts `POST /dev/internal-token?aud=clubs` with your session or developer key, then paste
 the JWT into the local service's Authorize dialog. See [Local Accounts](https://github.com/one-zero-eight/accounts#local-accounts)

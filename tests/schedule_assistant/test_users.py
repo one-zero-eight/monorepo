@@ -18,7 +18,7 @@ async def test_me_returns_moderator_false(fastapi_app, monkeypatch: pytest.Monke
     )
 
     async def fake_current_user() -> Auth:
-        return Auth(UserClaims(uid="123", email="user@innopolis.university"))
+        return Auth(UserClaims(uid="123", email="user@innopolis.university"), UserJWT())
 
     fastapi_app.dependency_overrides[Accept(UserJWT())] = fake_current_user
     try:
@@ -42,7 +42,7 @@ async def test_me_returns_moderator_true(fastapi_app, monkeypatch: pytest.Monkey
     )
 
     async def fake_current_user() -> Auth:
-        return Auth(UserClaims(uid="123", email="moderator@innopolis.university"))
+        return Auth(UserClaims(uid="123", email="moderator@innopolis.university"), UserJWT())
 
     fastapi_app.dependency_overrides[Accept(UserJWT())] = fake_current_user
     try:

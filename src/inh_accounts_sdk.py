@@ -118,9 +118,9 @@ class InNoHassleAccounts:
         self.api_url = api_url.rstrip("/")
         self.api_key = api_key
         self.logger = logger or logging.getLogger(__name__)
-        self.key_set: KeySetSerialization | None = None
         value = local_signing_key.get_secret_value() if isinstance(local_signing_key, SecretStr) else local_signing_key
         self.local_key = OKPKey.import_key(value).as_dict(private=False, kid="local") if value else None
+        self.key_set = None
         self._http: httpx.AsyncClient | None = None
         self._last_key_refresh = float("-inf")
         self._refresh_lock = asyncio.Lock()
@@ -152,21 +152,31 @@ class InNoHassleAccounts:
             await self._http.aclose()
             self._http = None
 
+    @property
+    def key_set(self) -> KeySetSerialization | None:
+        return self._jwks
+
+    @key_set.setter
+    def key_set(self, jwks: KeySetSerialization | None) -> None:
+        keys = jwks["keys"] if jwks is not None else []
+        if jwks is not None and not keys:
+            raise ValueError("Empty Accounts JWKS")
+        if self.local_key:
+            keys = [self.local_key, *(key for key in keys if key.get("kid") != "local")]
+        self._verification_keys = KeySet.import_key_set({"keys": keys}) if keys else KeySet([])
+        self._jwks = jwks
+
     async def get_key_set(self) -> KeySetSerialization:
         filename = "internal-jwks.json" if self.environment == "production" else "dev-jwks.json"
         response = await self._ensure_http_client().get(f"/.well-known/{filename}")
         response.raise_for_status()
-        result: KeySetSerialization = response.json()
-        KeySet.import_key_set(result)
-        return result
+        return response.json()
 
     async def update_key_set(self) -> None:
         official = urlparse(self.api_url).hostname in OFFICIAL_ACCOUNTS_HOSTS
         match self.environment:
             case "development" | "testing" if official and DEV_JWKS_PATH.exists():
-                keys = json.loads(await asyncio.to_thread(DEV_JWKS_PATH.read_text))
-                KeySet.import_key_set(keys)
-                self.key_set = keys
+                self.key_set = json.loads(await asyncio.to_thread(DEV_JWKS_PATH.read_text))
             case "development" | "testing" if self.local_key:
                 self.key_set = None
             case _:
@@ -188,11 +198,7 @@ class InNoHassleAccounts:
             self._refresh_failed = False
 
     def _decode(self, token: str) -> jwt.Token:
-        keys = list(self.key_set["keys"]) if self.key_set else []
-        if self.local_key:
-            keys = [self.local_key, *(key for key in keys if key.get("kid") != "local")]
-        key_set = KeySet.import_key_set({"keys": keys}) if keys else KeySet([])
-        return jwt.decode(token, key_set, algorithms=["Ed25519"])
+        return jwt.decode(token, self._verification_keys, algorithms=["Ed25519"])
 
     async def verify(self, token: str, *, audience: str | None = None) -> Claims | None:
         expected_audience = self.service_name if audience is None else audience

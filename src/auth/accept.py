@@ -10,7 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from src.accounts_runtime import AccountsDep
 from src.auth.claims import Claims, ServiceClaims, TvClaims, UserClaims
 from src.auth.errors import VerificationKeysUnavailableError
-from src.auth.scopes import ADMIN_ROLE, ServiceProfile, ServiceScope
+from src.auth.scopes import ADMIN_ROLE, ServiceProfile, ServiceScope, profile
 from src.logging_ import logger
 
 bearer_scheme = HTTPBearer(
@@ -24,6 +24,7 @@ BearerDep = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme
 @dataclass(frozen=True)
 class Auth:
     claims: Claims
+    matched: Option
 
     @property
     def user(self) -> UserClaims:
@@ -39,24 +40,26 @@ class Auth:
 
     @property
     def via_ai(self) -> bool:
-        return isinstance(self.claims, ServiceClaims) and self.claims.has_profile(ServiceProfile.AI_TOOLS)
+        return isinstance(self.matched, ServiceJWT) and profile(self.matched.scope) == ServiceProfile.AI_TOOLS
 
     @property
     def via_bot(self) -> bool:
-        return isinstance(self.claims, ServiceClaims) and self.claims.has_profile(ServiceProfile.BOT)
+        return isinstance(self.matched, ServiceJWT) and profile(self.matched.scope) == ServiceProfile.BOT
 
     @property
     def is_admin(self) -> bool:
         return ADMIN_ROLE in self.user.roles
 
-    def has_email_role(self, emails: Iterable[str]) -> bool:
+    def has_role(self, emails: Iterable[str]) -> bool:
         if self.via_ai:
             return False
         email = self.user.email.casefold()
         return any(entry.casefold() == email for entry in emails)
 
     def require_owner(self, uid: str) -> None:
-        if isinstance(self.claims, ServiceClaims) and self.claims.act_sub not in ("all", uid):
+        if isinstance(self.claims, ServiceClaims) and self.claims.act_sub == "all":
+            return
+        if self.user.uid != uid:
             raise HTTPException(403, "This key is bound to another user")
 
     def require_owner_email(self, email: str) -> None:
@@ -163,7 +166,12 @@ class Alternatives:
                     headers=None if headers else {"WWW-Authenticate": "Bearer"},
                 )
             raise HTTPException(403, "Expected one of: " + ", ".join(map(str, self.options)))
-        return Auth(claims) if claims else None
+        if claims is None:
+            return None
+        auth = Auth(claims, matched)
+        if auth.via_ai:
+            auth.user.roles = [role for role in auth.user.roles if role != ADMIN_ROLE]
+        return auth
 
 
 @cache

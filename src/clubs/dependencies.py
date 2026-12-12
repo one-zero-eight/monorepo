@@ -12,11 +12,11 @@ from src.logging_ import logger
 User = UserJWT()
 AiTools = ServiceJWT("clubs/ai-tools", act_sub="uid")
 S2S = ServiceJWT("clubs/s2s", act_sub="all")
-DevS2S = ServiceJWT("clubs/s2s", act_sub="uid")
+OwnerBoundS2S = ServiceJWT("clubs/s2s", act_sub="uid")
 
 PublicOrAiDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))]
 S2SDep = Annotated[Auth, Depends(Accept(S2S))]
-S2SOrDevDep = Annotated[Auth, Depends(Accept(S2S, DevS2S))]
+S2SOrOwnerDep = Annotated[Auth, Depends(Accept(S2S, OwnerBoundS2S))]
 
 
 def catalog_viewer_id(auth: Auth | None) -> str | None:

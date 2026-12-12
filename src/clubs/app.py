@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
@@ -19,7 +20,6 @@ from .config import root_settings, settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.accounts_runtime import accounts_lifespan
     from src.clubs.modules.clubs.description_images_repo import description_images_repo
     from src.clubs.modules.clubs.logos_repo import logos_repo
     from src.clubs.mongo import document_models

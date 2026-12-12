@@ -18,7 +18,7 @@ class ServiceToServiceAuth(httpx.Auth):
         self.audience = audience
         self.api_url = target.api_url or f"{DEFAULT_GATEWAY}/{audience}/v0"
         self.origin = httpx.URL(self.api_url)
-        self.uses_gateway = self.origin.host in OFFICIAL_ACCOUNTS_HOSTS or self.origin.host == "gateway"
+        self.uses_gateway = self.origin.host in OFFICIAL_ACCOUNTS_HOSTS
         if accounts.environment == "production" and not self.uses_gateway:
             raise ValueError("Service-to-service requests must use the gateway in production")
 

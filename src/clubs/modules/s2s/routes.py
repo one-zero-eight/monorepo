@@ -3,7 +3,7 @@
 from beanie import PydanticObjectId
 from fastapi import APIRouter, HTTPException
 
-from src.clubs.dependencies import S2SDep, S2SOrDevDep
+from src.clubs.dependencies import S2SDep, S2SOrOwnerDep
 from src.clubs.modules.clubs import clubs_repo
 from src.clubs.modules.clubs.schemas import OwnedClub, PublicClub
 
@@ -24,7 +24,7 @@ async def get_club(id: PydanticObjectId, _: S2SDep) -> PublicClub:
 
 
 @router.get("/owned-by/{innohassle_id}")
-async def get_clubs_owned_by(innohassle_id: str, auth: S2SOrDevDep) -> list[OwnedClub]:
+async def get_clubs_owned_by(innohassle_id: str, auth: S2SOrOwnerDep) -> list[OwnedClub]:
     auth.require_owner(innohassle_id)
     clubs = await clubs_repo.read_by_leader_innohassle_id(innohassle_id)
     return [OwnedClub(club_id=str(club.id), title=club.title) for club in clubs]

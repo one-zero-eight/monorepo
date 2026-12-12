@@ -123,8 +123,6 @@ async def test_default_gateway_is_the_same_in_every_environment(environment):
         assert accounts.api_url == "https://api.innohassle.ru/accounts/v0"
         auth = ServiceToServiceAuth(accounts, common_config.ServiceToServiceSettings(), audience="music-room")
         assert auth.api_url == "https://api.innohassle.ru/music-room/v0"
-        target = common_config.ServiceToServiceSettings(api_url="http://gateway:8080/clubs/v0")
-        assert ServiceToServiceAuth(accounts, target, audience="clubs").api_url == target.api_url
 
 
 @pytest.mark.asyncio

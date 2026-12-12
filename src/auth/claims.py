@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter
 
-from src.auth.scopes import ACCOUNTS_ID_PATTERN, ADMIN_ROLE, ServiceProfile, profile
+from src.auth.scopes import ACCOUNTS_ID_PATTERN
 
 
 class TokenType(StrEnum):
@@ -35,9 +35,6 @@ class ServiceClaims(BaseModel):
     def scopes(self) -> set[str]:
         return set(self.scope.split())
 
-    def has_profile(self, kind: ServiceProfile) -> bool:
-        return any(profile(scope) == kind for scope in self.scopes)
-
 
 class TvClaims(BaseModel):
     typ: Literal[TokenType.TV] = TokenType.TV
@@ -51,7 +48,8 @@ _actor_fields = UserClaims.model_fields.keys() - {"uid", "typ"}
 
 
 def parse_claims(payload: dict, audience: str) -> Claims | None:
-    # The SDK already checked the JWT envelope. Accounts signs only flat actor fields.
+    # Accounts signs flat claims: user {sub: uid, uid, email, ...} or
+    # service {sub: service_name, act_sub: uid, email, ...}. Only the latter needs a nested actor.
     data = {k: v for k, v in payload.items() if k not in {"iss", "aud", "iat", "exp"}}
     if "actor" in data:
         return None
@@ -66,12 +64,11 @@ def parse_claims(payload: dict, audience: str) -> Claims | None:
     if isinstance(claims, TvClaims):
         return claims if audience == "room-booking" else None
     if isinstance(claims, ServiceClaims):
+        # Service subjects are labels, never Accounts UIDs (even with uppercase hex).
         if not claims.sub.strip() or re.fullmatch(ACCOUNTS_ID_PATTERN, claims.sub, re.IGNORECASE):
             return None
         if not claims.scopes or any(not scope.startswith(audience + "/") or ":" in scope for scope in claims.scopes):
             return None
-        if claims.actor and claims.has_profile(ServiceProfile.AI_TOOLS):
-            claims.actor.roles = [role for role in claims.actor.roles if role != ADMIN_ROLE]
         user = claims.actor
     else:
         user = claims

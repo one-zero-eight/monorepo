@@ -1,3 +1,4 @@
+import json
 from typing import Annotated
 
 import pytest
@@ -73,9 +74,17 @@ def test_signed_actor_only(app, make_service_token, scope, actor, status, caplog
         headers={"Authorization": "Bearer " + token, "X-Innohassle-User-Id": Other, "X-Telegram-User-Id": "42"},
     )
     assert response.status_code == status
+    assert token not in caplog.text
+    records = [
+        record.getMessage() for record in caplog.records if record.getMessage().startswith("Service authorization ")
+    ]
+    assert len(records) == 1
+    audit = json.loads(records[0].removeprefix("Service authorization "))
+    assert audit["operation"] == "/profile"
     if status == 200:
         assert response.json() == UID
-    assert token not in caplog.text
+        assert audit["sub"] == "unlisted-service" and audit["act_sub"] == UID
+        assert audit["accepted"] == str(Bot if Bot.scope in scope.split() else AI)
 
 
 def test_missing_is_not_invalid(app, make_service_token):
@@ -174,24 +183,42 @@ def test_equivalent_dependencies_verify_once(app, make_internal_token, monkeypat
     verify.assert_awaited_once_with(token)
 
 
-def test_ai_uses_membership_without_inheriting_admin_rights(app, make_internal_token):
-    @app.get("/roles")
-    def roles(auth: Annotated[Auth, Depends(Accept(User, Bot, AI))]):
-        return auth.user.roles
+def test_first_accepted_scope_controls_roles(app, make_internal_token):
+    @app.get("/bot")
+    def bot(auth: Annotated[Auth, Depends(Accept(Bot, AI))]):
+        return auth.via_bot, auth.via_ai, auth.user.roles
 
-    client = TestClient(app)
-    for scope in (AI.scope, f"{AI.scope} {Bot.scope}", Bot.scope):
-        token = make_internal_token(
-            "music-room", scope=scope, act_sub=UID, email="user@example.org", roles=["student", "innohassle_admin"]
-        )
-        response = client.get("/roles", headers={"Authorization": f"Bearer {token}"})
-        assert response.json() == (["student", "innohassle_admin"] if scope == Bot.scope else ["student"])
+    @app.get("/ai")
+    def ai(auth: Annotated[Auth, Depends(Accept(AI, Bot))]):
+        return auth.via_bot, auth.via_ai, auth.user.roles
+
+    token = make_internal_token(
+        "music-room",
+        scope=f"{AI.scope} {Bot.scope}",
+        act_sub=UID,
+        email="user@example.org",
+        roles=["student", "innohassle_admin"],
+    )
+    client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    assert client.get("/bot").json() == [True, False, ["student", "innohassle_admin"]]
+    assert client.get("/ai").json() == [False, True, ["student"]]
+
+
+def test_user_ownership_requires_matching_uid(app, make_internal_token):
+    @app.get("/user/{uid}")
+    def own(uid: str, auth: Annotated[Auth, Depends(Accept(User, Dev))]):
+        auth.require_owner(uid)
+
+    token = make_internal_token("music-room", uid=UID)
+    client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    assert client.get(f"/user/{UID}").status_code == 200
+    assert client.get("/user/other").status_code == 403
 
 
 def test_shared_route_accepts_users_bots_and_services_without_a_prefix(app, make_internal_token, make_service_token):
     @app.get("/export")
     def export(auth: Annotated[Auth, Depends(Accept(User, Bot, S2S))]):
-        return "all" if S2S.matches(auth.claims) else auth.user.uid
+        return "all" if auth.matched == S2S else auth.user.uid
 
     validate_routes(app, "music-room")
     client = TestClient(app)

@@ -7,6 +7,7 @@ import httpx
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
@@ -22,7 +23,6 @@ _OMNIDESK_TIMEOUT_S = 30.0
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.accounts_runtime import accounts_lifespan
 
     async with accounts_lifespan(app, "student-affairs", settings.accounts, root_settings):
         app.state.httpx_client = httpx.AsyncClient(timeout=_OMNIDESK_TIMEOUT_S)
