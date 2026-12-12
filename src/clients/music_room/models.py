@@ -46,9 +46,8 @@ class HTTPValidationError(BaseModel):
 
 
 class SyncTelegramAliasRequest(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    telegram_id: int
     username: str = Field(min_length=1)
 
 
@@ -95,10 +94,6 @@ class BookingsDailyBookingsParams(BaseModel):
 class BookingsFormScheduleParams(BaseModel):
     start_of_week: CalendarDate | None = None
     from_user_id: int | None = None
-
-
-class S2SGetUserIdParams(BaseModel):
-    email: str
 
 
 class UsersGetUserParams(BaseModel):

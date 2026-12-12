@@ -314,37 +314,6 @@ class BmpSpecialistListBookingsParams(BaseModel):
     end: datetime
 
 
-class RoomBookingS2SBookingsParams(BaseModel):
-    room_id: str | None = None
-    room_ids: list[str] | None = None
-    start: datetime | None = None
-    end: datetime | None = None
-    include_red: bool = False
-
-
-class RoomBookingS2SCreateBookingParams(BaseModel):
-    actor_user_id: str = Field(pattern='^[0-9a-f]{24}$')
-
-
-class RoomBookingS2SDeleteBookingParams(BaseModel):
-    actor_user_id: str = Field(pattern='^[0-9a-f]{24}$')
-
-
-class RoomBookingS2SUpdateBookingParams(BaseModel):
-    actor_user_id: str = Field(pattern='^[0-9a-f]{24}$')
-
-
-class RoomBookingS2SCanBookParams(BaseModel):
-    start: datetime
-    end: datetime
-    is_update: bool = False
-    actor_user_id: str = Field(pattern='^[0-9a-f]{24}$')
-
-
-class RoomBookingS2SRoomsParams(BaseModel):
-    include_red: bool = False
-
-
 class RoomBookingS2SGetUserBookingsParams(BaseModel):
     start: datetime | None = None
     end: datetime | None = None

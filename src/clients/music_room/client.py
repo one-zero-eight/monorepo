@@ -25,7 +25,6 @@ from src.clients.music_room.models import (
     CreateBooking,
     FillUserProfile,
     HTTPValidationError,
-    S2SGetUserIdParams,
     SyncTelegramAliasRequest,
     UserStatus,
     UsersGetRemainingDailyHoursParams,
@@ -639,145 +638,6 @@ class MusicRoomClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 403:
                 detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 503:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def s2s_get_list_of_all_users(
-        self,
-        *,
-        timeout: float | None = None,
-    ) -> bytes:
-        async with self.stream_s2s_get_list_of_all_users(
-            timeout=timeout,
-        ) as stream:
-
-            if isinstance(stream, BinaryStream):
-                return b"".join([chunk async for chunk in stream.iter_bytes()])
-            return stream
-
-    @asynccontextmanager
-    async def stream_s2s_get_list_of_all_users(
-        self,
-        *,
-        timeout: float | None = None,
-    ) -> AsyncIterator[BinaryStream]:
-        try:
-            path = "/s2s/users/export"
-
-            headers = dict(self._headers)
-            set_header(
-                headers, "Accept", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", default=True
-            )
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        async with AsyncExitStack() as response_stack:
-            try:
-                response_context = self._client.stream(
-                    method=HttpMethods.GET,
-                    url=f"{self._base_url}{path}",
-                    headers=headers,
-                    timeout=self._timeout if timeout is None else timeout,
-                )
-                response = await response_stack.enter_async_context(response_context)
-            except ClientError:
-                raise
-            except Exception as error:
-                raise TransportError(error) from error
-
-            try:
-                stream_result: Any = None
-                if response.status_code == 200:
-                    response_content_type = response.headers.get("Content-Type", "")
-                    response_content_type = response_content_type.split(";", 1)[0].strip().lower()
-                    if response_content_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-                        stream_result = BinaryStream(response, response_content_type)
-                    else:
-                        raise ValueError(f"unsupported response Content-Type: {response_content_type}")
-                else:
-                    await response.aread()
-                    if response.status_code == 401:
-                        detail = None
-                        raise ApiError(response.status_code, response.text, detail, response)
-                    if response.status_code == 403:
-                        detail = None
-                        raise ApiError(response.status_code, response.text, detail, response)
-                    if response.status_code == 503:
-                        detail = None
-                        raise ApiError(response.status_code, response.text, detail, response)
-                    raise ApiError(response.status_code, response.text, response=response)
-
-            except ClientError:
-                raise
-            except Exception as error:
-                validation_error = ResponseValidationError(
-                    response.status_code, response, error
-                )
-                raise validation_error from error
-
-            yield stream_result
-
-    async def s2s_get_user_id(
-        self,
-        email: str,
-        *,
-        timeout: float | None = None,
-    ) -> int | None:
-        try:
-            path = "/s2s/users/user_id"
-
-            params = S2SGetUserIdParams(
-                email=email,
-            )
-            query: list[tuple[str, str]] = []
-            query.extend(serialize_query("email", params.email))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.GET,
-                url=f"{self._base_url}{path}",
-                params=tuple(query),
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(int | None).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 503:
                 detail = None
@@ -1662,7 +1522,7 @@ class MusicRoomClient:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 503:
                 detail = None
