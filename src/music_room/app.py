@@ -105,7 +105,6 @@ app.add_middleware(
 
 import src.music_room.modules.auth.routes  # noqa: E402
 import src.music_room.modules.bookings.routes  # noqa: E402
-import src.music_room.modules.s2s.routes  # noqa: E402
 import src.music_room.modules.users.routes  # noqa: E402
 import src.music_room.routes  # noqa: E402
 
@@ -117,5 +116,3 @@ app.include_router(src.music_room.modules.bookings.routes.router)
 popule_openapi_tags(app, src.music_room.modules.bookings.routes)
 app.include_router(src.music_room.modules.users.routes.router)
 popule_openapi_tags(app, src.music_room.modules.users.routes)
-app.include_router(src.music_room.modules.s2s.routes.router)
-popule_openapi_tags(app, src.music_room.modules.s2s.routes)

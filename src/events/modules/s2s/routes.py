@@ -1,4 +1,4 @@
-"""Calendars of published events, optionally limited to one participant."""
+"""Export the published events a participant has joined."""
 
 from typing import Any
 
@@ -14,11 +14,6 @@ router = APIRouter(prefix="/s2s", tags=["Events S2S"])
 CALENDAR_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {"content": {"text/calendar": {"schema": {"type": "string"}}}}
 }
-
-
-@router.get("/events.ics", response_class=Response, responses=CALENDAR_RESPONSES)
-async def get_events_ics(_: S2SDep, *, clubs_client: ClubsDep) -> Response:
-    return Response(content=await published_calendar(clubs_client=clubs_client), media_type="text/calendar")
 
 
 @router.get("/users/{email}/events.ics", response_class=Response, responses=CALENDAR_RESPONSES)

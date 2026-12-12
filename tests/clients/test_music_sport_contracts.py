@@ -28,14 +28,14 @@ async def test_music_room_nullable_date_query_contract():
 async def test_music_room_ics_text_contract():
     content = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
     with respx.mock(assert_all_called=True) as mock:
-        mock.get("https://music.test/s2s/music-room.ics").respond(
+        mock.get("https://music.test/music-room.ics").respond(
             200, text=content, headers={"Content-Type": "text/calendar"}
         )
         async with httpx.AsyncClient() as http:
             client = MusicRoomClient(
                 http, "https://music.test", headers={"Authorization": "Bearer " + "test-process-token"}
             )
-            assert await client.s2s_get_music_room_ics() == content
+            assert await client.root_get_music_room_ics() == content
 
 
 @pytest.mark.asyncio

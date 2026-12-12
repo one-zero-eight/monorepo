@@ -205,7 +205,7 @@ async def get_personal_event_groups_ics(
 
 async def get_music_room_ics(music_room: MusicRoomClient, user_id: int | None = None) -> bytes:
     content = (
-        await music_room.s2s_get_music_room_ics() if user_id is None else await music_room.s2s_get_user_ics(user_id)
+        await music_room.root_get_music_room_ics() if user_id is None else await music_room.root_get_user_ics(user_id)
     )
     if len(content.encode("utf-8")) > MAX_SIZE:
         raise HTTPException(status_code=400, detail="File is too big")
@@ -227,7 +227,7 @@ async def get_all_events_ics(events: EventsClient, only_published: bool = True) 
     """The current Events contract exposes published events only."""
     if not only_published:
         raise HTTPException(status_code=400, detail="Events only supports published calendar exports")
-    content = await events.events_s2s_get_events_ics()
+    content = await events.events_get_events_ics()
     return content.encode("utf-8")
 
 

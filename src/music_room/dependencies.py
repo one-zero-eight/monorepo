@@ -41,7 +41,8 @@ UserOrBotDep = Annotated[Auth, Depends(Accept(User, Bot))]
 UserOrBotOrAiDep = Annotated[Auth, Depends(Accept(User, Bot, AiTools))]
 PublicOrBotDep = Annotated[Auth | None, Depends(Accept(User, Bot, NoToken()))]
 PublicOrBotOrAiDep = Annotated[Auth | None, Depends(Accept(User, Bot, AiTools, NoToken()))]
-S2SDep = Annotated[Auth, Depends(Accept(S2S))]
+UserOrS2SDep = Annotated[Auth, Depends(Accept(User, S2S))]
+PublicOrS2SDep = Annotated[Auth | None, Depends(Accept(User, S2S, NoToken()))]
 UserOrBotOrS2SDep = Annotated[Auth, Depends(Accept(User, Bot, S2S))]
 
 

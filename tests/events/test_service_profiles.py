@@ -218,7 +218,7 @@ def test_s2s_and_ai_feeds_share_published_only_projection_and_explicit_target(
     calendar = icalendar.Calendar.from_ical(machine.content)
     assert [str(event["uid"]) for event in calendar.walk("VEVENT")] == [f"event-{published}@innohassle.ru"]
     assert draft["id"] not in machine.text
-    all_events = events_client.get("/s2s/events.ics", headers=auth)
+    all_events = events_client.get("/events.ics", headers=auth)
     assert all_events.content == events_client.get("/events.ics").content
     assert events_client.get(f"/s2s/users/{OTHER_EMAIL}/events.ics", headers=auth).status_code == 200
     assert events_client.get(f"/users/integrations/schedule/{EMAIL}/events.ics", headers=auth).status_code == 404
@@ -267,7 +267,7 @@ def test_schedule_adapter_reaches_signed_feed_receiver_with_process_credential(
         async with service_client(
             caller_accounts, integration, "events", EventsClient, transport=httpx.ASGITransport(app=events_client.app)
         ) as events:
-            content = await events.events_s2s_get_events_ics()
+            content = await events.events_get_events_ics()
             assert published in content
             personal = await events.events_s2s_get_user_events_ics(EMAIL)
             assert icalendar.Calendar.from_ical(personal).walk("VEVENT") == []

@@ -16,8 +16,6 @@ def test_music_room_openapi_keeps_public_paths(music_room_client: TestClient):
         "/auth/registration",
         "/auth/is_user_exists",
         "/music-room.ics",
-        "/s2s/music-room.ics",
-        "/s2s/users/{local_user_id}/bookings.ics",
         "/users/{user_id}/bookings.ics",
         "/bookings/",
         "/bookings/{booking_id}",

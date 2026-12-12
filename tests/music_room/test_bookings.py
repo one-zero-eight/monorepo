@@ -50,7 +50,7 @@ def test_booking_schedule_calendars_and_cancellation(
     schedule = music_room_client.get("/bookings/form_schedule")
     assert schedule.status_code == 200
     assert schedule.content.startswith(bytes.fromhex("89504e470d0a1a0a"))
-    for path in ("/s2s/music-room.ics", f"/s2s/users/{registered_user['id']}/bookings.ics"):
+    for path in ("/music-room.ics", f"/users/{registered_user['id']}/bookings.ics"):
         calendar = music_room_client.get(path, headers=s2s_headers)
         assert calendar.status_code == 200
         assert len(Calendar.from_ical(calendar.content).walk("VEVENT")) == 1

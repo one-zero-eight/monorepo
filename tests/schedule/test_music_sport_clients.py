@@ -63,7 +63,7 @@ def _user() -> ViewUser:
 
 def test_music_room_public_generated_client(schedule_client: TestClient):
     with respx.mock(assert_all_called=True) as mock:
-        route = mock.get(f"{MUSIC_URL}/s2s/music-room.ics").respond(200, text=ICAL)
+        route = mock.get(f"{MUSIC_URL}/music-room.ics").respond(200, text=ICAL)
         response = schedule_client.get("/music-room.ics")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/calendar")
@@ -88,7 +88,7 @@ def test_music_room_personal_generated_client(schedule_client: TestClient, user_
         lookup = mock.get(f"{MUSIC_URL}/users/user_id", params={"email": "test-user-1@innopolis.university"}).respond(
             200, json=42
         )
-        calendar = mock.get(f"{MUSIC_URL}/s2s/users/42/bookings.ics").respond(200, text=ICAL)
+        calendar = mock.get(f"{MUSIC_URL}/users/42/bookings.ics").respond(200, text=ICAL)
         response = schedule_client.get(path, params=params, headers={} if keyed else user_headers)
     assert response.status_code == 200
     assert b"music@example.com" in response.content
@@ -110,7 +110,7 @@ def test_music_room_missing_user(schedule_client: TestClient, user_headers: dict
 )
 def test_music_room_calendar_errors(schedule_client, status, content, expected, detail):
     with respx.mock(assert_all_called=True) as mock:
-        mock.get(f"{MUSIC_URL}/s2s/music-room.ics").respond(status, text=content)
+        mock.get(f"{MUSIC_URL}/music-room.ics").respond(status, text=content)
         response = schedule_client.get("/music-room.ics")
     assert response.status_code == expected
     assert response.json()["detail"] == detail

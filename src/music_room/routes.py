@@ -3,9 +3,8 @@
 from fastapi import APIRouter, HTTPException, Response
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
-from src.auth import PublicDep, UserDep
 from src.music_room.calendars import booking_calendar
-from src.music_room.dependencies import BookingRepoDep, UserRepoDep, resolve_actor
+from src.music_room.dependencies import S2S, BookingRepoDep, PublicOrS2SDep, UserOrS2SDep, UserRepoDep, resolve_actor
 
 router = APIRouter(tags=["Root"], route_class=AutoDeriveResponsesAPIRoute)
 
@@ -21,7 +20,7 @@ router = APIRouter(tags=["Root"], route_class=AutoDeriveResponsesAPIRoute)
     response_class=Response,
     tags=["ICS"],
 )
-async def get_music_room_ics(booking_repo: BookingRepoDep, _: PublicDep) -> Response:
+async def get_music_room_ics(booking_repo: BookingRepoDep, _: PublicOrS2SDep) -> Response:
     return await booking_calendar(booking_repo)
 
 
@@ -36,8 +35,11 @@ async def get_music_room_ics(booking_repo: BookingRepoDep, _: PublicDep) -> Resp
     response_class=Response,
     tags=["Users", "ICS"],
 )
-async def get_user_ics(booking_repo: BookingRepoDep, user_id: int, auth: UserDep, user_repo: UserRepoDep) -> Response:
-    actor = await resolve_actor(auth, user_repo)
-    if user_id != actor.id:
-        raise HTTPException(403, "Not enough permissions")
+async def get_user_ics(
+    booking_repo: BookingRepoDep, user_id: int, auth: UserOrS2SDep, user_repo: UserRepoDep
+) -> Response:
+    if not S2S.matches(auth.claims):
+        actor = await resolve_actor(auth, user_repo)
+        if user_id != actor.id:
+            raise HTTPException(403, "Not enough permissions")
     return await booking_calendar(booking_repo, user_id)

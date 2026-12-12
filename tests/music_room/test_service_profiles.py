@@ -32,9 +32,9 @@ BOT_ONLY = {
     ("post", "/users/set_status"),
 }
 S2S_PATHS = {
-    "/s2s/music-room.ics",
+    "/music-room.ics",
     "/users/user_id",
-    "/s2s/users/{local_user_id}/bookings.ics",
+    "/users/{user_id}/bookings.ics",
     "/users/export",
 }
 
@@ -251,7 +251,7 @@ def test_s2s_calendars_lookup_export_targets_and_wide_caller_independence(
             == 422
         )
         assert music_room_client.get("/users/user_id", headers=auth, params={"email": "bad"}).status_code == 422
-        for path in ("/s2s/music-room.ics", f"/s2s/users/{registered_user['id']}/bookings.ics"):
+        for path in ("/music-room.ics", f"/users/{registered_user['id']}/bookings.ics"):
             response = music_room_client.get(path, headers=auth)
             assert response.status_code == 200
             assert response.headers["content-type"].startswith("text/calendar")
@@ -267,22 +267,20 @@ def test_s2s_calendars_lookup_export_targets_and_wide_caller_independence(
         with zipfile.ZipFile(io.BytesIO(document.content)) as archive:
             assert registered_user["name"].encode() in archive.read("word/document.xml")
         assert music_room_client.get("/users/", headers=auth).status_code == 403
-        assert music_room_client.get("/music-room.ics", headers=auth).status_code == 403
-        assert music_room_client.get(f"/users/{registered_user['id']}/bookings.ics", headers=auth).status_code == 403
     assert all(event["uid"] == personal_events[0]["uid"] for event in personal_events)
-    assert '"operation": "/s2s/users/{local_user_id}/bookings.ics"' in caplog.text
+    assert '"operation": "/users/{user_id}/bookings.ics"' in caplog.text
     assert '"sub": "unrelated-test-caller"' in caplog.text
     for path in S2S_PATHS:
         auth = credentials(make_service_token, "music-room/s2s", actor=ACTOR)
         assert (
             music_room_client.get(
-                path.replace("{local_user_id}", "1"), params={"email": registered_user["email"]}, headers=auth
+                path.replace("{user_id}", "1"), params={"email": registered_user["email"]}, headers=auth
             ).status_code
             == 403
         )
 
 
-def test_own_user_and_s2s_calendars_share_builder_but_service_cannot_use_user_route(
+def test_user_calendar_accepts_its_owner_or_a_service(
     music_room_client, registered_user, make_user_token, bot_user_headers, s2s_headers
 ):
     assert (
@@ -293,7 +291,7 @@ def test_own_user_and_s2s_calendars_share_builder_but_service_cannot_use_user_ro
     )
     auth = {"Authorization": f"Bearer {make_user_token(ACTOR, registered_user['email'])}"}
     normal = music_room_client.get(f"/users/{registered_user['id']}/bookings.ics", headers=auth)
-    machine = music_room_client.get(f"/s2s/users/{registered_user['id']}/bookings.ics", headers=s2s_headers)
+    machine = music_room_client.get(f"/users/{registered_user['id']}/bookings.ics", headers=s2s_headers)
     own_event = Calendar.from_ical(normal.content).walk("VEVENT")[0]
     service_event = Calendar.from_ical(machine.content).walk("VEVENT")[0]
     assert own_event["uid"] == service_event["uid"]
@@ -368,8 +366,8 @@ def test_resolved_but_unregistered_actor_cannot_read_or_mutate_a_local_profile(
 
 def test_generated_booking_client(music_room_client, registered_user, make_service_token, tmp_path, monkeypatch):
     selected = select_service_operations("music_room", music_room_client.app)
-    assert "/music-room.ics" not in selected["paths"]
-    assert "/users/{user_id}/bookings.ics" not in selected["paths"]
+    assert "/music-room.ics" in selected["paths"]
+    assert "/users/{user_id}/bookings.ics" in selected["paths"]
     write_client(
         spec=client_schema("music_room", selected),
         package_dir=tmp_path / "music_contract_client",
@@ -397,7 +395,7 @@ def test_generated_booking_client(music_room_client, registered_user, make_servi
                 http, "http://receiver", headers={"Authorization": "Bearer " + make_service_token("music-room/s2s")}
             )
             assert await machine.users_get_user_id(email=registered_user["email"]) == registered_user["id"]
-            feed = await machine.s2s_get_music_room_ics()
+            feed = await machine.root_get_music_room_ics()
             assert "BEGIN:VCALENDAR" in feed
             async with machine.stream_users_get_list_of_all_users() as export:
                 content = b"".join([chunk async for chunk in export.iter_bytes()])

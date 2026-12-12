@@ -15,6 +15,7 @@ S2S = ServiceJWT("events/s2s", act_sub="all")
 UserOrAiDep = Annotated[Auth, Depends(Accept(User, AiTools))]
 PublicOrAiDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))]
 S2SDep = Annotated[Auth, Depends(Accept(S2S))]
+PublicOrS2SDep = Annotated[Auth | None, Depends(Accept(User, S2S, NoToken()))]
 
 
 def has_role(auth: Auth, emails: list[str]) -> bool:

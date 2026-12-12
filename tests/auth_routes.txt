@@ -48,12 +48,11 @@ events DELETE /submissions/{id} UserJWT
 events GET /drafts/ UserJWT
 events GET /drafts/{id} UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
 events GET /drafts/{id}/image UserJWT, NoToken
-events GET /events.ics UserJWT, NoToken
+events GET /events.ics UserJWT, ServiceJWT(events/s2s, act_sub=all), NoToken
 events GET /events/ UserJWT, ServiceJWT(events/ai-tools, act_sub=uid), NoToken
 events GET /events/{id} UserJWT, ServiceJWT(events/ai-tools, act_sub=uid), NoToken
 events GET /events/{id}/image UserJWT, NoToken
 events GET /locales UserJWT, NoToken
-events GET /s2s/events.ics ServiceJWT(events/s2s, act_sub=all)
 events GET /s2s/users/{email}/events.ics ServiceJWT(events/s2s, act_sub=all)
 events GET /submissions/ UserJWT
 events GET /submissions/{id} UserJWT
@@ -107,9 +106,7 @@ music_room GET /auth/is_user_exists UserJWT, ServiceJWT(music-room/bot, act_sub=
 music_room GET /bookings/daily_bookings UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid), NoToken
 music_room GET /bookings/form_schedule UserJWT, ServiceJWT(music-room/bot, act_sub=uid), NoToken
 music_room GET /bookings/my_bookings UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid)
-music_room GET /music-room.ics UserJWT, NoToken
-music_room GET /s2s/music-room.ics ServiceJWT(music-room/s2s, act_sub=all)
-music_room GET /s2s/users/{local_user_id}/bookings.ics ServiceJWT(music-room/s2s, act_sub=all)
+music_room GET /music-room.ics UserJWT, ServiceJWT(music-room/s2s, act_sub=all), NoToken
 music_room GET /users/ UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
 music_room GET /users/export UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/s2s, act_sub=all)
 music_room GET /users/get_user UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
@@ -117,7 +114,7 @@ music_room GET /users/me UserJWT, ServiceJWT(music-room/bot, act_sub=uid), Servi
 music_room GET /users/me/remaining_daily_hours UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid)
 music_room GET /users/me/remaining_weekly_hours UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid)
 music_room GET /users/user_id UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/s2s, act_sub=all)
-music_room GET /users/{user_id}/bookings.ics UserJWT
+music_room GET /users/{user_id}/bookings.ics UserJWT, ServiceJWT(music-room/s2s, act_sub=all)
 music_room POST /auth/registration UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
 music_room POST /bookings/ UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid)
 music_room POST /users/is_using_music_room UserJWT, ServiceJWT(music-room/bot, act_sub=uid)

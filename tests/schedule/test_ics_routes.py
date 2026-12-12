@@ -71,7 +71,7 @@ def test_events_ics_proxies_api(schedule_client: TestClient, path: str):
     api_url = "https://events.test"
 
     with respx.mock(assert_all_called=True) as mock:
-        route = mock.get(f"{api_url}/s2s/events.ics").mock(return_value=httpx.Response(200, text=EVENT_ICS))
+        route = mock.get(f"{api_url}/events.ics").mock(return_value=httpx.Response(200, text=EVENT_ICS))
         response = schedule_client.get(path)
 
     assert route.calls[0].request.headers["authorization"] == "Bearer local-test-token"
@@ -168,7 +168,7 @@ def test_music_room_ics_proxies_api(schedule_client: TestClient):
     )
 
     with respx.mock(assert_all_called=False) as mock:
-        mock.get(f"{api_url}/s2s/music-room.ics").mock(return_value=httpx.Response(200, text=ical))
+        mock.get(f"{api_url}/music-room.ics").mock(return_value=httpx.Response(200, text=ical))
         response = schedule_client.get("/music-room.ics")
 
     assert response.status_code == 200

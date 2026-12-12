@@ -113,7 +113,7 @@ def test_events_and_assistant_use_separate_endpoints(schedule_client: TestClient
     calendar = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
     with respx.mock(assert_all_called=True) as mock:
         assistant = mock.get("https://assistant.test/s2s/event-groups/group/schedule.ics").respond(200, text=calendar)
-        events = mock.get("https://events.test/s2s/events.ics").respond(200, text=calendar)
+        events = mock.get("https://events.test/events.ics").respond(200, text=calendar)
         for index in range(2):
             assert schedule_client.get("/events.ics").content == calendar.encode()
             assert (

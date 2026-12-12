@@ -12,7 +12,14 @@ from src.auth import PublicDep
 from src.events import repo as events_repo
 from src.events.calendars import published_calendar
 from src.events.clubs_client import ClubsDep
-from src.events.dependencies import ModeratorDep, PublicOrAiDep, UserOrAiDep, event_viewer, resolve_user_roles
+from src.events.dependencies import (
+    ModeratorDep,
+    PublicOrAiDep,
+    PublicOrS2SDep,
+    UserOrAiDep,
+    event_viewer,
+    resolve_user_roles,
+)
 from src.events.images_repo import images_repo
 from src.events.mongo import EnrollmentType, Event, PublicEvent
 from src.events.schemas import EventListItem, EventOut
@@ -70,7 +77,7 @@ async def list_events(
     response_class=Response,
     responses={200: {"content": {"text/calendar": {"schema": {"type": "string"}}}}},
 )
-async def get_events_ics(_: PublicDep, *, clubs_client: ClubsDep) -> Response:
+async def get_events_ics(_: PublicOrS2SDep, *, clubs_client: ClubsDep) -> Response:
     """ICS feed of all published events (no descriptions or enrollment filtering)."""
     return Response(content=await published_calendar(clubs_client=clubs_client), media_type="text/calendar")
 
