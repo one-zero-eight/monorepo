@@ -1,14 +1,13 @@
 # yaml-language-server: $schema=settings.schema.yaml
 $schema: "./settings.schema.yaml"
-accounts:
-  # get from https://api.innohassle.ru/accounts/v0/tokens/generate-service-token?sub=monorepo-local-dev&scopes=users&scopes=sport&only_for_me=true
-  api_jwt_token: change-me
+environment: development
+# Each service has its own optional accounts: {api_url, api_key}.
+# Issue inh_svc_dev_ keys with POST /api-keys/me for local development; see README.
 maps_service: {}
 student_affairs_service: # to run student affairs service you should get omnidesk credentials
   omnidesk:
     jwt_marker: change-me-0123456789abcdef
-clubs_service:
-  api_key: change-me # service API key for service-to-service integration (e.g. Events service)
+clubs_service: {}
 board_games_service: {}
 when2meet_service: {}
 timer_service: {}
@@ -19,8 +18,7 @@ guard_service: # to run guard service you should provide a Google service accoun
 forms_service:
   links:
     signature_secret: change-me # secret used to sign and verify form payloads
-room_booking_service: # configure exchange credentials, api_key, and access_lists for local dev
-  api_key: change-me
+room_booking_service: # configure Exchange credentials/access_lists; S2S uses Accounts grants, not an API key
   exchange: # to create room booking you should provide exchange credentials from outlook account
     ews_endpoint: https://mail.innopolis.ru/EWS/Exchange.asmx
     username: change-me@innopolis.university
@@ -39,15 +37,14 @@ room_booking_service: # configure exchange credentials, api_key, and access_list
     "321": []
 schedule_service:
   db_url: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/postgres
-  schedule_assistant: # authorized with accounts.api_jwt_token (`users`; `users:<id>` sees only its owner's data)
+  schedule_assistant: # required scope: schedule-assistant/s2s
     api_url: http://127.0.0.1:8012
 schedule_assistant_service:
-  booking:
-    api_key: change-me
+  room_booking: # required scope: room-booking/s2s
+    api_url: http://127.0.0.1:8008
   moderator_emails: []
   db_url: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/schedule_assistant
 events_service:
-  api_key: change-me
   innohassle_url: https://innohassle.ru
   event_manager_emails:
     - change-me@innopolis.university
@@ -59,30 +56,30 @@ events_service:
     - en
     - ru
   clubs:
-    api_url: http://127.0.0.1:8014 # local Clubs service (host port from src/clubs/__main__.py)
-    api_key: change-me
+    api_url: http://127.0.0.1:8014 # required scope: clubs/s2s
 music_room_service:
   db_url: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/music_room
-  api_key: change-me # service API key for service-to-service integration (e.g. Schedule service)
-  bot_token: 123456789:change-me # same as music_room_bot_service.bot_token, get it from @BotFather
-  bot_webhook_url: http://127.0.0.1:8027 # Music Room bot notification webserver (port from music_room_bot_service.webserver_port)
-music_room_bot_service:
+  # Required scope: music-room-bot/s2s for reminders.
+  music_room_bot:
+    api_url: http://127.0.0.1:8027 # Music Room bot notification webserver (port from music_room_bot_service.webserver_port)
+music_room_bot_service: # required scope: music-room/bot + music-room/s2s
   bot_token: 123456789:change-me # get it from @BotFather
-  api_url: http://127.0.0.1:8026 # local Music Room API (host port from src/music_room/__main__.py)
+  music_room:
+    api_url: http://127.0.0.1:8026 # local Music Room API (host port from src/music_room/__main__.py)
   # mongo.uri defaults to the shared MongoDB connection; configure it for an external database.
   fsm_database_name: music_room_bot
   fsm_collection_name: aiogram_fsm # import existing Redis sessions before starting the bot; see DATABASE.md
   users: [] # Telegram IDs of receptionists for the weekly list of users
   notification_time: "09:00:00" # UTC time of the weekly receptionist notification
-printers_service:
-  bot_token: 987654321:change-me # same as printers_bot_service.bot_token, get it from @BotFather
+printers_service: # actors arrive in the signed JWT; no Accounts lookup grant needed
   # mongo.uri must include the existing API database name during cutover.
   # For the optional Compose equipment profile:
   # cups_server: printers-cups
   # unoserver_server: printers-unoserver
   printers_list: []
   scanners_list: []
-printers_bot_service:
+printers_bot_service: # required scope: printers/bot
   bot_token: 987654321:change-me # get it from @BotFather
   # mongo.uri, fsm_database_name (db) and fsm_collection_name (aiogram_fsm) must match the old bot.
-  api_url: http://127.0.0.1:8028 # local Printers API (host port from src/printers/__main__.py)
+  printers:
+    api_url: http://127.0.0.1:8028 # local Printers API (host port from src/printers/__main__.py)

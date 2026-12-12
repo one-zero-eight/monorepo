@@ -2,17 +2,13 @@ import datetime as dtm
 
 from pydantic import Field, SecretStr
 
-from src.common_config import Environment, MongoDatabaseSettings
-from src.common_pydantic import BaseSchema
+from src.common_config import MongoDatabaseSettings, NeighborSettings, ServiceSettingsBase
 
 
-class MusicRoomBotSettings(BaseSchema):
-    environment: Environment = Environment.DEVELOPMENT
-    "App environment flag"
+class MusicRoomBotSettings(ServiceSettingsBase):
     bot_token: SecretStr
     "Bot token from @BotFather"
-    api_url: str = "http://127.0.0.1:8026"
-    "URL of the Music Room API"
+    music_room: NeighborSettings = Field(default_factory=NeighborSettings)
     webserver_port: int = 8027
     "Port of the notification webserver called by the Music Room API"
     support_contact: str = "@example"

@@ -24,7 +24,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from fastapi_swagger import patch_fastapi
 from prometheus_fastapi_instrumentator import Instrumentator
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.logging_ import logger
@@ -78,8 +78,10 @@ def tune_fastapi(
     if use_custom_exception_handlers:
         register_exception_handlers(app)
 
+    from src.auth.openapi import configure_service_openapi
     from src.config_root_schema import load_root_settings
 
+    configure_service_openapi(app, production=load_root_settings().environment == "production")
     metrics_settings = load_root_settings().metrics
     if metrics_settings is None:
         return
@@ -101,12 +103,9 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     Log validation errors and return human-readable error message.
     Based on https://github.com/dantetemplar/fastapi-how-to-log#exceptions
     """
-    as_validation_error = ValidationError.from_exception_data(
-        str(request.url.path),
-        line_errors=exc.errors(),  # type: ignore
-    )
-    error_str = str(as_validation_error)
-    request.app.state.logger.warning(error_str, exc_info=False)
+    # FastAPI strips exception objects from error contexts (e.g. EmailStr).
+    # Reconstructing a Pydantic error can then fail instead of returning 422.
+    request.app.state.logger.warning(str(exc), exc_info=False)
     return await request_validation_exception_handler(request, exc)
 
 

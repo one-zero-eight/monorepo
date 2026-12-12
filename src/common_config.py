@@ -14,11 +14,30 @@ class Environment(StrEnum):
     PRODUCTION = "production"
 
 
+def default_api_url(aud: str, environment: Environment) -> str:
+    gateway = "http://gateway:8080" if environment == Environment.PRODUCTION else "https://api.innohassle.ru"
+    return f"{gateway}/{aud}/v0"
+
+
+class ApiSettings(BaseSchema):
+    api_url: str = Field(default_factory=str, min_length=1)
+    "Defaults to the gateway URL for this service in the root environment"
+
+
+class AccountsSettings(ApiSettings):
+    api_key: SecretStr | None = None
+
+
+class NeighborSettings(ApiSettings):
+    local_token: SecretStr | None = None
+    "Internal JWT for a local service in development"
+
+
 class ServiceSettingsBase(BaseSchema):
     """Common application settings for all services."""
 
-    environment: Environment = Environment.DEVELOPMENT
-    "App environment flag"
+    accounts: AccountsSettings = Field(default_factory=AccountsSettings)
+    "This service’s own Accounts credential; never shared across services"
     app_root_path: str = ""
     'Prefix for the API path (e.g. "/api/v0")'
     cors_allow_origin_regex: str = ".*"

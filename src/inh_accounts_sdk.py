@@ -1,35 +1,63 @@
-# This file should be synced with:
-# https://github.com/one-zero-eight/accounts/blob/main/inh_accounts_sdk.py
-# Keep inh_accounts_jwks.json in sync with accounts/.well-known/jwks.json (public keys only).
+"""Accounts API and internal token verification."""
 
 import asyncio
 import base64
 import datetime as dtm
+import hmac
 import json
 import logging
+import os
+import tempfile
 import time as tm
 from collections import OrderedDict
-from logging import Logger
 from pathlib import Path
 from threading import Lock
-from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from joserfc import jwt
 from joserfc.errors import JoseError
-from joserfc.jwk import RSAKey
+from joserfc.jwk import KeySet, KeySetSerialization, OKPKey
 from joserfc.jwt import JWTClaimsRegistry
 from pydantic import BaseModel, SecretStr
 
-_TOKEN_EXPIRY_WARN_DAYS = 14
+from src.auth.claims import Claims, UserClaims, parse_claims
+
 _USER_CACHE_TTL_SECONDS = 300
 _USER_CACHE_MAXSIZE = 1024
-_FALLBACK_JWKS_PATH = Path(__file__).resolve().with_name("inh_accounts_jwks.json")
+_DEV_JWKS_PATH = Path(__file__).with_name("inh_accounts_dev_jwks.json")
 
 
-def _load_committed_jwks() -> dict[str, Any]:
-    with open(_FALLBACK_JWKS_PATH, encoding="utf-8") as f:
-        return json.load(f)
+def _peek(token: str, part: int) -> dict:
+    value = token.split(".")[part]
+    result = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
+    if not isinstance(result, dict):
+        raise TypeError("Invalid JWT object")
+    return result
+
+
+def user_claims(
+    *,
+    uid: str,
+    email: str = "",
+    name: str | None = None,
+    telegram_id: int | None = None,
+    telegram_username: str | None = None,
+    roles: list[str] | None = None,
+) -> dict:
+    return {
+        "sub": uid,
+        "uid": uid,
+        "email": email,
+        "name": name,
+        "telegram_id": telegram_id,
+        "telegram_username": telegram_username,
+        "roles": roles or [],
+    }
+
+
+def service_claims(*, sub: str, scope: str, act_sub: str, **actor) -> dict:
+    return {"sub": sub, "scope": scope, "act_sub": act_sub, **actor}
 
 
 class TelegramInfo(BaseModel):
@@ -56,113 +84,72 @@ class UserSchema(BaseModel):
     telegram_info: TelegramInfo | None = None
     innohassle_admin: bool = False
 
-
-class UserTokenData(BaseModel):
-    innohassle_id: str
-    "InNoHassle Accounts ID"
-    email: str
-    "Innopolis email (@innopolis.university or @innopolis.ru)"
-    telegram_id: int | None = None
-    "User's Telegram ID connected to InNoHassle Accounts"
-
-
-class RoomTvTokenData(BaseModel):
-    room_id: str
-    "Room ID in Room Booking service"
-
-
-def _peek_jwt_claims(token: str) -> dict[str, Any] | None:
-    """Read JWT payload without verifying signature (for local expiry checks)."""
-    try:
-        parts = token.split(".")
-        if len(parts) != 3:
-            return None
-        payload_b64 = parts[1] + "=" * (-len(parts[1]) % 4)
-        return json.loads(base64.urlsafe_b64decode(payload_b64))
-    except ValueError, json.JSONDecodeError:
-        return None
+    def user_claims(self) -> UserClaims:
+        info, telegram = self.innopolis_info, self.telegram_info
+        return UserClaims(
+            uid=self.id,
+            email=info.email,
+            name=info.name,
+            telegram_id=telegram.id if telegram else None,
+            telegram_username=telegram.username if telegram else None,
+            roles=[
+                role
+                for role, enabled in (
+                    ("innohassle_admin", self.innohassle_admin),
+                    ("staff", info.is_staff),
+                    ("student", info.is_student),
+                    ("college", info.is_college),
+                )
+                if enabled
+            ],
+        )
 
 
 class InNoHassleAccounts:
-    api_url: str
-    api_jwt_token: str | SecretStr | None
-    mock: bool
-    PUBLIC_KID = "public"
-    key_set: dict[str, Any] | None = None
-    _http: httpx.AsyncClient | None = None
-
     def __init__(
         self,
+        *,
+        service_name: str,
+        environment: str,
         api_url: str = "https://api.innohassle.ru/accounts/v0",
-        api_jwt_token: str | SecretStr | None = None,
-        mock: bool = False,
-        logger: Logger | None = None,
+        api_key: str | SecretStr | None = None,
+        local_signing_key: str | SecretStr | None = None,
+        logger: logging.Logger | None = None,
     ):
-        self.api_url = api_url
-        self.api_jwt_token = api_jwt_token
-        self.mock = mock
+        if environment not in {"production", "development", "testing"}:
+            raise ValueError("Unknown environment")
+        if environment == "production" and local_signing_key is not None:
+            raise ValueError("Local signing keys are forbidden in production")
+        self.service_name = service_name
+        self.environment = environment
+        self.api_url = api_url.rstrip("/")
+        self.api_key = api_key
+        self.logger = logger or logging.getLogger(__name__)
+        self.key_set: KeySetSerialization | None = None
+        value = local_signing_key.get_secret_value() if isinstance(local_signing_key, SecretStr) else local_signing_key
+        self.local_key = OKPKey.import_key(value).as_dict(private=False, kid="local") if value else None
+        self._http: httpx.AsyncClient | None = None
+        self._last_key_refresh = float("-inf")
+        self._refresh_lock = asyncio.Lock()
         self._user_cache: OrderedDict[str, tuple[float, UserSchema]] = OrderedDict()
         self._user_cache_lock = Lock()
         self._pending_user_requests: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Task[UserSchema | None]] = {}
-        if logger is None:
-            logger = logging.getLogger(__name__)
-        self.logger = logger
-        if self.api_jwt_token is None:
-            self.logger.warning(
-                "InNoHassle Accounts API JWT token is not set, you will not be able to call service endpoints that require authorization"
-            )
-        else:
-            self._warn_if_api_jwt_expiring_soon()
 
-    def _api_jwt_token_value(self) -> str | None:
-        if self.api_jwt_token is None:
-            return None
-        if isinstance(self.api_jwt_token, SecretStr):
-            return self.api_jwt_token.get_secret_value()
-        return self.api_jwt_token
-
-    def _warn_if_api_jwt_expiring_soon(self) -> None:
-        token = self._api_jwt_token_value()
-        if not token:
-            return
-        claims = _peek_jwt_claims(token)
-        if claims is None:
-            return
-        exp = claims.get("exp")
-        if exp is None:
-            return
-        try:
-            expires_at = dtm.datetime.fromtimestamp(exp, tz=dtm.UTC)
-        except TypeError, OSError, ValueError:
-            return
-        remaining = expires_at - dtm.datetime.now(dtm.UTC)
-        if remaining <= dtm.timedelta(days=_TOKEN_EXPIRY_WARN_DAYS):
-            if remaining.total_seconds() <= 0:
-                self.logger.warning(
-                    "InNoHassle Accounts API JWT token has already expired at %s. "
-                    "Regenerate via /tokens/generate-service-token",
-                    expires_at.isoformat(),
-                )
-            else:
-                self.logger.warning(
-                    "InNoHassle Accounts API JWT token expires in %s days (at %s). "
-                    "Regenerate via /tokens/generate-service-token",
-                    remaining.days,
-                    expires_at.isoformat(),
-                )
+    def api_key_value(self) -> str | None:
+        return self.api_key.get_secret_value() if isinstance(self.api_key, SecretStr) else self.api_key
 
     def _ensure_http_client(self) -> httpx.AsyncClient:
         if self._http is None:
-            headers: dict[str, str] = {}
-            token = self._api_jwt_token_value()
-            if token is not None:
-                headers["Authorization"] = f"Bearer {token}"
-            self._http = httpx.AsyncClient(base_url=self.api_url, headers=headers)
+            key = self.api_key_value()
+            self._http = httpx.AsyncClient(
+                base_url=self.api_url, headers={"Authorization": f"Bearer {key}"} if key else {}, timeout=8
+            )
         return self._http
 
     async def aclose(self) -> None:
-        loop = asyncio.get_running_loop()
-        pending = [task for (task_loop, _), task in list(self._pending_user_requests.items()) if task_loop is loop]
+        pending = [
+            task for (loop, _), task in list(self._pending_user_requests.items()) if loop is asyncio.get_running_loop()
+        ]
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
@@ -172,106 +159,100 @@ class InNoHassleAccounts:
             await self._http.aclose()
             self._http = None
 
-    async def update_key_set(self):
-        if self.mock:
-            self.key_set = {"keys": []}
-            self.logger.warning("InNoHassle Accounts mock mode: JWKS fetch skipped")
-            return
-        self.logger.info("Updating key set for InNoHassle Accounts...")
-        try:
-            self.key_set = await self.get_key_set()
-            self.logger.info("Key set updated successfully")
-        except httpx.HTTPError, json.JSONDecodeError, ValueError:
-            self.logger.warning(
-                "Failed to fetch JWKS from %s; using committed fallback %s",
-                f"{self.api_url}/.well-known/jwks.json",
-                _FALLBACK_JWKS_PATH,
-                exc_info=True,
-            )
-            self.key_set = _load_committed_jwks()
-
-    def get_public_key(self) -> RSAKey:
-        if self.key_set is None:
-            raise RuntimeError("Key set should be initialized by `update_key_set`")
-        key_data = next((key for key in self.key_set.get("keys", []) if key.get("kid") == self.PUBLIC_KID), None)
-        if key_data is None:
-            raise RuntimeError(f"Public key with kid={self.PUBLIC_KID!r} is missing in JWKS")
-        return RSAKey.import_key(key_data)
-
-    async def get_key_set(self) -> dict[str, Any]:
-        client = self._ensure_http_client()
-        response = await client.get("/.well-known/jwks.json")
+    async def get_key_set(self) -> KeySetSerialization:
+        filename = "internal-jwks.json" if self.environment == "production" else "dev-jwks.json"
+        response = await self._ensure_http_client().get(f"/.well-known/{filename}")
         response.raise_for_status()
-        return response.json()
+        result: KeySetSerialization = response.json()
+        KeySet.import_key_set(result)
+        return result
 
-    def decode_user_token(self, token: str) -> UserTokenData | None:
-        """
-        Decode generated by InnoHassle Accounts user JWT token and return user data.
-        If token is invalid, return None.
-        """
-        if self.mock:
-            raw = token.strip()
-            if raw.startswith("{"):
-                try:
-                    return UserTokenData.model_validate_json(raw)
-                except Exception:
-                    self.logger.warning("Invalid mock Bearer JSON for UserTokenData", exc_info=True)
-                    return None
-            return None
-        try:
-            payload = self._get_jwt_claims(token)
-            innohassle_id: str | None = payload.get("uid")
-            email: str | None = payload.get("email")
-            telegram_id: int | None = payload.get("telegram_id")
-            if innohassle_id is None or email is None:
-                raise JoseError("Missing required claims: uid/email")
-            return UserTokenData(
-                innohassle_id=innohassle_id,
-                email=email,
-                telegram_id=telegram_id,
-            )
-        except JoseError:
-            self.logger.warning("Invalid token", exc_info=True)
-            return None
+    async def update_key_set(self) -> None:
+        # Only the official Accounts may use the committed development trust root.
+        if (
+            self.environment != "production"
+            and urlparse(self.api_url).hostname in {"api.innohassle.ru", "p.inh.tatar"}
+            and _DEV_JWKS_PATH.exists()
+        ):
+            self.key_set = json.loads(await asyncio.to_thread(_DEV_JWKS_PATH.read_text))
+        elif self.environment == "production" or not self.local_key:
+            self.key_set = await self.get_key_set()
+        if self.key_set is not None:
+            KeySet.import_key_set(self.key_set)
 
-    def decode_room_tv_token(self, token: str) -> RoomTvTokenData | None:
-        """
-        Decode generated by InnoHassle Accounts Room TV JWT token and return room id.
-        If token is invalid, return None.
-        """
-        if self.mock:
-            raw = token.strip()
-            if raw.startswith("{"):
-                try:
-                    return RoomTvTokenData.model_validate_json(raw)
-                except Exception:
-                    self.logger.warning("Invalid mock Bearer JSON for RoomTvTokenData", exc_info=True)
-                    return None
-            return None
+    async def verify(self, token: str) -> Claims | None:
         try:
-            payload = self._get_jwt_claims(token)
-            if payload.get("aud") != "room-booking":
-                self.logger.warning("Provided Room TV token has incorrect 'aud'")
+            header = _peek(token, 0)
+            kid = header.get("kid")
+            if header.get("alg") != "Ed25519" or not isinstance(kid, str) or not kid:
                 return None
-            room_id: str | None = payload.get("room_id")
-            if room_id is None:
-                raise JoseError("Missing required claims: room_id")
-            return RoomTvTokenData(room_id=room_id)
-        except JoseError:
-            self.logger.warning("Invalid token", exc_info=True)
+            keys: KeySetSerialization | None
+            if kid == "local" and self.local_key:
+                keys = {"keys": [self.local_key]}
+                issuer = "innohassle-internal-local"
+            else:
+                issuer = "innohassle-internal" if self.environment == "production" else "innohassle-internal-dev"
+                if not any(k.get("kid") == kid for k in (self.key_set or {}).get("keys", [])):
+                    async with self._refresh_lock:
+                        if tm.monotonic() - self._last_key_refresh >= 5:
+                            self._last_key_refresh = tm.monotonic()
+                            self.key_set = await self.get_key_set()
+                keys = self.key_set
+            if keys is None:
+                return None
+            payload = jwt.decode(token, KeySet.import_key_set(keys), algorithms=["Ed25519"]).claims
+            JWTClaimsRegistry(
+                iss={"essential": True, "value": issuer},
+                aud={"essential": True, "value": self.service_name},
+                exp={"essential": True},
+                iat={"essential": True},
+            ).validate(payload)
+            if payload["aud"] != self.service_name:
+                return None
+            return parse_claims(payload, self.service_name)
+        except (ValueError, TypeError, IndexError, KeyError, httpx.HTTPError, JoseError):
+            self.logger.warning("Invalid Accounts credential or unavailable verification keys")
             return None
 
     def get_authorized_client(self) -> httpx.AsyncClient:
-        if self._api_jwt_token_value() is None:
-            raise ValueError("API JWT token is not set")
+        if not self.api_key_value():
+            raise ValueError("Accounts API key is not configured")
         return self._ensure_http_client()
 
-    def _get_jwt_claims(self, token: str) -> dict[str, Any]:
-        pub_key = self.get_public_key()
-        payload = jwt.decode(token, pub_key)
-        claims = payload.claims
-        JWTClaimsRegistry().validate(claims)
-        return claims
+    async def dev_internal_token(self, audience: str) -> str:
+        if self.environment == "production":
+            raise ValueError("Development tokens are disabled in production")
+        # Cache by Accounts, audience and an opaque keyed fingerprint; never put the API key in a path.
+        key = self.api_key_value()
+        if not key:
+            raise ValueError("A development API key or an explicit local_token is required")
+        # Domain-separated HMAC with the random API key creates a cache identifier, not a password verifier.
+        cache_id = hmac.digest(key.encode(), f"inh-dev-cache|{self.api_url}|{audience}".encode(), "sha256").hex()
+        path = Path.home() / ".cache" / "innohassle" / (cache_id + ".jwt")
+
+        def read_cached():
+            return path.read_text() if path.exists() else None
+
+        cached = await asyncio.to_thread(read_cached)
+        if cached and _peek(cached, 1).get("exp", 0) > tm.time() + 60:
+            return cached
+        response = await self.get_authorized_client().post("/dev/internal-token", params={"aud": audience})
+        response.raise_for_status()
+        token = response.json()["access_token"]
+
+        def write_cached():
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+                temporary_path = Path(stream.name)
+                try:
+                    stream.write(token)
+                    stream.close()
+                    os.replace(temporary_path, path)
+                finally:
+                    temporary_path.unlink(missing_ok=True)
+
+        await asyncio.to_thread(write_cached)
+        return token
 
     def _user_cache_time(self) -> float:
         return tm.monotonic()
@@ -336,14 +317,7 @@ class InNoHassleAccounts:
         email: str | None = None,
         telegram_id: int | None = None,
     ) -> UserSchema | None:
-        """
-        Get user by one of the provided identifiers, in ID/email/Telegram priority order.
-
-        Successful lookups are cached for 300 seconds per SDK instance (up to 1024 lookup URLs).
-        All callers, including permission checks, use this cache: profile, role and Telegram-link changes
-        may take up to five minutes to become visible. Hits do not extend the TTL. Errors and 404s are not cached.
-        Concurrent lookups of the same URL share one request; callers receive independent model copies.
-        """
+        """Look up another user by ID, email or Telegram ID. Cache successful results for five minutes."""
         client = self.get_authorized_client()
         urls = []
         if innohassle_id:
@@ -372,21 +346,3 @@ class InNoHassleAccounts:
         response = await client.get("/tokens/generate-sport-token", params={"innohassle_id": innohassle_id})
         response.raise_for_status()
         return response.json()["access_token"]
-
-
-# Project specific code follows
-import src.logging_  # noqa: E402
-from src.config_root_schema import load_root_settings  # noqa: E402
-
-root_settings = load_root_settings()
-
-if root_settings.accounts:
-    inh_accounts: InNoHassleAccounts = InNoHassleAccounts(
-        api_url=root_settings.accounts.api_url,
-        api_jwt_token=root_settings.accounts.api_jwt_token,
-        mock=root_settings.accounts.mock,
-        logger=src.logging_.logger,
-    )
-else:
-    raise ImportError("InNoHassle Accounts is not configured in ./settings.yaml")  # pragma: no cover
-# ^

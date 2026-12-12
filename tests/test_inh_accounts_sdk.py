@@ -1,207 +1,300 @@
+"""Environment/audience isolation, key rotation, credential kinds and local caller selection."""
+
+import asyncio
 import base64
 import datetime as dtm
 import json
-import logging
-from pathlib import Path
-from unittest.mock import Mock
 
 import httpx
 import pytest
 import respx
+from joserfc import jwt
+from joserfc.jwk import OKPKey
+from pydantic import SecretStr
 
+from src.auth import ServiceClaims, UserClaims
+from src.auth.neighbors import NeighborAuth
+from src.common_config import NeighborSettings
 from src.inh_accounts_sdk import InNoHassleAccounts
+from src.logging_ import logger
 
-_TEST_API_JWT = "token"
-_INH_ACCOUNTS_JWKS_FALLBACK_PATH = Path(__file__).resolve().parents[1] / "src" / "inh_accounts_jwks.json"
-
-
-def _make_unsigned_jwt(*, exp: int | None) -> str:
-    def b64(data: dict) -> str:
-        return base64.urlsafe_b64encode(json.dumps(data).encode()).rstrip(b"=").decode()
-
-    payload: dict = {"sub": "test"}
-    if exp is not None:
-        payload["exp"] = exp
-    return f"{b64({'alg': 'none'})}.{b64(payload)}.sig"
+UID = "507f1f77bcf86cd799439011"
 
 
-def test_init_logs_warning_when_token_missing(caplog):
-    logger = Mock(spec=logging.Logger)
-    InNoHassleAccounts(api_url="https://example.test", api_jwt_token=None, logger=logger)
-    logger.warning.assert_called_once()
-
-
-def test_init_uses_default_logger_when_not_provided(monkeypatch):
-    logger = Mock(spec=logging.Logger)
-    with monkeypatch.context() as m:
-        m.setattr(logging, "getLogger", lambda _name=None: logger)
-        InNoHassleAccounts(api_url="https://example.test", api_jwt_token=None, logger=None)
-        logger.warning.assert_called_once()
-
-
-def test_init_warns_when_token_expires_within_14_days():
-    logger = Mock(spec=logging.Logger)
-    exp = int((dtm.datetime.now(dtm.UTC) + dtm.timedelta(days=7)).timestamp())
-    InNoHassleAccounts(
-        api_url="https://example.test",
-        api_jwt_token=_make_unsigned_jwt(exp=exp),
+@pytest.fixture
+def accounts(internal_signing_key):
+    sdk = InNoHassleAccounts(
+        service_name="clubs",
         logger=logger,
+        environment="development",
+        api_url="https://sdk.test/accounts/v0",
     )
-    assert logger.warning.call_count == 1
-    msg = logger.warning.call_args.args[0]
-    assert "expires in" in msg
-    assert "generate-service-token" in msg
-
-
-def test_init_warns_when_token_already_expired():
-    logger = Mock(spec=logging.Logger)
-    exp = int((dtm.datetime.now(dtm.UTC) - dtm.timedelta(days=1)).timestamp())
-    InNoHassleAccounts(
-        api_url="https://example.test",
-        api_jwt_token=_make_unsigned_jwt(exp=exp),
-        logger=logger,
-    )
-    assert logger.warning.call_count == 1
-    assert "already expired" in logger.warning.call_args.args[0]
-
-
-def test_init_does_not_warn_when_token_far_from_expiry():
-    logger = Mock(spec=logging.Logger)
-    exp = int((dtm.datetime.now(dtm.UTC) + dtm.timedelta(days=60)).timestamp())
-    InNoHassleAccounts(
-        api_url="https://example.test",
-        api_jwt_token=_make_unsigned_jwt(exp=exp),
-        logger=logger,
-    )
-    logger.warning.assert_not_called()
-
-
-def test_get_public_key_raises_when_keyset_not_initialized():
-    accounts = InNoHassleAccounts(api_url="https://example.test", api_jwt_token=_TEST_API_JWT)
-    accounts.key_set = None
-    with pytest.raises(RuntimeError, match="initialized by `update_key_set`"):
-        accounts.get_public_key()
-
-
-def test_get_public_key_raises_when_public_kid_missing():
-    accounts = InNoHassleAccounts(api_url="https://example.test", api_jwt_token=_TEST_API_JWT)
-    accounts.key_set = {"keys": [{"kid": "other"}]}
-    with pytest.raises(RuntimeError, match="Public key with kid='public' is missing"):
-        accounts.get_public_key()
-
-
-def test_decode_user_token_returns_none_when_required_claims_missing(monkeypatch):
-    accounts = InNoHassleAccounts(api_url="https://example.test", api_jwt_token=_TEST_API_JWT)
-    monkeypatch.setattr(accounts, "_get_jwt_claims", lambda _token: {"uid": "u-only"})
-    assert accounts.decode_user_token("token") is None
-
-
-def test_decode_user_token_mock_mode_accepts_json_user_token_data():
-    accounts = InNoHassleAccounts(api_url="https://example.test", api_jwt_token=_TEST_API_JWT, mock=True)
-    raw = '{"innohassle_id":"u1","email":"u1@innopolis.university","telegram_id":99}'
-    data = accounts.decode_user_token(raw)
-    assert data is not None
-    assert data.innohassle_id == "u1"
-    assert data.email == "u1@innopolis.university"
-    assert data.telegram_id == 99
-
-
-def test_decode_user_token_mock_mode_returns_none_when_json_invalid():
-    accounts = InNoHassleAccounts(api_url="https://example.test", api_jwt_token=_TEST_API_JWT, mock=True)
-    assert accounts.decode_user_token('{"innohassle_id":"only"}') is None
+    sdk.key_set = {"keys": [internal_signing_key.as_dict(private=False)]}
+    return sdk
 
 
 @pytest.mark.asyncio
-async def test_update_key_set_skipped_when_mock():
-    accounts = InNoHassleAccounts(api_url="https://unreachable.invalid", api_jwt_token=None, mock=True)
-    await accounts.update_key_set()
-    assert accounts.key_set == {"keys": []}
+async def test_user_and_service_contexts_use_uid_or_act_sub_not_subject(accounts, make_internal_token):
+    user = await accounts.verify(make_internal_token("clubs", uid=UID, name="Self", roles=["student"]))
+    assert isinstance(user, UserClaims) and user.uid == UID and user.roles == ["student"]
+    token = make_internal_token(
+        "clubs", scope="clubs/ai-tools", act_sub=UID, sub="arbitrary-label", email="self@innopolis.university"
+    )
+    service = await accounts.verify(token)
+    assert isinstance(service, ServiceClaims) and service.sub == "arbitrary-label"
+    assert service.actor is not None and service.actor.uid == UID
+
+
+@pytest.mark.parametrize("aud", ["events", ["clubs", "events"], None])
+@pytest.mark.asyncio
+async def test_other_or_multiple_audiences_rejected(accounts, make_internal_token, aud):
+    assert await accounts.verify(make_internal_token(aud, uid=UID)) is None
+
+
+@pytest.mark.parametrize("issuer", ["innohassle-internal", "innohassle-internal-local", "unknown", None])
+@pytest.mark.asyncio
+async def test_development_cannot_accept_production_or_unconfigured_local_issuer(accounts, make_internal_token, issuer):
+    assert await accounts.verify(make_internal_token("clubs", uid=UID, issuer=issuer)) is None
 
 
 @pytest.mark.asyncio
-async def test_update_key_set_uses_committed_fallback_when_fetch_fails():
-    accounts = InNoHassleAccounts(api_url="https://example.test", api_jwt_token=_TEST_API_JWT)
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get("https://example.test/.well-known/jwks.json").mock(side_effect=httpx.ConnectError("offline"))
-        await accounts.update_key_set()
-    assert accounts.key_set == json.loads(_INH_ACCOUNTS_JWKS_FALLBACK_PATH.read_text(encoding="utf-8"))
+async def test_production_cannot_accept_development_even_with_same_verification_key(
+    internal_signing_key, make_internal_token
+):
+    sdk = InNoHassleAccounts(service_name="clubs", environment="production", logger=logger)
+    sdk.key_set = {"keys": [internal_signing_key.as_dict(private=False)]}
+    assert await sdk.verify(make_internal_token("clubs", uid=UID)) is None
+    assert await sdk.verify(make_internal_token("clubs", uid=UID, issuer="innohassle-internal")) is not None
+
+
+@pytest.mark.parametrize("act_sub", [None, "", "not-an-id", "507F1F77BCF86CD799439011", 12])
+@pytest.mark.asyncio
+async def test_service_requires_all_or_canonical_actor(accounts, make_internal_token, act_sub):
+    assert await accounts.verify(make_internal_token("clubs", scope="clubs/s2s", act_sub=act_sub)) is None
+
+
+@pytest.mark.asyncio
+async def test_signature_expiration_and_foreign_scopes_rejected(accounts, make_internal_token):
+    assert await accounts.verify(make_internal_token("clubs", uid=UID, expires_in_seconds=-1)) is None
+    other = OKPKey.generate_key("Ed25519", {"kid": "test-internal"})
+    assert await accounts.verify(make_internal_token("clubs", uid=UID, key=other)) is None
+    assert await accounts.verify(make_internal_token("clubs", scope="events/s2s", act_sub="all")) is None
+    assert await accounts.verify(make_internal_token("clubs", scope="clubs/s2s", act_sub="all", sub=UID)) is None
+    assert await accounts.verify('{"innohassle_id":"developer","email":"self@example.com"}') is None
+
+
+@pytest.mark.asyncio
+async def test_missing_required_signed_claims_are_rejected(accounts, internal_signing_key):
+    now = int(dtm.datetime.now(dtm.UTC).timestamp())
+    base = {
+        "sub": "caller",
+        "scope": "clubs/s2s",
+        "act_sub": "all",
+        "iss": "innohassle-internal-dev",
+        "aud": "clubs",
+        "iat": now,
+        "exp": now + 3600,
+    }
+    for name in ("iss", "aud", "iat", "exp", "act_sub"):
+        token = jwt.encode(
+            {"alg": "Ed25519", "kid": internal_signing_key.kid},
+            {k: v for k, v in base.items() if k != name},
+            internal_signing_key,
+            algorithms=["Ed25519"],
+        )
+        assert await accounts.verify(token) is None
+
+
+@pytest.mark.asyncio
+async def test_unknown_kid_refreshes_jwks_before_accepting_rotation(accounts, make_internal_token):
+    new = OKPKey.generate_key("Ed25519", {"kid": "rotated"})
+    token = make_internal_token("clubs", uid=UID, key=new)
+    with respx.mock(assert_all_mocked=True, assert_all_called=True) as boundary:
+        route = boundary.get(accounts.api_url + "/.well-known/dev-jwks.json").respond(
+            200, json={"keys": [new.as_dict(private=False)]}
+        )
+        assert isinstance(await accounts.verify(token), UserClaims)
+        assert isinstance(await accounts.verify(token), UserClaims)
+        assert route.call_count == 1
     await accounts.aclose()
 
 
 @pytest.mark.asyncio
-async def test_update_key_set_prefers_live_jwks_over_fallback():
-    live = {"keys": [{"kid": "public", "kty": "RSA", "n": "live", "e": "AQAB"}]}
-    accounts = InNoHassleAccounts(api_url="https://example.test", api_jwt_token=_TEST_API_JWT)
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get("https://example.test/.well-known/jwks.json").mock(return_value=httpx.Response(200, json=live))
-        await accounts.update_key_set()
-    assert accounts.key_set == live
-    await accounts.aclose()
-
-
-def test_get_authorized_client_raises_without_api_token():
-    accounts = InNoHassleAccounts(api_url="https://example.test", api_jwt_token=None)
-    with pytest.raises(ValueError, match="API JWT token is not set"):
-        accounts.get_authorized_client()
-
-
-@pytest.mark.asyncio
-async def test_http_client_is_reused_across_requests():
-    accounts = InNoHassleAccounts(api_url="https://example.test", api_jwt_token=_TEST_API_JWT)
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get("https://example.test/users/by-id/u-1").mock(
-            return_value=httpx.Response(404, json={"detail": "Not found"})
-        )
-        respx_mock.get("https://example.test/users/by-id/u-2").mock(
-            return_value=httpx.Response(404, json={"detail": "Not found"})
-        )
-        client_before = accounts.get_authorized_client()
-        await accounts.get_user(innohassle_id="u-1")
-        await accounts.get_user(innohassle_id="u-2")
-        assert accounts.get_authorized_client() is client_before
+async def test_unknown_kid_is_rejected_if_accounts_unavailable(accounts, make_internal_token):
+    new = OKPKey.generate_key("Ed25519", {"kid": "rotated"})
+    with respx.mock(assert_all_mocked=True) as boundary:
+        boundary.get(accounts.api_url + "/.well-known/dev-jwks.json").respond(503)
+        assert await accounts.verify(make_internal_token("clubs", uid=UID, key=new)) is None
     await accounts.aclose()
 
 
 @pytest.mark.asyncio
-async def test_get_user_can_fetch_by_telegram_id():
-    accounts = InNoHassleAccounts(api_url="https://example.test", api_jwt_token=_TEST_API_JWT)
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get("https://example.test/users/by-telegram-id/1001").mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "id": "u-1",
-                    "innopolis_info": {
-                        "email": "u1@innopolis.university",
-                        "name": "U One",
-                        "is_student": True,
-                        "is_staff": False,
-                        "is_college": False,
-                        "updated_at": "2026-01-01T00:00:00+00:00",
-                    },
-                    "telegram_info": {
-                        "id": 1001,
-                        "first_name": "U",
-                        "last_name": "One",
-                        "username": "uone",
-                        "updated_at": "2026-01-01T00:00:00+00:00",
-                    },
-                    "innohassle_admin": False,
-                },
-            )
-        )
-        user = await accounts.get_user(telegram_id=1001)
-    assert user is not None
-    assert user.id == "u-1"
+async def test_rs256_is_never_accepted(accounts, jwt_keypair):
+    token = jwt.encode(
+        {"alg": "RS256", "kid": "public"}, {"uid": UID, "sub": UID, "email": "me@example.com"}, jwt_keypair[0]
+    )
+    assert await accounts.verify(token) is None
 
 
 @pytest.mark.asyncio
-async def test_get_user_raises_on_non_404_http_error():
-    accounts = InNoHassleAccounts(api_url="https://example.test", api_jwt_token=_TEST_API_JWT)
-    request = httpx.Request("GET", "https://example.test/users/by-id/u-1")
-    response = httpx.Response(500, request=request)
+async def test_local_signing_key_is_development_only(make_internal_token):
+    key = OKPKey.generate_key("Ed25519", {"kid": "local"})
+    pem = key.as_pem(private=True).decode()
+    with pytest.raises(ValueError, match="forbidden"):
+        InNoHassleAccounts(service_name="clubs", environment="production", local_signing_key=pem)
+    sdk = InNoHassleAccounts(service_name="clubs", environment="development", local_signing_key=pem)
+    token = make_internal_token("clubs", uid=UID, key=key, issuer="innohassle-internal-local")
+    assert isinstance(await sdk.verify(token), UserClaims)
+    assert await sdk.verify(make_internal_token("events", uid=UID, key=key, issuer="innohassle-internal-local")) is None
 
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get("https://example.test/users/by-id/u-1").mock(return_value=response)
-        with pytest.raises(httpx.HTTPStatusError):
-            await accounts.get_user(innohassle_id="u-1")
+
+@pytest.mark.asyncio
+async def test_gateway_uses_api_key_while_local_neighbor_uses_explicit_token(accounts):
+    accounts.api_key = "inh_svc_dev_example"
+    for url, expected in [
+        ("https://api.innohassle.ru/clubs/v0", "inh_svc_dev_example"),
+        ("https://p.inh.tatar/clubs/v0", "inh_svc_dev_example"),
+        ("http://gateway:8080/clubs/v0", "inh_svc_dev_example"),
+        ("http://127.0.0.1:8014", "local"),
+    ]:
+        auth = NeighborAuth(accounts, NeighborSettings(api_url=url, local_token=SecretStr("local")), "clubs")
+        async with httpx.AsyncClient(
+            auth=auth, transport=httpx.MockTransport(lambda req: httpx.Response(200))
+        ) as client:
+            request = (await client.get(url, headers={"X-Telegram-User-Id": "101"})).request
+            assert request.headers["Authorization"] == f"Bearer {expected}"
+            assert ("X-Telegram-User-Id" in request.headers) == (expected != "local")
+
+
+@pytest.mark.asyncio
+async def test_local_neighbor_dev_token_is_cached_on_disk(accounts, make_internal_token, monkeypatch, tmp_path):
+    from pathlib import Path
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    accounts.api_key = "inh_svc_dev_example"
+    token = make_internal_token("clubs", scope="clubs/s2s", act_sub=UID)
+    with respx.mock(assert_all_mocked=True) as boundary:
+        route = boundary.post(accounts.api_url + "/dev/internal-token", params={"aud": "clubs"}).respond(
+            200, json={"access_token": token}
+        )
+        assert await accounts.dev_internal_token("clubs") == token
+        assert await accounts.dev_internal_token("clubs") == token
+        assert route.call_count == 1
+        files = list((tmp_path / ".cache/innohassle").glob("*.jwt"))
+        assert len(files) == 1 and files[0].stat().st_mode & 0o777 == 0o600
+    await accounts.aclose()
+
+
+@pytest.mark.asyncio
+async def test_local_signing_key_startup_never_contacts_accounts(make_internal_token):
+    key = OKPKey.generate_key("Ed25519", {"kid": "local"})
+    sdk = InNoHassleAccounts(
+        service_name="clubs",
+        environment="development",
+        api_url="https://offline.invalid",
+        local_signing_key=key.as_pem(private=True).decode(),
+    )
+    with respx.mock(assert_all_mocked=True, assert_all_called=False):
+        await sdk.update_key_set()
+        token = make_internal_token("clubs", uid=UID, key=key, issuer="innohassle-internal-local")
+        assert isinstance(await sdk.verify(token), UserClaims)
+    await sdk.aclose()
+
+
+@pytest.mark.asyncio
+async def test_official_committed_dev_jwks_is_sufficient_offline(
+    monkeypatch, tmp_path, internal_signing_key, make_internal_token
+):
+    import src.inh_accounts_sdk as module
+
+    path = tmp_path / "dev-jwks.json"
+    path.write_text(json.dumps({"keys": [internal_signing_key.as_dict(private=False)]}))
+    monkeypatch.setattr(module, "_DEV_JWKS_PATH", path)
+    sdk = InNoHassleAccounts(service_name="clubs", environment="development")
+    with respx.mock(assert_all_mocked=True, assert_all_called=False):
+        await sdk.update_key_set()
+        assert isinstance(await sdk.verify(make_internal_token("clubs", uid=UID)), UserClaims)
+    await sdk.aclose()
+
+
+@pytest.mark.asyncio
+async def test_non_object_and_missing_jwt_headers_are_rejected_without_exceptions(accounts):
+    def b64(data):
+        return base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+
+    for header in ([], None, 123, {"alg": "Ed25519"}, {"alg": "none", "kid": "test-internal"}):
+        token = b64(header) + "." + b64({}) + ".invalid"
+        assert await accounts.verify(token) is None
+
+
+@pytest.mark.parametrize("sub", [None, "507f1f77bcf86cd799439057"])
+@pytest.mark.asyncio
+async def test_internal_user_subject_cannot_disagree_with_uid(accounts, internal_signing_key, sub):
+    now = dtm.datetime.now(dtm.UTC)
+    claims = {
+        "uid": UID,
+        "sub": sub,
+        "email": "self@innopolis.university",
+        "iss": "innohassle-internal-dev",
+        "aud": "clubs",
+        "iat": now,
+        "exp": now + dtm.timedelta(hours=1),
+    }
+    if sub is None:
+        claims.pop("sub")
+    token = jwt.encode(
+        {"alg": "Ed25519", "kid": internal_signing_key.kid}, claims, internal_signing_key, algorithms=["Ed25519"]
+    )
+    assert await accounts.verify(token) is None
+
+
+@pytest.mark.asyncio
+async def test_production_cannot_send_api_keys_directly_to_a_neighbor():
+    sdk = InNoHassleAccounts(service_name="clubs", environment="production", api_key="fixture-key")
+    with pytest.raises(ValueError, match="gateway"):
+        NeighborAuth(sdk, NeighborSettings(api_url="http://events-api:8000"), "events")
+
+
+@pytest.mark.asyncio
+async def test_concurrent_dev_refreshes_leave_one_complete_private_cache_file(
+    accounts, make_internal_token, monkeypatch, tmp_path
+):
+    from pathlib import Path
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    accounts.api_key = "fixture-development-key"
+    token = make_internal_token("clubs", scope="clubs/s2s", act_sub=UID)
+    with respx.mock(assert_all_mocked=True) as boundary:
+        boundary.post(accounts.api_url + "/dev/internal-token", params={"aud": "clubs"}).respond(
+            200, json={"access_token": token}
+        )
+        tokens = await asyncio.gather(*(accounts.dev_internal_token("clubs") for _ in range(12)))
+        assert tokens == [token] * 12
+    files = list((tmp_path / ".cache/innohassle").iterdir())
+    assert len(files) == 1 and files[0].read_text() == token
+    assert files[0].stat().st_mode & 0o777 == 0o600
+    await accounts.aclose()
+
+
+@pytest.mark.asyncio
+async def test_production_rotation_to_local_named_kid_still_refreshes(internal_signing_key, make_internal_token):
+    rotated = OKPKey.generate_key("Ed25519", {"kid": "local"})
+    sdk = InNoHassleAccounts(
+        service_name="clubs", environment="production", api_url="https://rotation.test/accounts/v0", logger=logger
+    )
+    sdk.key_set = {"keys": [internal_signing_key.as_dict(private=False)]}
+    token = make_internal_token("clubs", uid=UID, key=rotated, issuer="innohassle-internal")
+    with respx.mock(assert_all_mocked=True) as boundary:
+        boundary.get(sdk.api_url + "/.well-known/internal-jwks.json").respond(
+            200, json={"keys": [rotated.as_dict(private=False)]}
+        )
+        assert isinstance(await sdk.verify(token), UserClaims)
+    await sdk.aclose()
+
+
+@pytest.mark.asyncio
+async def test_neighbor_refuses_different_origin(accounts):
+    auth = NeighborAuth(accounts, NeighborSettings(api_url="https://api.innohassle.ru/clubs/v0"), "clubs")
+    async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(lambda req: httpx.Response(200))) as client:
+        with pytest.raises(ValueError, match="different origin"):
+            await client.get("https://other.test/clubs/v0")

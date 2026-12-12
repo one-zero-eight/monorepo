@@ -1,14 +1,10 @@
 from pydantic import Field
 
-from src.common_config import MongoDatabaseSettings, ServiceSettingsBase
-from src.common_pydantic import BaseSchema
+from src.common_config import MongoDatabaseSettings, NeighborSettings, ServiceSettingsBase
 
 
-class RoomBookingIntegrationSettings(BaseSchema):
-    """InNoHassle Room Booking integration settings."""
-
-    api_url: str = "https://api.innohassle.ru/room-booking/v0"
-    "URL of the Room Booking API"
+class RoomBookingIntegrationSettings(NeighborSettings):
+    pass
 
 
 class When2MeetSettings(ServiceSettingsBase):

@@ -6,14 +6,34 @@ from typing import Any
 
 import yaml
 
+from src.auth.scopes import ServiceScope
+
 BASE_DIR = Path(__file__).resolve().parents[1]
 SETTINGS_TEMPLATE = BASE_DIR / "settings.example.yaml"
 SETTINGS_FILE = BASE_DIR / "settings.yaml"
 PRE_COMMIT_CONFIG = BASE_DIR / ".pre-commit-config.yaml"
-ACCOUNTS_TOKEN_URL = (
-    "https://api.innohassle.ru/accounts/v0/tokens/"  # noqa: S105
-    "generate-service-token?sub=monorepo-local-dev&scopes=users:me&scopes=sport:me"
-)
+# Minimum outgoing grants per process. Self-profile and roles are signed claims, not lookups.
+PROCESS_SCOPES: dict[str, tuple[str, ...]] = {
+    "schedule_service": (
+        "accounts/issue-sport-token",
+        ServiceScope.SCHEDULE_ASSISTANT_S2S,
+        ServiceScope.ROOM_BOOKING_S2S,
+        ServiceScope.EVENTS_S2S,
+        ServiceScope.MUSIC_ROOM_S2S,
+    ),
+    "schedule_assistant_service": (ServiceScope.ROOM_BOOKING_S2S,),
+    "room_booking_service": ("accounts/read-users",),
+    "events_service": ("accounts/read-users", ServiceScope.CLUBS_S2S),
+    "when2meet_service": ("accounts/read-users", ServiceScope.ROOM_BOOKING_S2S),
+    "music_room_service": (ServiceScope.MUSIC_ROOM_BOT_S2S,),
+    "music_room_bot_service": (ServiceScope.MUSIC_ROOM_BOT, ServiceScope.MUSIC_ROOM_S2S),
+    "printers_bot_service": (ServiceScope.PRINTERS_BOT,),
+    "clubs_service": ("accounts/read-users",),
+    "board_games_service": ("accounts/read-users",),
+    "tabletennis_service": ("accounts/read-users",),
+}
+
+
 PLACEHOLDER = "change-me"
 
 
@@ -102,11 +122,6 @@ def fill_auto_generated_secrets() -> None:
         secret = secrets.token_urlsafe(32)
         replacements.append(("signature_secret: change-me", f"signature_secret: {secret}"))
 
-    room_booking_service = settings.get("room_booking_service") or {}
-    if is_placeholder(room_booking_service.get("api_key")):
-        api_key = secrets.token_urlsafe(24)
-        replacements.append(("api_key: change-me", f"api_key: {api_key}"))
-
     if not replacements:
         return
 
@@ -117,46 +132,16 @@ def fill_auto_generated_secrets() -> None:
             print(f"  - {key}")
 
 
-def check_and_prompt_api_jwt_token() -> None:
-    """
-    Check if `accounts.api_jwt_token` is set in `settings.yaml`.
-    Prompt the user to set it if it is missing, allow them to input it,
-    and open the required URL in the default web browser.
-    """
-    import webbrowser
-
+def print_accounts_key_requirements() -> None:
+    """Explain setup without opening a browser, issuing a key, or sharing a process credential."""
     settings = get_settings()
-    accounts = settings.get("accounts", {})
-    api_jwt_token = accounts.get("api_jwt_token")
-
-    if not needs_user_secret(api_jwt_token):
-        print("✅ `accounts.api_jwt_token` is specified.")
-        return
-
-    print("⚠️ `accounts.api_jwt_token` is missing in `settings.yaml`.")
-    print(f"  ➡️ Opening the following URL to generate a token:\n  {ACCOUNTS_TOKEN_URL}")
-
-    webbrowser.open(ACCOUNTS_TOKEN_URL)
-
-    token = input("  🔑 Please paste the generated token below (or press Enter to skip):\n  > ").strip()
-
-    if not token:
-        print("  ⚠️ Token was not provided. Please manually update `settings.yaml` later.")
-        print(f"  ➡️ Refer to the URL: {ACCOUNTS_TOKEN_URL}")
-        return
-
-    replacements = [
-        ("api_jwt_token: change-me", f"api_jwt_token: {token}"),
-        ("api_jwt_token: null", f"api_jwt_token: {token}"),
-        ("api_jwt_token: ...", f"api_jwt_token: {token}"),
-    ]
-    try:
-        if replace_settings_text(replacements):
-            print("  ✅ `accounts.api_jwt_token` has been updated in `settings.yaml`.")
-        else:
-            print("  ⚠️ Could not find `api_jwt_token` placeholder in `settings.yaml`.")
-    except OSError as e:
-        print(f"  ❌ Error updating `settings.yaml`: {e}")
+    for service, scopes in PROCESS_SCOPES.items():
+        configured = settings.get(service)
+        if configured is None or not needs_user_secret((configured.get("accounts") or {}).get("api_key")):
+            continue
+        print(f"Configure {service}.accounts.api_key; outgoing scopes: {', '.join(scopes)}")
+    print("Development: POST /api-keys/me in Accounts Swagger, using your own session (up to one month).")
+    print("Production: an administrator issues a separate POST /api-keys key per service; never share credentials.")
 
 
 def warn_remaining_placeholders() -> None:
@@ -173,7 +158,7 @@ def warn_remaining_placeholders() -> None:
 def prepare() -> None:
     ensure_settings_file()
     fill_auto_generated_secrets()
-    check_and_prompt_api_jwt_token()
+    print_accounts_key_requirements()
     warn_remaining_placeholders()
 
 

@@ -19,29 +19,20 @@ $defs:
     type: object
   AccountsSettings:
     additionalProperties: false
-    description: InNoHassle Accounts integration settings
     properties:
       api_url:
-        default: https://api.innohassle.ru/accounts/v0
-        description: URL of the Accounts API
+        description: Defaults to the gateway URL for this service in the root environment
+        minLength: 1
         title: Api Url
         type: string
-      api_jwt_token:
-        description: JWT token for accessing the Accounts API as a service
-        format: password
-        title: Api Jwt Token
-        type: string
-        writeOnly: true
-      mock:
-        default: false
-        description: 'If true (development only), accept `Authorization: Bearer` values
-          as JSON shaped like
-
-          `UserTokenData` instead of validating a JWT. JWKS fetch is skipped.'
-        title: Mock
-        type: boolean
-    required:
-    - api_jwt_token
+      api_key:
+        anyOf:
+        - format: password
+          type: string
+          writeOnly: true
+        - type: 'null'
+        default: null
+        title: Api Key
     title: AccountsSettings
     type: object
   BmpExchange:
@@ -120,10 +111,10 @@ $defs:
     additionalProperties: false
     description: Settings for Board Games service.
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -165,31 +156,31 @@ $defs:
     type: object
   ClubsIntegrationSettings:
     additionalProperties: false
-    description: InNoHassle Clubs integration settings.
     properties:
       api_url:
-        default: https://api.innohassle.ru/clubs/v0
-        description: URL of the Clubs API
+        description: Defaults to the gateway URL for this service in the root environment
+        minLength: 1
         title: Api Url
         type: string
-      api_key:
-        description: API key for accessing the Clubs API as a service
-        format: password
-        title: Api Key
-        type: string
-        writeOnly: true
-    required:
-    - api_key
+      local_token:
+        anyOf:
+        - format: password
+          type: string
+          writeOnly: true
+        - type: 'null'
+        default: null
+        description: Internal JWT for a local service in development
+        title: Local Token
     title: ClubsIntegrationSettings
     type: object
   ClubsSettings:
     additionalProperties: false
     description: Settings for the application.
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -215,15 +206,6 @@ $defs:
           type: string
         title: Superadmin Emails
         type: array
-      api_key:
-        anyOf:
-        - format: password
-          type: string
-          writeOnly: true
-        - type: 'null'
-        default: null
-        description: API key for service-to-service integration (e.g. the Events service)
-        title: Api Key
       at:
         format: date-time
         title: At
@@ -284,10 +266,10 @@ $defs:
     additionalProperties: false
     description: Settings for the application.
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -350,10 +332,10 @@ $defs:
     additionalProperties: false
     description: Settings for the application.
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -401,10 +383,10 @@ $defs:
   MapsSettings:
     additionalProperties: false
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -516,21 +498,31 @@ $defs:
   MusicRoomBotSettings:
     additionalProperties: false
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
+      app_root_path:
+        default: ''
+        description: Prefix for the API path (e.g. "/api/v0")
+        title: App Root Path
+        type: string
+      cors_allow_origin_regex:
+        default: .*
+        description: 'Allowed origins for CORS: from which domains requests to the
+          API are allowed.
+
+          Specify as a regex: `https://.*.innohassle.ru`'
+        title: Cors Allow Origin Regex
+        type: string
       bot_token:
         description: Bot token from @BotFather
         format: password
         title: Bot Token
         type: string
         writeOnly: true
-      api_url:
-        default: http://127.0.0.1:8026
-        description: URL of the Music Room API
-        title: Api Url
-        type: string
+      music_room:
+        $ref: '#/$defs/NeighborSettings'
       webserver_port:
         default: 8027
         description: Port of the notification webserver called by the Music Room API
@@ -599,10 +591,10 @@ $defs:
   MusicRoomServiceSettings:
     additionalProperties: false
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -625,48 +617,47 @@ $defs:
         title: Db Url
         type: string
         writeOnly: true
-      api_key:
-        description: API key for service-to-service access to the Music Room API (e.g.
-          Schedule service)
-        format: password
-        title: Api Key
-        type: string
-        writeOnly: true
-      bot_token:
-        description: Token of the Music Room Telegram bot from @BotFather, used to
-          verify requests from the bot
-        format: password
-        title: Bot Token
-        type: string
-        writeOnly: true
-      bot_webhook_url:
-        default: http://127.0.0.1:8027
-        description: URL of the Music Room bot notification webserver
-        title: Bot Webhook Url
-        type: string
-    required:
-    - api_key
-    - bot_token
+      music_room_bot:
+        $ref: '#/$defs/NeighborSettings'
     title: MusicRoomServiceSettings
     type: object
   MusicRoomSettings:
     additionalProperties: false
-    description: InNoHassle Music Room integration settings.
     properties:
       api_url:
-        description: URL of the Music Room API
+        description: Defaults to the gateway URL for this service in the root environment
+        minLength: 1
         title: Api Url
         type: string
-      api_key:
-        description: API key for the Music Room API
-        format: password
-        title: Api Key
-        type: string
-        writeOnly: true
-    required:
-    - api_url
-    - api_key
+      local_token:
+        anyOf:
+        - format: password
+          type: string
+          writeOnly: true
+        - type: 'null'
+        default: null
+        description: Internal JWT for a local service in development
+        title: Local Token
     title: MusicRoomSettings
+    type: object
+  NeighborSettings:
+    additionalProperties: false
+    properties:
+      api_url:
+        description: Defaults to the gateway URL for this service in the root environment
+        minLength: 1
+        title: Api Url
+        type: string
+      local_token:
+        anyOf:
+        - format: password
+          type: string
+          writeOnly: true
+        - type: 'null'
+        default: null
+        description: Internal JWT for a local service in development
+        title: Local Token
+    title: NeighborSettings
     type: object
   OmnideskSettings:
     additionalProperties: false
@@ -716,21 +707,31 @@ $defs:
   PrintersBotSettings:
     additionalProperties: false
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
+      app_root_path:
+        default: ''
+        description: Prefix for the API path (e.g. "/api/v0")
+        title: App Root Path
+        type: string
+      cors_allow_origin_regex:
+        default: .*
+        description: 'Allowed origins for CORS: from which domains requests to the
+          API are allowed.
+
+          Specify as a regex: `https://.*.innohassle.ru`'
+        title: Cors Allow Origin Regex
+        type: string
       bot_token:
         description: Token from BotFather
         format: password
         title: Bot Token
         type: string
         writeOnly: true
-      api_url:
-        default: http://127.0.0.1:8028
-        description: URL of the Printers API
-        title: Api Url
-        type: string
+      printers:
+        $ref: '#/$defs/NeighborSettings'
       mongo:
         $ref: '#/$defs/MongoDatabaseSettings'
         description: MongoDB connection for FSM storage
@@ -769,10 +770,10 @@ $defs:
   PrintersSettings:
     additionalProperties: false
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -790,13 +791,6 @@ $defs:
         $ref: '#/$defs/MongoDatabaseSettings'
         description: MongoDB database settings; the database from the URI is used,
           otherwise 'printers'
-      bot_token:
-        description: Token of the Printers Telegram bot from @BotFather, used to verify
-          requests from the bot
-        format: password
-        title: Bot Token
-        type: string
-        writeOnly: true
       unoserver_server:
         default: 127.0.0.1
         description: unoserver server network
@@ -864,9 +858,26 @@ $defs:
         format: path
         title: Auto Crop Model Path
         type: string
-    required:
-    - bot_token
     title: PrintersSettings
+    type: object
+  RoomBookingIntegrationSettings:
+    additionalProperties: false
+    properties:
+      api_url:
+        description: Defaults to the gateway URL for this service in the root environment
+        minLength: 1
+        title: Api Url
+        type: string
+      local_token:
+        anyOf:
+        - format: password
+          type: string
+          writeOnly: true
+        - type: 'null'
+        default: null
+        description: Internal JWT for a local service in development
+        title: Local Token
+    title: RoomBookingIntegrationSettings
     type: object
   Scanner:
     additionalProperties: false
@@ -894,24 +905,31 @@ $defs:
     type: object
   ScheduleAssistantIntegrationSettings:
     additionalProperties: false
-    description: Schedule Assistant integration settings. Requests are authorized
-      with `accounts.api_jwt_token`.
     properties:
       api_url:
-        default: https://api.innohassle.ru/schedule-assistant/v0
-        description: URL of the Schedule Assistant API
+        description: Defaults to the gateway URL for this service in the root environment
+        minLength: 1
         title: Api Url
         type: string
+      local_token:
+        anyOf:
+        - format: password
+          type: string
+          writeOnly: true
+        - type: 'null'
+        default: null
+        description: Internal JWT for a local service in development
+        title: Local Token
     title: ScheduleAssistantIntegrationSettings
     type: object
   ScheduleAssistantSettings:
     additionalProperties: false
     description: Settings for the Schedule Assistant service.
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: /schedule-assistant/v0
         title: App Root Path
@@ -939,21 +957,19 @@ $defs:
         title: Db Url
         type: string
         writeOnly: true
-      booking:
+      room_booking:
         $ref: '#/$defs/src__schedule_assistant__config_schema__RoomBookingSettings'
         description: Room Booking API integration settings
-    required:
-    - booking
     title: ScheduleAssistantSettings
     type: object
   ScheduleSettings:
     additionalProperties: false
     description: Settings for the Schedule service.
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: /schedule/v0
         title: App Root Path
@@ -998,7 +1014,7 @@ $defs:
         description: InNoHassle Events integration settings
       room_booking:
         anyOf:
-        - $ref: '#/$defs/src__schedule__config_schema__RoomBookingIntegrationSettings'
+        - $ref: '#/$defs/RoomBookingIntegrationSettings'
         - type: 'null'
         default: null
         description: InNoHassle Room Booking integration settings
@@ -1024,10 +1040,10 @@ $defs:
   StudentAffairsSettings:
     additionalProperties: false
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -1051,10 +1067,10 @@ $defs:
   TabletennisSettings:
     additionalProperties: false
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -1081,10 +1097,10 @@ $defs:
   TimerSettings:
     additionalProperties: false
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -1112,10 +1128,10 @@ $defs:
   When2MeetSettings:
     additionalProperties: false
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -1139,7 +1155,7 @@ $defs:
         description: Configuration for MongoDB
       room_booking:
         anyOf:
-        - $ref: '#/$defs/src__when2meet__config_schema__RoomBookingIntegrationSettings'
+        - $ref: '#/$defs/RoomBookingIntegrationSettings'
         - type: 'null'
         default: null
         description: Room Booking API integration settings
@@ -1149,10 +1165,10 @@ $defs:
     additionalProperties: false
     description: Settings for the Events service.
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -1166,16 +1182,6 @@ $defs:
           Specify as a regex: `https://.*.innohassle.ru`'
         title: Cors Allow Origin Regex
         type: string
-      api_key:
-        anyOf:
-        - format: password
-          type: string
-          writeOnly: true
-        - type: 'null'
-        default: null
-        description: Service API key for the Schedule personal calendar integration;
-          disabled when unset
-        title: Api Key
       mongo:
         $ref: '#/$defs/MongoDatabaseSettings'
         description: Configuration for MongoDB
@@ -1221,17 +1227,15 @@ $defs:
       clubs:
         $ref: '#/$defs/ClubsIntegrationSettings'
         description: Clubs service integration settings
-    required:
-    - clubs
     title: EventsSettings
     type: object
   src__room_booking__config_schema__RoomBookingSettings:
     additionalProperties: false
     properties:
-      environment:
-        $ref: '#/$defs/Environment'
-        default: development
-        description: App environment flag
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
       app_root_path:
         default: ''
         description: Prefix for the API path (e.g. "/api/v0")
@@ -1245,12 +1249,6 @@ $defs:
           Specify as a regex: `https://.*.innohassle.ru`'
         title: Cors Allow Origin Regex
         type: string
-      api_key:
-        description: Secret key for accessing API by external services
-        format: password
-        title: Api Key
-        type: string
-        writeOnly: true
       access_lists:
         additionalProperties:
           items:
@@ -1278,77 +1276,46 @@ $defs:
       exchange:
         $ref: '#/$defs/Exchange'
     required:
-    - api_key
     - exchange
     title: RoomBookingSettings
     type: object
   src__schedule__config_schema__EventsSettings:
     additionalProperties: false
-    description: InNoHassle Events integration settings.
     properties:
       api_url:
-        default: https://api.innohassle.ru/events/v0
-        description: URL of the Events API
+        description: Defaults to the gateway URL for this service in the root environment
+        minLength: 1
         title: Api Url
         type: string
-      api_key:
-        description: API key for the Events API
-        format: password
-        title: Api Key
-        type: string
-        writeOnly: true
-    required:
-    - api_key
+      local_token:
+        anyOf:
+        - format: password
+          type: string
+          writeOnly: true
+        - type: 'null'
+        default: null
+        description: Internal JWT for a local service in development
+        title: Local Token
     title: EventsSettings
-    type: object
-  src__schedule__config_schema__RoomBookingIntegrationSettings:
-    additionalProperties: false
-    description: InNoHassle Room Booking integration settings.
-    properties:
-      api_url:
-        default: https://api.innohassle.ru/room-booking/v0
-        description: URL of the Room Booking API
-        title: Api Url
-        type: string
-      api_key:
-        description: API key for the Room Booking API
-        format: password
-        title: Api Key
-        type: string
-        writeOnly: true
-    required:
-    - api_key
-    title: RoomBookingIntegrationSettings
     type: object
   src__schedule_assistant__config_schema__RoomBookingSettings:
     additionalProperties: false
-    description: Room Booking API integration settings.
     properties:
       api_url:
-        default: https://api.innohassle.ru/room-booking/v0/
-        description: URL of the Room Booking API
+        description: Defaults to the gateway URL for this service in the root environment
+        minLength: 1
         title: Api Url
         type: string
-      api_key:
-        description: Shared secret for accessing the room-booking API as a service
-        format: password
-        title: Api Key
-        type: string
-        writeOnly: true
-    required:
-    - api_key
+      local_token:
+        anyOf:
+        - format: password
+          type: string
+          writeOnly: true
+        - type: 'null'
+        default: null
+        description: Internal JWT for a local service in development
+        title: Local Token
     title: RoomBookingSettings
-    type: object
-  src__when2meet__config_schema__RoomBookingIntegrationSettings:
-    additionalProperties: false
-    description: InNoHassle Room Booking integration settings.
-    properties:
-      api_url:
-        default: https://api.innohassle.ru/room-booking/v0
-        description: URL of the Room Booking API
-        title: Api Url
-        type: string
-    title: RoomBookingIntegrationSettings
     type: object
 additionalProperties: false
 properties:
@@ -1358,9 +1325,18 @@ properties:
     - type: 'null'
     default: null
     title: $Schema
-  accounts:
-    $ref: '#/$defs/AccountsSettings'
-    description: Shared InNoHassle Accounts integration settings
+  environment:
+    $ref: '#/$defs/Environment'
+    description: Deployment environment for the entire process
+  local_signing_key:
+    anyOf:
+    - format: password
+      type: string
+      writeOnly: true
+    - type: 'null'
+    default: null
+    description: Optional development-only Ed25519 PEM key
+    title: Local Signing Key
   metrics:
     anyOf:
     - $ref: '#/$defs/MetricsSettings'
@@ -1369,12 +1345,6 @@ properties:
     description: Shared metrics endpoint settings
   maps_service:
     $ref: '#/$defs/MapsSettings'
-    default:
-      environment: development
-      app_root_path: ''
-      cors_allow_origin_regex: .*
-      static_mount_path: /static
-      static_directory: src/maps/static
   clubs_service:
     anyOf:
     - $ref: '#/$defs/ClubsSettings'
@@ -1456,6 +1426,6 @@ properties:
     - type: 'null'
     default: null
 required:
-- accounts
+- environment
 title: Settings
 type: object
