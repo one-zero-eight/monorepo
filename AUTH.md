@@ -50,7 +50,8 @@ S2SDep = Annotated[Auth, Depends(Accept(S2S))]
   participants' details and the actor's linked calendar settings. AI does not inherit elevated roles such as
   administrator or moderator. Resolve permissions in service dependencies, not response builders.
 - `auth.via_ai` and `auth.via_bot` check independent grants. Neither implies unrestricted service access.
-- Reserve `/s2s/` for service calls. `act_sub="all"` has no user. If you also allow `act_sub="uid"`, check
+- Share a route when callers need the same result: `Accept(User, Bot, S2S)`. The path is not a permission.
+  Reserve `/s2s/` for distinct service behavior. `act_sub="all"` has no user. For owner-bound S2S, check
   `auth.require_owner(target_uid)` or filter results to the owner. Never authorize by the caller's `sub`.
 - After changing `Accept`, review `x-accepts` in OpenAPI and update [the route table](tests/auth_routes.txt).
   Run `uv run -m pytest tests/test_auth_routes.py` and `uv run -m scripts.generate_clients`.
@@ -74,6 +75,12 @@ To turn off an optional integration, set `enabled: false` inside it. The default
 `https://api.innohassle.ru/<aud>/v0` in development and `http://gateway:8080/<aud>/v0` in production.
 [ServiceToServiceAuth](src/auth/service_to_service.py) sends the process key only to a gateway. For local services
 it uses the integration's `local_token` or obtains a one-day JWT cached privately in `~/.cache/innohassle/`.
+
+When2Meet needs `room-booking/book-for-user` to book rooms. The gateway signs the meeting owner's UID from
+`X-Innohassle-User-Id`. The backend `room-booking/s2s` scope alone cannot book for a user. For direct local calls,
+use the owner's development JWT for the target audience. The client checks the signed identity and strips
+actor headers. For bookings that require membership, use a session-issued token or a local test token with the
+appropriate student/staff role, not a roleless developer key.
 
 For Swagger, call Accounts `POST /dev/internal-token?aud=clubs` with your session or developer key, then paste
 the JWT into the local service's Authorize dialog. See [Local Accounts](https://github.com/one-zero-eight/accounts#local-accounts)
