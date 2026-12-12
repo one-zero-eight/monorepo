@@ -154,6 +154,9 @@ class ScheduleClient:
             if response.status_code == 404:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 409:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 503:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -212,6 +215,9 @@ class ScheduleClient:
             if response.status_code == 404:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 409:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 503:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -268,6 +274,9 @@ class ScheduleClient:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 409:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 503:
@@ -336,6 +345,9 @@ class ScheduleClient:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 409:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 503:
