@@ -12,7 +12,7 @@ from starlette.responses import RedirectResponse
 
 from src.auth import UserDep
 from src.board_games.config import settings
-from src.board_games.dependencies import BOARD_GAMES_ADMIN_AUTH
+from src.board_games.dependencies import BoardGamesAdminDep
 from src.board_games.modules.board_games import board_games_repo
 from src.board_games.modules.board_games.photos_repo import photos_repo
 from src.board_games.schemas import (
@@ -34,13 +34,13 @@ router = APIRouter(
 
 @router.get("/admin/board-games")
 async def get_all_board_games_admin(
-    _: BOARD_GAMES_ADMIN_AUTH,
+    _: BoardGamesAdminDep,
 ) -> list[BoardGameWithStorageAvailabilityOut]:
     return await board_games_repo.read_all_with_storage_availability()
 
 
 @router.post("/admin/board-games")
-async def add_board_game(body: board_games_repo.CreateBoardGame, _: BOARD_GAMES_ADMIN_AUTH) -> BoardGameOut:
+async def add_board_game(body: board_games_repo.CreateBoardGame, _: BoardGamesAdminDep) -> BoardGameOut:
     try:
         board_game = await board_games_repo.create(body)
     except board_games_repo.BoardGameAlreadyExistsError as exc:
@@ -52,7 +52,7 @@ async def add_board_game(body: board_games_repo.CreateBoardGame, _: BOARD_GAMES_
 async def edit_board_game(
     id: PydanticObjectId,
     body: board_games_repo.UpdateBoardGame,
-    _: BOARD_GAMES_ADMIN_AUTH,
+    _: BoardGamesAdminDep,
 ) -> BoardGameOut:
     try:
         board_game = await board_games_repo.update(id, body)
@@ -64,7 +64,7 @@ async def edit_board_game(
 
 
 @router.delete("/admin/board-games/{id}")
-async def remove_board_game(id: PydanticObjectId, _: BOARD_GAMES_ADMIN_AUTH) -> None:
+async def remove_board_game(id: PydanticObjectId, _: BoardGamesAdminDep) -> None:
     deleted = await board_games_repo.delete(id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Board game not found")
@@ -119,7 +119,7 @@ def _process_and_store_photo(bytes_: bytes, photo_file_id: str) -> None:
 async def set_board_game_photo(
     id: PydanticObjectId,
     photo_file: UploadFile,
-    _: BOARD_GAMES_ADMIN_AUTH,
+    _: BoardGamesAdminDep,
 ) -> BoardGameOut:
     board_game = await board_games_repo.read(id)
     if board_game is None:
@@ -167,7 +167,7 @@ async def set_board_game_photo(
 
 
 @router.get("/admin/board-games/{id}/reservations")
-async def get_board_games_reservations(id: PydanticObjectId, _: BOARD_GAMES_ADMIN_AUTH) -> list[ReservationOut]:
+async def get_board_games_reservations(id: PydanticObjectId, _: BoardGamesAdminDep) -> list[ReservationOut]:
     reservations = await board_games_repo.read_board_games_reservations(id)
     if reservations is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Board game not found")
@@ -176,7 +176,7 @@ async def get_board_games_reservations(id: PydanticObjectId, _: BOARD_GAMES_ADMI
 
 @router.get("/admin/reservations")
 async def get_reservations(
-    _: BOARD_GAMES_ADMIN_AUTH, how: Annotated[str, Query(pattern="^(current|all)$")] = "current"
+    _: BoardGamesAdminDep, how: Annotated[str, Query(pattern="^(current|all)$")] = "current"
 ) -> list[ReservationOut]:
     if how == "current":
         reservations = await board_games_repo.read_current_reservations()
@@ -189,7 +189,7 @@ async def get_reservations(
 async def edit_reservation(
     id: PydanticObjectId,
     body: board_games_repo.UpdateReservationAdmin,
-    _: BOARD_GAMES_ADMIN_AUTH,
+    _: BoardGamesAdminDep,
 ) -> ReservationOut:
     reservation = await board_games_repo.update_reservation_admin(id, body)
     if reservation is None:
@@ -198,7 +198,7 @@ async def edit_reservation(
 
 
 @router.delete("/admin/reservations/{id}")
-async def remove_reservation(id: PydanticObjectId, _: BOARD_GAMES_ADMIN_AUTH) -> None:
+async def remove_reservation(id: PydanticObjectId, _: BoardGamesAdminDep) -> None:
     deleted = await board_games_repo.delete_reservation_admin(id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reservation not found")

@@ -36,7 +36,7 @@ async def get_me(user_id: AiCurrentUserIdDep, users: UserRepoDep, auth: UserOrAi
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
-    if auth.caller is not None:
+    if auth.via_ai:
         # AI calendar selection needs preferences, not embedded upstream credentials/URLs.
         return user.model_copy(
             update={"email": auth.user.email, "moodle_calendar_authtoken": None, "linked_calendars": {}}
@@ -58,7 +58,7 @@ async def get_predefined(
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
-    delegated = auth.caller is not None
+    delegated = auth.via_ai
     groups = await predefined_repository.get_user_predefined(auth.user.email if delegated else user.email, assistant)
     if delegated:
         groups = [alias for alias in groups if alias not in user.hidden_event_groups]

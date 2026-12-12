@@ -8,7 +8,7 @@ import datetime as dtm
 
 from fastapi import APIRouter, HTTPException
 
-from src.auth import UserDep
+from src.auth import AdminDep, UserDep
 from src.room_booking.config_schema import AccessToRoom, Room
 from src.room_booking.dependencies import BookingViewerDep, UserOrAiDep
 from src.room_booking.modules.bookings.exchange_repository import Booking, exchange_booking_repository
@@ -42,9 +42,7 @@ async def my_access_list(auth: UserOrAiDep) -> list[Room]:
 
 
 @router.get("/rooms/all-access-lists", responses={200: {"description": "All access lists"}})
-async def all_access_lists(auth: UserDep) -> dict[str, list[AccessToRoom]]:
-    if "innohassle_admin" not in auth.user.roles:
-        raise HTTPException(403, "User is not an admin")
+async def all_access_lists(_: AdminDep) -> dict[str, list[AccessToRoom]]:
     return room_repository.access_lists
 
 

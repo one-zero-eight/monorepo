@@ -15,7 +15,7 @@ from starlette.responses import RedirectResponse
 
 from src.accounts_runtime import AccountsDep
 from src.auth import PublicDep, UserDep
-from src.clubs.dependencies import CLUB_LEADER_OR_ADMIN, CLUBS_ADMIN_AUTH, PublicOrAiDep
+from src.clubs.dependencies import ClubLeaderOrAdminDep, ClubsAdminDep, PublicOrAiDep
 from src.clubs.modules.clubs.schemas import ClubView
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, PendingClubUpdate, UserRole
@@ -51,7 +51,7 @@ def _club_view(club: Club | None, viewer_id: str | None, is_admin: bool) -> Club
 @router.get("/", responses={status.HTTP_200_OK: {"description": "List of clubs"}})
 async def get_clubs_list(auth: PublicOrAiDep) -> list[ClubView]:
     """Get list of clubs."""
-    viewer_id = auth.user.uid if auth and auth.caller is None else None
+    viewer_id = auth.user.uid if auth and not auth.via_ai else None
     is_admin = await _is_admin(viewer_id)
     return [_club_view(club, viewer_id, is_admin) for club in await clubs_repo.read_all()]
 
@@ -63,7 +63,7 @@ async def get_clubs_list(auth: PublicOrAiDep) -> list[ClubView]:
         status.HTTP_403_FORBIDDEN: {"description": "Only admin can create the club"},
     },
 )
-async def create_club(club_info: clubs_repo.CreateClub, _: CLUBS_ADMIN_AUTH) -> Club:
+async def create_club(club_info: clubs_repo.CreateClub, _: ClubsAdminDep) -> Club:
     """Create a new club."""
     return await clubs_repo.create(club_info)
 
@@ -198,7 +198,7 @@ async def edit_club_info_by_slug(
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def delete_club(id: PydanticObjectId, _: CLUBS_ADMIN_AUTH) -> None:
+async def delete_club(id: PydanticObjectId, _: ClubsAdminDep) -> None:
     """Delete a club."""
     result = await clubs_repo.delete(id)
     if not result:
@@ -366,7 +366,7 @@ async def get_description_image(image_id: str, _: PublicDep) -> RedirectResponse
     },
 )
 async def upload_description_image(
-    _: CLUB_LEADER_OR_ADMIN,
+    _: ClubLeaderOrAdminDep,
     image_file: UploadFile,
     id: PydanticObjectId,
 ) -> DescriptionImageUploadResponse:
@@ -398,7 +398,7 @@ async def upload_description_image(
         status.HTTP_403_FORBIDDEN: {"description": "Only admin can view all pending updates"},
     },
 )
-async def get_pending_updates(_: CLUBS_ADMIN_AUTH) -> list[Club]:
+async def get_pending_updates(_: ClubsAdminDep) -> list[Club]:
     """Get list of clubs with pending updates."""
     return await clubs_repo.get_pending_updates()
 
@@ -411,7 +411,7 @@ async def get_pending_updates(_: CLUBS_ADMIN_AUTH) -> list[Club]:
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def approve_club_update(id: PydanticObjectId, _: CLUBS_ADMIN_AUTH) -> Club:
+async def approve_club_update(id: PydanticObjectId, _: ClubsAdminDep) -> Club:
     """Approve a pending club update."""
     club = await clubs_repo.approve_update(id)
     if not club:
@@ -427,7 +427,7 @@ async def approve_club_update(id: PydanticObjectId, _: CLUBS_ADMIN_AUTH) -> Club
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def reject_club_update(id: PydanticObjectId, _: CLUBS_ADMIN_AUTH) -> Club:
+async def reject_club_update(id: PydanticObjectId, _: ClubsAdminDep) -> Club:
     """Reject a pending club update."""
     club = await clubs_repo.reject_update(id)
     if not club:

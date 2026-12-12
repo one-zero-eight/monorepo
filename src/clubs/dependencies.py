@@ -7,7 +7,6 @@ from src.auth import Accept, Auth, NoToken, ServiceJWT, UserDep, UserJWT
 from src.clubs.modules.clubs import clubs_repo
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, UserRole
-from src.clubs.mongo import User as ClubUser
 from src.logging_ import logger
 
 User = UserJWT()
@@ -20,14 +19,14 @@ S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 S2SOrDevDep = Annotated[Auth, Depends(Accept(S2S, DevS2S))]
 
 
-async def ensure_clubs_admin(auth: UserDep):
+async def ensure_clubs_admin(auth: UserDep) -> Auth:
     clubs_user = await users_repo.read_by_innohassle_id(auth.user.uid)
     if not clubs_user or clubs_user.role != UserRole.ADMIN:
         logger.warning(
             f"User {auth.user.uid} ({auth.user.email}) is not an admin in clubs service, but tried to access admin-only endpoint"
         )
         raise HTTPException(status_code=403, detail="You are not an admin in clubs service")
-    return clubs_user
+    return auth
 
 
 async def ensure_club_leader_or_admin(id: PydanticObjectId, auth: UserDep) -> Club:
@@ -48,5 +47,5 @@ async def ensure_club_leader_or_admin(id: PydanticObjectId, auth: UserDep) -> Cl
     raise HTTPException(status_code=403, detail="Only club leader or admin can upload description images")
 
 
-CLUBS_ADMIN_AUTH = Annotated[ClubUser, Depends(ensure_clubs_admin)]
-CLUB_LEADER_OR_ADMIN = Annotated[Club, Depends(ensure_club_leader_or_admin)]
+ClubsAdminDep = Annotated[Auth, Depends(ensure_clubs_admin)]
+ClubLeaderOrAdminDep = Annotated[Club, Depends(ensure_club_leader_or_admin)]

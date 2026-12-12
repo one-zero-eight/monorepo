@@ -460,8 +460,8 @@ async def get_event_group_ics_by_alias(
     """
 
     event_group_alias = unquote(event_group_alias)
-    if auth is not None and auth.caller is not None:
-        actor_id = await resolve_local_user(auth, users)
+    if auth is not None and auth.via_ai:
+        actor_id = await resolve_local_user(auth.user, users)
         if user_id != actor_id or export_type not in {CalendarExportType.GROUP, CalendarExportType.WEB}:
             raise HTTPException(403, "Access denied, not enough permissions")
         if export_type == CalendarExportType.WEB:

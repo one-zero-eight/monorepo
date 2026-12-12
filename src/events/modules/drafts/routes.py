@@ -13,7 +13,7 @@ from src.accounts_runtime import AccountsDep
 from src.auth import PublicDep, UserDep
 from src.events import repo as events_repo
 from src.events.config import settings
-from src.events.dependencies import ROLES, AiRolesDep
+from src.events.dependencies import AiRolesDep, UserRolesDep
 from src.events.images_repo import images_repo
 from src.events.mongo import EventData, EventLink, Host, HostType, Locale, ModerationStatus
 from src.events.schemas import (
@@ -86,7 +86,7 @@ async def create_draft(body: CreateDraft, roles: AiRolesDep) -> DraftOut:
 
 
 @router.get("/")
-async def list_drafts(auth: UserDep, roles: ROLES, accounts: AccountsDep) -> list[DraftListItem]:
+async def list_drafts(auth: UserDep, roles: UserRolesDep, accounts: AccountsDep) -> list[DraftListItem]:
     """List drafts the user created, co-hosts, or was invited to."""
     club_ids = list(owned_club_ids(roles))
     events = await events_repo.list_accessible_drafts(auth.user.uid, club_ids)
@@ -135,7 +135,7 @@ async def put_locale(id: PydanticObjectId, locale: str, body: PutLocale, roles: 
 
 
 @router.delete("/{id}/locales/{locale}")
-async def delete_locale(id: PydanticObjectId, locale: str, roles: ROLES) -> DraftOut:
+async def delete_locale(id: PydanticObjectId, locale: str, roles: UserRolesDep) -> DraftOut:
     """Delete a locale from the draft."""
     event = await get_editable_draft(id, roles)
     _validate_locale_codes([locale])
@@ -146,7 +146,7 @@ async def delete_locale(id: PydanticObjectId, locale: str, roles: ROLES) -> Draf
 
 
 @router.post("/{id}/hosts/external")
-async def add_external_host(id: PydanticObjectId, body: AddExternalHostBody, roles: ROLES) -> DraftOut:
+async def add_external_host(id: PydanticObjectId, body: AddExternalHostBody, roles: UserRolesDep) -> DraftOut:
     """Add an external host (event managers only)."""
     if not roles.is_event_manager:
         raise HTTPException(status_code=403, detail="Only event managers can add external hosts")
@@ -159,7 +159,7 @@ async def add_external_host(id: PydanticObjectId, body: AddExternalHostBody, rol
 
 @router.patch("/{id}/hosts/external/{host_id}")
 async def patch_external_host(
-    id: PydanticObjectId, host_id: str, body: PatchExternalHostBody, roles: ROLES
+    id: PydanticObjectId, host_id: str, body: PatchExternalHostBody, roles: UserRolesDep
 ) -> DraftOut:
     """Patch an external host."""
     event = await get_editable_draft(id, roles)
@@ -194,7 +194,7 @@ async def add_club_host(id: PydanticObjectId, body: AddClubHostBody, roles: AiRo
 
 
 @router.post("/{id}/hosts/invitations")
-async def invite_club(id: PydanticObjectId, body: InviteClubBody, roles: ROLES) -> DraftOut:
+async def invite_club(id: PydanticObjectId, body: InviteClubBody, roles: UserRolesDep) -> DraftOut:
     """Invite another club as a host (pending until accept)."""
     event = await get_editable_draft(id, roles)
     if any(h.type == HostType.CLUB and h.club_id == body.club_id for h in event.draft.data.hosts):
@@ -208,7 +208,7 @@ async def invite_club(id: PydanticObjectId, body: InviteClubBody, roles: ROLES) 
 
 
 @router.delete("/{id}/hosts/invitations/{club_id}")
-async def delete_invitation(id: PydanticObjectId, club_id: str, roles: ROLES) -> DraftOut:
+async def delete_invitation(id: PydanticObjectId, club_id: str, roles: UserRolesDep) -> DraftOut:
     """Remove a pending club invitation."""
     event = await get_editable_draft(id, roles)
     if club_id not in event.invitations:
@@ -220,7 +220,7 @@ async def delete_invitation(id: PydanticObjectId, club_id: str, roles: ROLES) ->
 
 
 @router.delete("/{id}/hosts/{host_id}")
-async def delete_host(id: PydanticObjectId, host_id: str, roles: ROLES) -> DraftOut:
+async def delete_host(id: PydanticObjectId, host_id: str, roles: UserRolesDep) -> DraftOut:
     """Remove a host from the draft."""
     event = await get_editable_draft(id, roles)
     before = len(event.draft.data.hosts)
@@ -233,7 +233,7 @@ async def delete_host(id: PydanticObjectId, host_id: str, roles: ROLES) -> Draft
 
 
 @router.put("/{id}/hosts/order")
-async def order_hosts(id: PydanticObjectId, body: OrderHostsBody, roles: ROLES) -> DraftOut:
+async def order_hosts(id: PydanticObjectId, body: OrderHostsBody, roles: UserRolesDep) -> DraftOut:
     """Reorder hosts; body must list every current host id exactly once."""
     event = await get_editable_draft(id, roles)
     current_ids = [host.id for host in event.draft.data.hosts]
@@ -254,7 +254,7 @@ def _find_link(links: list[EventLink], link_id: str) -> EventLink | None:
 
 
 @router.post("/{id}/links")
-async def add_link(id: PydanticObjectId, body: AddLinkBody, roles: ROLES) -> DraftOut:
+async def add_link(id: PydanticObjectId, body: AddLinkBody, roles: UserRolesDep) -> DraftOut:
     """Add a related link to the draft."""
     if not (body.url or "").strip():
         raise HTTPException(status_code=400, detail="Link url is required")
@@ -266,7 +266,7 @@ async def add_link(id: PydanticObjectId, body: AddLinkBody, roles: ROLES) -> Dra
 
 
 @router.patch("/{id}/links/{link_id}")
-async def patch_link(id: PydanticObjectId, link_id: str, body: PatchLinkBody, roles: ROLES) -> DraftOut:
+async def patch_link(id: PydanticObjectId, link_id: str, body: PatchLinkBody, roles: UserRolesDep) -> DraftOut:
     """Patch a related link."""
     event = await get_editable_draft(id, roles)
     link = _find_link(event.draft.data.links, link_id)
@@ -284,7 +284,7 @@ async def patch_link(id: PydanticObjectId, link_id: str, body: PatchLinkBody, ro
 
 
 @router.delete("/{id}/links/{link_id}")
-async def delete_link(id: PydanticObjectId, link_id: str, roles: ROLES) -> DraftOut:
+async def delete_link(id: PydanticObjectId, link_id: str, roles: UserRolesDep) -> DraftOut:
     """Remove a related link from the draft."""
     event = await get_editable_draft(id, roles)
     before = len(event.draft.data.links)
@@ -297,7 +297,7 @@ async def delete_link(id: PydanticObjectId, link_id: str, roles: ROLES) -> Draft
 
 
 @router.put("/{id}/links/order")
-async def order_links(id: PydanticObjectId, body: OrderLinksBody, roles: ROLES) -> DraftOut:
+async def order_links(id: PydanticObjectId, body: OrderLinksBody, roles: UserRolesDep) -> DraftOut:
     """Reorder links; body must list every current link id exactly once."""
     event = await get_editable_draft(id, roles)
     current_ids = [link.id for link in event.draft.data.links]
@@ -311,7 +311,7 @@ async def order_links(id: PydanticObjectId, body: OrderLinksBody, roles: ROLES) 
 
 
 @router.post("/{id}/accept")
-async def accept_invitation(id: PydanticObjectId, roles: ROLES) -> DraftOut:
+async def accept_invitation(id: PydanticObjectId, roles: UserRolesDep) -> DraftOut:
     """Accept a pending host invitation for one of the caller's clubs."""
     event = await get_viewable_draft(id, roles)
     owned = owned_club_ids(roles)
@@ -328,7 +328,7 @@ async def accept_invitation(id: PydanticObjectId, roles: ROLES) -> DraftOut:
 
 
 @router.post("/{id}/decline")
-async def decline_invitation(id: PydanticObjectId, roles: ROLES) -> DraftOut:
+async def decline_invitation(id: PydanticObjectId, roles: UserRolesDep) -> DraftOut:
     """Decline a pending host invitation for one of the caller's clubs."""
     event = await get_viewable_draft(id, roles)
     owned = owned_club_ids(roles)
@@ -343,7 +343,7 @@ async def decline_invitation(id: PydanticObjectId, roles: ROLES) -> DraftOut:
 
 
 @router.post("/{id}/image")
-async def upload_image(id: PydanticObjectId, image_file: UploadFile, roles: ROLES) -> ImageUploadResponse:
+async def upload_image(id: PydanticObjectId, image_file: UploadFile, roles: UserRolesDep) -> ImageUploadResponse:
     """Upload an image for the draft; stores its id in draft.data.image_id."""
     event = await get_editable_draft(id, roles)
 
@@ -385,7 +385,7 @@ async def get_draft_image(id: PydanticObjectId, _: PublicDep) -> RedirectRespons
 
 
 @router.post("/{id}/restore")
-async def restore_draft(id: PydanticObjectId, body: RestoreBody, roles: ROLES) -> DraftOut:
+async def restore_draft(id: PydanticObjectId, body: RestoreBody, roles: UserRolesDep) -> DraftOut:
     """Copy the revision and data from submission or public back into the draft."""
     event = await get_editable_draft(id, roles)
     source = event.submission if body.source == "submission" else event.public
@@ -398,7 +398,7 @@ async def restore_draft(id: PydanticObjectId, body: RestoreBody, roles: ROLES) -
 
 
 @router.delete("/{id}")
-async def delete_draft(id: PydanticObjectId, auth: UserDep, roles: ROLES) -> None:
+async def delete_draft(id: PydanticObjectId, auth: UserDep, roles: UserRolesDep) -> None:
     """Delete the draft; allowed only when the event is not published and no submission is pending."""
     event = await get_editable_draft(id, roles)
     if event.creator_id != auth.user.uid:

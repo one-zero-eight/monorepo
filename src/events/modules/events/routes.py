@@ -11,7 +11,7 @@ from starlette.responses import RedirectResponse, Response
 from src.auth import PublicDep
 from src.events import repo as events_repo
 from src.events.calendars import published_calendar
-from src.events.dependencies import MODERATOR_AUTH, AiRolesDep, EventViewerDep, OptionalAiRolesDep
+from src.events.dependencies import AiRolesDep, EventViewerDep, ModeratorDep, OptionalAiRolesDep
 from src.events.images_repo import images_repo
 from src.events.mongo import EnrollmentType, Event, PublicEvent
 from src.events.schemas import EventListItem, EventOut
@@ -110,7 +110,7 @@ async def unenroll(id: PydanticObjectId, roles: AiRolesDep) -> EventOut:
 
 
 @router.delete("/{id}")
-async def unpublish_event(id: PydanticObjectId, _: MODERATOR_AUTH) -> None:
+async def unpublish_event(id: PydanticObjectId, _: ModeratorDep) -> None:
     """Unpublish the event by erasing its public data (moderator only)."""
     event, _public = await _get_published_or_404(id)
     event.public = None

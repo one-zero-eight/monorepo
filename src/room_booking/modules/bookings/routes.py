@@ -63,10 +63,7 @@ async def bookings(
     """
 
     result = await operations.list_bookings(room_id, room_ids, start, end, include_red)
-    return [
-        operations.project_booking(booking, auth.user.email, hide_unrelated=auth.caller is not None)
-        for booking in result
-    ]
+    return [operations.project_booking(booking, auth.user.email, hide_unrelated=auth.via_ai) for booking in result]
 
 
 @router.get("/bookings/my")
@@ -83,10 +80,7 @@ async def my_bookings(
     bookings = await exchange_booking_repository.fetch_user_bookings(
         attendee_email=auth.user.email, start=start, end=end
     )
-    return [
-        operations.project_booking(booking, auth.user.email, hide_unrelated=auth.caller is not None)
-        for booking in bookings
-    ]
+    return [operations.project_booking(booking, auth.user.email, hide_unrelated=auth.via_ai) for booking in bookings]
 
 
 @router.post(
@@ -101,7 +95,7 @@ async def my_bookings(
 )
 async def create_booking(auth: UserOrAiDep, request: CreateBookingRequest) -> Booking:
     result = await operations.create_booking(auth.user, request)
-    if auth.caller is None:
+    if not auth.via_ai:
         return result
     return operations.project_booking(result, auth.user.email, hide_unrelated=True)
 
@@ -216,9 +210,9 @@ async def get_booking(outlook_booking_id: str, auth: UserOrAiDep) -> Booking:
     booking = calendar_item_to_booking(item)
     if booking is None:
         raise HTTPException(404, "Room attendee not found in booking attendees")
-    if auth.caller is not None and auth.user.email not in get_emails_to_attendees_index(item):
+    if auth.via_ai and auth.user.email not in get_emails_to_attendees_index(item):
         raise HTTPException(403, "Booking is not related to this actor")
-    return operations.project_booking(booking, auth.user.email, hide_unrelated=auth.caller is not None)
+    return operations.project_booking(booking, auth.user.email, hide_unrelated=auth.via_ai)
 
 
 @router.patch(
@@ -243,4 +237,4 @@ async def update_booking(outlook_booking_id: str, auth: UserDep, request: PatchB
     },
 )
 async def delete_booking(auth: UserOrAiDep, outlook_booking_id: str) -> None:
-    await operations.cancel_booking(auth.user, outlook_booking_id, own_only=auth.caller is not None)
+    await operations.cancel_booking(auth.user, outlook_booking_id, own_only=auth.via_ai)

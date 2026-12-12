@@ -26,7 +26,7 @@ PublicDep = Annotated[Auth | None, Depends(Accept(UserJWT(), NoToken()))]
 
 def require_admin(auth: UserDep) -> Auth:
     if "innohassle_admin" not in auth.user.roles:
-        raise HTTPException(403, "You are not an admin, not allowed to access this endpoint")
+        raise HTTPException(403, "User is not an admin")
     return auth
 
 

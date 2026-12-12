@@ -1,4 +1,4 @@
-__all__ = ["TABLETENNIS_ADMIN_AUTH", "AdminIdsDep"]
+__all__ = ["AdminIdsDep", "TableTennisAdminDep"]
 
 import asyncio
 import time as tm
@@ -7,14 +7,14 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, status
 
 from src.accounts_runtime import AccountsDep
-from src.auth import UserClaims, UserDep
+from src.auth import Auth, UserDep
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
 
 from .config import settings
 
 
-async def ensure_tabletennis_admin(auth: UserDep) -> UserClaims:
+async def ensure_tabletennis_admin(auth: UserDep) -> Auth:
     """
     Dependency to ensure the user's email is listed in tabletennis_service.admin_emails.
     """
@@ -24,14 +24,14 @@ async def ensure_tabletennis_admin(auth: UserDep) -> UserClaims:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You are not a Table Tennis administrator/coach!",
         )
-    return auth.user
+    return auth
 
 
 async def is_tabletennis_admin(auth: UserDep) -> bool:
     return auth.user.email in settings.admin_emails
 
 
-TABLETENNIS_ADMIN_AUTH = Annotated[UserClaims, Depends(ensure_tabletennis_admin)]
+TableTennisAdminDep = Annotated[Auth, Depends(ensure_tabletennis_admin)]
 
 
 ADMIN_IDS_TTL_SECONDS = 600

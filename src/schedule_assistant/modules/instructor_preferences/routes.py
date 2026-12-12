@@ -132,7 +132,7 @@ async def create_preference_share_link(
     if instructor is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Instructor not found: {instructor_id!r}")
 
-    user = moderator
+    user = moderator.user
     invite = invites.get_or_create_for_instructor(
         config_repo.term_id,
         instructor.id,

@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.auth import Accept, Auth, NoToken, ServiceJWT, UserDep, UserJWT
+from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserDep, UserJWT
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
 from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from src.schedule.modules.tags.repository import SqlTagRepository
@@ -67,21 +67,21 @@ def require_parser_or_admin(auth: Annotated[Auth, Depends(Accept(Parser, User))]
     return auth
 
 
-async def resolve_local_user(auth: Auth, users: SqlUserRepository) -> int:
-    user_id = await users.fetch_user_id_or_create(auth.user)
+async def resolve_local_user(user: UserClaims, users: SqlUserRepository) -> int:
+    user_id = await users.fetch_user_id_or_create(user)
     if user_id is None:
         raise HTTPException(401, "Unable to verify credentials")
     return user_id
 
 
 async def get_current_user_id(auth: UserDep, users: UserRepoDep) -> int:
-    return await resolve_local_user(auth, users)
+    return await resolve_local_user(auth.user, users)
 
 
 async def get_ai_current_user_id(auth: UserOrAiDep, users: UserRepoDep) -> int:
-    return await resolve_local_user(auth, users)
+    return await resolve_local_user(auth.user, users)
 
 
 CurrentUserIdDep = Annotated[int, Depends(get_current_user_id)]
 AiCurrentUserIdDep = Annotated[int, Depends(get_ai_current_user_id)]
-VerifyParserOrAdminDep = Annotated[Auth, Depends(require_parser_or_admin)]
+ParserOrAdminDep = Annotated[Auth, Depends(require_parser_or_admin)]

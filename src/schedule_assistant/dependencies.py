@@ -130,18 +130,16 @@ def is_moderator_email(email: str) -> bool:
     return any(moderator_email.casefold() == normalized for moderator_email in settings.moderator_emails)
 
 
-async def verify_moderator_dep(
-    auth: UserDep,
-) -> UserClaims:
+async def verify_moderator_dep(auth: UserDep) -> Auth:
     if not is_moderator_email(auth.user.email):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User is not a moderator",
         )
-    return auth.user
+    return auth
 
 
-ModeratorDep = Annotated[UserClaims, Depends(verify_moderator_dep)]
+ModeratorDep = Annotated[Auth, Depends(verify_moderator_dep)]
 
 
 def readable_config(config_repo: ScheduleConfigRepository, user: UserClaims | None) -> ScheduleConfigRepository:
@@ -153,7 +151,7 @@ def readable_config(config_repo: ScheduleConfigRepository, user: UserClaims | No
 def get_public_schedule_config_repository(
     config_repo: ScheduleConfigRepoDep, auth: PublicOrAiDep
 ) -> ScheduleConfigRepository:
-    return readable_config(config_repo, auth.user if auth and auth.caller is None else None)
+    return readable_config(config_repo, auth.user if auth and not auth.via_ai else None)
 
 
 PublicScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_public_schedule_config_repository)]
@@ -172,7 +170,7 @@ ReadableScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_
 def get_ai_readable_schedule_config_repository(
     config_repo: ScheduleConfigRepoDep, auth: UserOrAiDep
 ) -> ScheduleConfigRepository:
-    return readable_config(config_repo, auth.user if auth.caller is None else None)
+    return readable_config(config_repo, auth.user if not auth.via_ai else None)
 
 
 AiReadableScheduleConfigRepoDep = Annotated[

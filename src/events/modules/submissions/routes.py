@@ -5,7 +5,7 @@ from starlette.responses import RedirectResponse
 
 from src.auth import PublicDep, UserDep
 from src.events import repo as events_repo
-from src.events.dependencies import MODERATOR_AUTH, ROLES
+from src.events.dependencies import ModeratorDep, UserRolesDep
 from src.events.images_repo import images_repo
 from src.events.mongo import Event, Moderation, ModerationStatus, PublicEvent, Submission
 from src.events.schemas import DeclineBody, FeedbackBody, SubmissionListItem, SubmissionOut
@@ -27,7 +27,7 @@ async def _get_submission_or_404(id: PydanticObjectId) -> tuple[Event, Submissio
 
 
 @router.post("/{id}")
-async def submit_draft(id: PydanticObjectId, roles: ROLES) -> SubmissionOut:
+async def submit_draft(id: PydanticObjectId, roles: UserRolesDep) -> SubmissionOut:
     """Submit the draft to moderators."""
     event = await get_editable_draft(id, roles)
     reasons = eligibility_reasons(event, roles)
@@ -50,7 +50,7 @@ async def submit_draft(id: PydanticObjectId, roles: ROLES) -> SubmissionOut:
 @router.get("/")
 async def list_submissions(
     auth: UserDep,
-    roles: ROLES,
+    roles: UserRolesDep,
     status: ModerationStatus | None = None,
 ) -> list[SubmissionListItem]:
     """List submissions; moderators see all, others see only their own."""
@@ -69,7 +69,7 @@ async def list_submissions(
 
 
 @router.get("/{id}")
-async def get_submission(id: PydanticObjectId, auth: UserDep, roles: ROLES) -> SubmissionOut:
+async def get_submission(id: PydanticObjectId, auth: UserDep, roles: UserRolesDep) -> SubmissionOut:
     """Get a submission; visible to its author and to moderators."""
     event, submission = await _get_submission_or_404(id)
     if not roles.is_moderator and event.creator_id != auth.user.uid:
@@ -88,7 +88,7 @@ async def get_submission_image(id: PydanticObjectId, _: PublicDep) -> RedirectRe
 
 
 @router.post("/{id}/approve")
-async def approve_submission(id: PydanticObjectId, body: FeedbackBody, moderator: MODERATOR_AUTH) -> SubmissionOut:
+async def approve_submission(id: PydanticObjectId, body: FeedbackBody, moderator: ModeratorDep) -> SubmissionOut:
     """Approve a submission and publish its data into the public event."""
     event, submission = await _get_submission_or_404(id)
     now = utcnow()
@@ -99,7 +99,7 @@ async def approve_submission(id: PydanticObjectId, body: FeedbackBody, moderator
     event.public = PublicEvent(
         revision=submission.revision,
         submitted_at=submission.submitted_at,
-        approved_by=moderator.email,
+        approved_by=moderator.user.email,
         approved_at=now,
         enrolled_emails=previous_enrolled,
         data=submission.data,
@@ -109,7 +109,7 @@ async def approve_submission(id: PydanticObjectId, body: FeedbackBody, moderator
 
 
 @router.post("/{id}/decline")
-async def decline_submission(id: PydanticObjectId, body: DeclineBody, _: MODERATOR_AUTH) -> SubmissionOut:
+async def decline_submission(id: PydanticObjectId, body: DeclineBody, _: ModeratorDep) -> SubmissionOut:
     """Decline a submission with required feedback."""
     event, submission = await _get_submission_or_404(id)
     now = utcnow()

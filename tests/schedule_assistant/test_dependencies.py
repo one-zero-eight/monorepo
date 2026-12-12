@@ -40,4 +40,4 @@ async def test_verify_moderator_dep_allows_moderator(monkeypatch: pytest.MonkeyP
 
     result = await verify_moderator_dep(Auth(user))
 
-    assert result == user
+    assert result == Auth(user)

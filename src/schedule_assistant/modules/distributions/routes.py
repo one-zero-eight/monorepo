@@ -404,7 +404,7 @@ async def apply_distribution(
             )
         )
 
-    uploaded_by = moderator.email
+    uploaded_by = moderator.user.email
     revision = config_repo.replace_student_group_students(
         updates,
     )

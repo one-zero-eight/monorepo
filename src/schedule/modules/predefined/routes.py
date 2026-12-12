@@ -2,7 +2,7 @@ from fastapi import APIRouter
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
 from src.auth.openapi import FORBIDDEN, UNAUTHORIZED
-from src.schedule.dependencies import EventGroupRepoDep, VerifyParserOrAdminDep
+from src.schedule.dependencies import EventGroupRepoDep, ParserOrAdminDep
 from src.schedule.modules.predefined.repository import predefined_repository
 from src.schedule.modules.predefined.storage import JsonPredefinedUsers
 
@@ -17,7 +17,7 @@ router = APIRouter(prefix="", tags=["Predefined"], route_class=AutoDeriveRespons
         403: FORBIDDEN,
     },
 )
-async def get_predefined_data(_: VerifyParserOrAdminDep) -> JsonPredefinedUsers:
+async def get_predefined_data(_: ParserOrAdminDep) -> JsonPredefinedUsers:
     return predefined_repository.storage
 
 
@@ -32,7 +32,7 @@ async def get_predefined_data(_: VerifyParserOrAdminDep) -> JsonPredefinedUsers:
     },
 )
 async def update_predefined_data(
-    _: VerifyParserOrAdminDep,
+    _: ParserOrAdminDep,
     user_storage: JsonPredefinedUsers,
     event_group_repo: EventGroupRepoDep,
 ) -> list[str]:

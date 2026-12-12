@@ -717,7 +717,7 @@ async def get_participating_meetings(
 async def get_meeting(meeting_ref: str, auth: UserOrAiDep, accounts: AccountsDep) -> EventView:
     """Get meeting details and participants' availability."""
     event = await _get_meeting_or_404(meeting_ref)
-    if auth.caller is not None:
+    if auth.via_ai:
         return _own_availability(event, auth.user)
     return await _full_event_view(event, accounts)
 
@@ -849,7 +849,7 @@ async def update_participant(
     _ensure_active(event)
 
     event = await events_repo.update_participant(event, participant_in, user_id=auth.user.uid)
-    if auth.caller is not None:
+    if auth.via_ai:
         return _own_availability(event, auth.user)
     return await _full_event_view(event, accounts)
 
