@@ -19,6 +19,7 @@ import pymupdf
 import pytest
 import respx
 import yaml
+from pydantic import SecretStr
 from pymongo import AsyncMongoClient
 from sqlalchemy import delete, insert
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -29,7 +30,7 @@ from src.common_datetime import moscow_now, moscow_today
 from src.music_room.models import Booking, User
 from src.music_room_bot.api_client import MusicRoomApi
 from src.printers_bot.api_client import PrintersApi
-from tests.conftest_runtime_settings import MUSIC_ROOM_API_KEY, MUSIC_ROOM_BOT_TOKEN, PRINTERS_BOT_TOKEN
+from tests.conftest_runtime_settings import MUSIC_ROOM_BOT_TOKEN, PRINTERS_BOT_TOKEN
 
 ROOT = Path(__file__).parents[2]
 
@@ -96,6 +97,9 @@ def test_separate_process_workflows_and_single_notification_owner(
     tmp_path: Path,
     music_room_process_database_url: str,
     inh_accounts_mock_users: dict,
+    internal_signing_key,
+    make_internal_token,
+    monkeypatch,
     socket_enabled,
 ):
     from src.printers.config import settings as printer_settings
@@ -113,31 +117,38 @@ def test_separate_process_workflows_and_single_notification_owner(
         json.dumps(
             {
                 "now": now.isoformat(),
-                "accounts_user": inh_accounts_mock_users["test-user-1"],
+                "accounts_user": {
+                    **inh_accounts_mock_users["507f1f77bcf86cd799439050"],
+                    "id": "507f1f77bcf86cd799439014",
+                },
+                "jwks": {"keys": [internal_signing_key.as_dict(private=False)]},
                 "scan_pdf": str(scan_path),
                 "telegram_events": str(events_path),
             }
         )
     )
     settings_path = tmp_path / "settings.yaml"
+    accounts = {"api_url": "https://accounts.test"}
     config = {
-        "accounts": {"mock": True, "api_url": "https://accounts.test", "api_jwt_token": "test-only-token"},
+        "environment": "testing",
         "music_room_service": {
+            "accounts": accounts,
             "db_url": music_room_process_database_url,
-            "api_key": MUSIC_ROOM_API_KEY,
-            "bot_token": MUSIC_ROOM_BOT_TOKEN,
-            "bot_webhook_url": "http://127.0.0.1:1",
+            "music_room_bot": {
+                "api_url": "http://127.0.0.1:1",
+                "local_token": make_internal_token("music-room-bot", scope="music-room-bot/s2s", act_sub="all"),
+            },
         },
-        "music_room_bot_service": {"bot_token": MUSIC_ROOM_BOT_TOKEN},
+        "music_room_bot_service": {"accounts": accounts, "bot_token": MUSIC_ROOM_BOT_TOKEN},
         "printers_service": {
-            "bot_token": PRINTERS_BOT_TOKEN,
+            "accounts": accounts,
             "mongo": {"uri": mongo_uri},
             "temp_dir": str(tmp_path / "printers"),
             "auto_crop_model_path": str(ROOT / "models/printers/fastvit_sa24_h_e_bifpn_256_fp32.onnx"),
             "printers_list": [{"cups_name": "test-printer", "display_name": "Test", "ipp": "printer.test:631"}],
             "scanners_list": [{"name": "test-scanner", "display_name": "Test", "escl": "https://scanner.test/eSCL"}],
         },
-        "printers_bot_service": {"bot_token": PRINTERS_BOT_TOKEN},
+        "printers_bot_service": {"accounts": accounts, "bot_token": PRINTERS_BOT_TOKEN},
     }
     settings_path.write_text(yaml.safe_dump(config))
     reminder_start = (now + dtm.timedelta(hours=1, seconds=30)).replace(tzinfo=None)
@@ -182,7 +193,7 @@ def test_separate_process_workflows_and_single_notification_owner(
         with respx.mock(assert_all_mocked=True, assert_all_called=False) as local, ExitStack() as processes:
             local.route(host="127.0.0.1").pass_through()
             webhook_url = processes.enter_context(app_process("music_room_bot", settings_path, data_path))
-            config["music_room_service"]["bot_webhook_url"] = webhook_url
+            config["music_room_service"]["music_room_bot"]["api_url"] = webhook_url
             settings_path.write_text(yaml.safe_dump(config))
             music_url = processes.enter_context(app_process("music_room", settings_path, data_path))
             # A second API replica must not send the same startup reminder.
@@ -190,14 +201,71 @@ def test_separate_process_workflows_and_single_notification_owner(
             printer_url = processes.enter_context(app_process("printers", settings_path, data_path))
 
             async def workflows() -> None:
-                music = MusicRoomApi(music_url, MUSIC_ROOM_BOT_TOKEN)
-                printers = PrintersApi(printer_url, PRINTERS_BOT_TOKEN)
+                from src.accounts_runtime import get_accounts
+
+                monkeypatch.setattr(get_accounts("music-room-bot"), "api_key", SecretStr("inh_svc_music-bot-test-only"))
+                monkeypatch.setattr(
+                    get_accounts("printers-bot"), "api_key", SecretStr("inh_svc_printers-bot-test-only")
+                )
+
+                # The gateway is an external HTTP boundary here; the receiving applications still perform real
+                # Ed25519/audience/issuer/policy verification in separate OS processes.
+                async def forward(request: httpx.Request) -> httpx.Response:
+                    music_request = request.url.path.startswith("/music-room/v0/")
+                    audience = "music-room" if music_request else "printers"
+                    target = music_url if music_request else printer_url
+                    prefix = "/music-room/v0" if music_request else "/printers/v0"
+                    actor = request.headers.get("X-Telegram-User-Id")
+                    assert actor in (None, "1001")
+                    token = make_internal_token(
+                        audience,
+                        scope="music-room/bot music-room/s2s" if music_request else "printers/bot",
+                        act_sub="507f1f77bcf86cd799439014" if actor else "all",
+                        **(
+                            {
+                                "email": "test-user-1@innopolis.university",
+                                "telegram_id": 1001,
+                                "name": "Test User One",
+                                "telegram_username": "test_user_one",
+                                "roles": ["student"],
+                            }
+                            if actor
+                            else {}
+                        ),
+                    )
+                    headers = {
+                        name: value
+                        for name, value in request.headers.items()
+                        if name not in {"host", "authorization", "x-telegram-user-id", "x-innohassle-user-id", "cookie"}
+                    }
+                    headers["Authorization"] = "Bearer " + token
+                    async with httpx.AsyncClient(timeout=10) as transport:
+                        response = await transport.request(
+                            request.method,
+                            target + request.url.raw_path.decode().removeprefix(prefix),
+                            headers=headers,
+                            content=await request.aread(),
+                        )
+                    return httpx.Response(
+                        response.status_code,
+                        content=response.content,
+                        headers={
+                            name: value
+                            for name, value in response.headers.items()
+                            if name not in {"content-encoding", "content-length", "transfer-encoding"}
+                        },
+                    )
+
+                local.route(host="api.innohassle.ru", path__startswith="/music-room/v0/").mock(side_effect=forward)
+                local.route(host="api.innohassle.ru", path__startswith="/printers/v0/").mock(side_effect=forward)
+                music = MusicRoomApi("https://api.innohassle.ru/music-room/v0")
+                printers = PrintersApi("https://api.innohassle.ru/printers/v0")
                 try:
                     musician = await music.get_me(1001)
                     assert musician is not None and musician.email == "test-user-1@innopolis.university"
                     image = await music.get_image_schedule(moscow_today(), 1001)
                     assert image is not None and image.startswith(bytes.fromhex("89504e47"))
-                    export = await music.export_users_as_bot()
+                    export = await music.export_users_for_receptionists()
                     assert export is not None and export[0].startswith(b"PK")
                     bookings = await music.get_user_bookings(1001)
                     assert bookings is not None and len(bookings) == 1
