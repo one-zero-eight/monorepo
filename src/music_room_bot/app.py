@@ -9,7 +9,7 @@ from aiogram.utils.i18n.middleware import SimpleI18nMiddleware
 from aiogram_dialog import setup_dialogs
 from aiogram_dialog.api.exceptions import UnknownIntent
 
-from src.common_aiogram import CustomDispatcher, LogAllEventsMiddleware, create_session
+from src.common_aiogram import CustomDispatcher, LogAllEventsMiddleware, create_session, user_api_middleware
 from src.logging_ import logger
 from src.music_room_bot.api_client import MusicRoomApi
 from src.music_room_bot.constants import bot_commands, bot_description, bot_name, bot_short_description
@@ -27,6 +27,7 @@ bot = Bot(token=settings.bot_token.get_secret_value(), session=session)
 
 
 dp = CustomDispatcher(storage=create_storage())
+dp.update.outer_middleware(user_api_middleware)
 log_all_events_middleware = LogAllEventsMiddleware()
 dp.message.middleware(log_all_events_middleware)
 dp.callback_query.middleware(log_all_events_middleware)
@@ -61,10 +62,7 @@ dialog_i18n_middleware.setup(dp)
 
 
 async def fetch_users_list(api_client: MusicRoomApi) -> BufferedInputFile:
-    response = await api_client.export_users_for_receptionists()
-    if not response:
-        raise RuntimeError("Couldn't fetch the list of users from API")
-    bytes_, filename = response
+    bytes_, filename = await api_client.export_users_for_receptionists()
     return BufferedInputFile(bytes_, filename)
 
 

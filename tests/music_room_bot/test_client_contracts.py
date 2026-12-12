@@ -4,14 +4,42 @@ import json
 
 import httpx
 import pytest
+from aiogram import Bot, Dispatcher
+from aiogram.types import CallbackQuery, Update, User
 from pydantic import SecretStr
 
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.music_room import ApiError
 from src.clients.music_room_bot import BookingInfo, MusicRoomBotClient
+from src.common_aiogram import user_api_middleware
 from src.common_config import ServiceToServiceSettings
 from src.common_datetime import MOSCOW_TZ
-from src.music_room_bot.api_client import MusicRoomApi
+from src.music_room_bot.api_client import MusicRoomApi, MusicRoomUserApi
+from src.music_room_bot.filters import RegisteredUserFilter
+from tests.conftest_runtime_settings import MUSIC_ROOM_BOT_TOKEN
+
+
+@pytest.mark.asyncio
+async def test_filter_and_callback_use_the_same_sender():
+    dispatcher = Dispatcher()
+    dispatcher.update.outer_middleware(user_api_middleware)
+
+    @dispatcher.callback_query(RegisteredUserFilter())
+    async def handle(_callback: CallbackQuery, api: MusicRoomUserApi, api_user_id: int):
+        assert api_user_id == 42
+        return await api.get_user_bookings()
+
+    def boundary(request):
+        assert request.headers["X-Telegram-User-Id"] == "1001"
+        return httpx.Response(200, json=42 if request.url.path == "/users/sync_telegram_alias" else [])
+
+    sender = User(id=1001, is_bot=False, first_name="Alice", username="alice")
+    callback = CallbackQuery(id="1", from_user=sender, chat_instance="9999", data="bookings")
+    async with Bot(MUSIC_ROOM_BOT_TOKEN) as bot, httpx.AsyncClient(transport=httpx.MockTransport(boundary)) as http:
+        api_client = MusicRoomApi(http, "https://api.test")
+        assert (
+            await dispatcher.feed_update(bot, Update(update_id=1, callback_query=callback), api_client=api_client) == []
+        )
 
 
 @pytest.mark.asyncio
@@ -40,13 +68,15 @@ async def test_per_request_actor_and_process_token_do_not_leak_between_users_or_
         caller_accounts, ServiceToServiceSettings(api_url="https://api.innohassle.ru"), audience="music-room"
     )
     async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(boundary)) as http:
-        api = MusicRoomApi(http, auth.api_url)
-        await api.get_user_bookings(1001)
-        await api.get_daily_bookings(1001, "2030-01-07")
-        await api.get_user_bookings(1002)
-        await api.get_image_schedule(dtm.date(2030, 1, 7), 1001)
-        await api.export_users_for_receptionists()
-        await api.export_users(1002)
+        factory = MusicRoomApi(http, auth.api_url)
+        api = factory.for_user(1001)
+        other = factory.for_user(1002)
+        await api.get_user_bookings()
+        await api.get_daily_bookings("2030-01-07")
+        await other.get_user_bookings()
+        await api.get_image_schedule(dtm.date(2030, 1, 7))
+        await factory.export_users_for_receptionists()
+        await other.export_users()
         assert [r.headers.get("X-Telegram-User-Id") for r in captured] == ["1001", "1001", "1002", "1001", None, "1002"]
         assert all(r.headers["Authorization"] == "Bearer inh_svc_test-process-token" for r in captured)
         assert captured[-2].url.path == "/users/export"
@@ -56,7 +86,7 @@ async def test_per_request_actor_and_process_token_do_not_leak_between_users_or_
         assert "X-Telegram-User-Id" not in http.headers
         assert all(r.extensions["timeout"]["read"] == 5 for r in captured)
         caller_accounts.api_key = SecretStr("inh_svc_updated-process-token")
-        await asyncio.gather(api.get_user_bookings(1001), api.get_user_bookings(1002))
+        await asyncio.gather(api.get_user_bookings(), other.get_user_bookings())
         assert {r.headers["X-Telegram-User-Id"] for r in captured[-2:]} == {"1001", "1002"}
         assert all(r.headers["Authorization"] == "Bearer inh_svc_updated-process-token" for r in captured[-2:])
 
@@ -76,8 +106,8 @@ async def test_admin_status_carries_requester_separately_from_target(caller_acco
         caller_accounts, ServiceToServiceSettings(api_url="https://api.innohassle.ru"), audience="music-room"
     )
     async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(boundary)) as http:
-        api = MusicRoomApi(http, auth.api_url)
-        assert await api.set_user_status(1001, 1002, UserStatus.SENIOR)
+        api = MusicRoomApi(http, auth.api_url).for_user(1001)
+        assert await api.set_user_status(1002, UserStatus.SENIOR)
         request = captured[0]
         assert request.headers["X-Telegram-User-Id"] == "1001"
         assert request.url.params["telegram_id"] == "1002"
@@ -150,8 +180,8 @@ async def test_registration_sends_identity_only_in_credentials(caller_accounts, 
         caller_accounts, ServiceToServiceSettings(api_url="https://api.innohassle.ru"), audience="music-room"
     )
     async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(boundary)) as http:
-        api = MusicRoomApi(http, auth.api_url)
-        result = await api.start_registration(1001)
+        api = MusicRoomApi(http, auth.api_url).for_user(1001)
+        result = await api.start_registration()
         assert result[0] is (True if status == 200 else False if status == 409 else None)
         assert len(captured) == 1
         request = captured[0]
@@ -166,7 +196,7 @@ async def test_registration_sends_identity_only_in_credentials(caller_accounts, 
 async def test_lookup_propagates_credential_and_upstream_errors(status):
     transport = httpx.MockTransport(lambda request: httpx.Response(status, text="unavailable"))
     async with httpx.AsyncClient(transport=transport) as http:
-        api = MusicRoomApi(http, "https://api.test")
+        api = MusicRoomApi(http, "https://api.test").for_user(1001)
         with pytest.raises(ApiError) as error:
-            await api.get_me(1001)
+            await api.get_me()
     assert error.value.status_code == status

@@ -6,7 +6,7 @@ from aiogram.fsm.state import State, StatesGroup, any_state
 from aiogram.types import LoginUrl, Message
 from aiogram.utils.i18n import gettext as _
 
-from src.music_room_bot.api_client import MusicRoomApi
+from src.music_room_bot.api_client import MusicRoomUserApi
 from src.music_room_bot.config import settings
 from src.music_room_bot.constants import rules_confirmation_message
 from src.music_room_bot.filters import EmptyUsernameFilter, RegisteredUserFilter
@@ -32,10 +32,10 @@ async def empty_username(__, bot: Bot, state: FSMContext, event_from_user: types
 
 @router.message(any_state, ~RegisteredUserFilter())
 @router.callback_query(any_state, ~RegisteredUserFilter())
-async def not_registered(__, bot: Bot, state: FSMContext, event_from_user: types.User, api_client: MusicRoomApi):
+async def not_registered(__, bot: Bot, state: FSMContext, event_from_user: types.User, api: MusicRoomUserApi):
 
     bot_name = (await bot.me()).username
-    is_new_user, _detail = await api_client.start_registration(event_from_user.id)
+    is_new_user, _detail = await api.start_registration()
 
     if is_new_user is None:
         connect_kb = types.InlineKeyboardMarkup(
@@ -125,7 +125,7 @@ async def confirm_rules(message: Message, state: FSMContext):
 # Commands (/menu, /my_bookings, ...) are let through so the user is never trapped here.
 @router.message(RegistrationStates.russian_name_requested, ~F.text.startswith("/"))
 async def set_russian_name(
-    message: Message, bot: Bot, state: FSMContext, event_from_user: types.User, api_client: MusicRoomApi
+    message: Message, bot: Bot, state: FSMContext, event_from_user: types.User, api: MusicRoomUserApi
 ):
 
     name = (message.text or "").strip()
@@ -136,11 +136,11 @@ async def set_russian_name(
         )
         return
 
-    me = await api_client.get_me(event_from_user.id)
+    me = await api.get_me()
     alias = me.alias if me and me.alias else event_from_user.username
     if alias is None:
         raise ValueError("Registered user has no Telegram username")
-    ok, _detail = await api_client.fill_profile(event_from_user.id, name=name, alias=alias)
+    ok, _detail = await api.fill_profile(name=name, alias=alias)
     if not ok:
         await bot.send_message(
             event_from_user.id,

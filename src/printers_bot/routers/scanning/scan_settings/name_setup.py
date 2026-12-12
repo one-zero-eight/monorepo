@@ -2,7 +2,7 @@ from aiogram import Bot, F, Router, html
 from aiogram.types import BufferedInputFile, CallbackQuery, InputMediaDocument, Message
 
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import PrintersApi
+from src.printers_bot.api_client import PrintersUserApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_tools import discard_job_settings_message
 from src.printers_bot.routers.scanning.scanning_states import ScanWork
@@ -35,7 +35,7 @@ async def scan_options_name(callback: CallbackQuery, state: PrinterFSMContext, b
 
 
 @router.message(ScanWork.setup_name, F.text)
-async def apply_settings_name(message: Message, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi):
+async def apply_settings_name(message: Message, state: PrinterFSMContext, bot: Bot, api: PrintersUserApi):
     await message.delete()
 
     assert message.text is not None
@@ -62,9 +62,9 @@ async def apply_settings_name(message: Message, state: PrinterFSMContext, bot: B
     assert "scan_server_name" in data
     assert data["scan_server_name"] is not None
 
-    file = await api_client.get_scanned_file(state.key.user_id, data["scan_server_name"])
+    file = await api.get_scanned_file(data["scan_server_name"])
     input_file = BufferedInputFile(file, filename=new_scan_name)
-    scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
+    scanner_status = await api.get_scanner_status(data.get("scanner"))
     text, markup = format_scanning_paused_message(data, scanner_status)
 
     await state.set_state(ScanWork.pause_menu)

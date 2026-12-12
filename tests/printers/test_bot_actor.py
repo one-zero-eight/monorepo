@@ -20,6 +20,7 @@ from aiogram.types import CallbackQuery, Chat, Document, File, Message, Update, 
 
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.printers import PrintingOptions, ScanningOptions
+from src.common_aiogram import user_api_middleware
 from src.common_config import ServiceToServiceSettings
 from src.printers_bot.api_client import PrintersApi
 from src.printers_bot.entry_filters import CallbackFromConfirmationMessageFilter
@@ -119,6 +120,7 @@ async def flow(app, monkeypatch, users, make_internal_token, printers_bot_accoun
     original_tasks = set(tools.expiration_tasks)
     session = TelegramBoundary(SCANS.read_bytes())
     dispatcher = Dispatcher(storage=MemoryStorage())
+    dispatcher.update.outer_middleware(user_api_middleware)
     dispatcher.message.outer_middleware(PrinterFSMContextMiddleware())
     dispatcher.callback_query.outer_middleware(PrinterFSMContextMiddleware())
     router = Router()
@@ -327,7 +329,7 @@ def test_group_command_interrupts_only_own_print_or_scan_work(
 ):
     async def scenario():
         async with bot_flow() as (dispatcher, bot, telegram, captured):
-            api_client = dispatcher["api_client"]
+            api = dispatcher["api_client"].for_user(3001)
             chat_id = -1009000
             owner = context(dispatcher, bot, chat_id, 3001)
             foreign = context(dispatcher, bot, chat_id, 3002)
@@ -349,15 +351,15 @@ def test_group_command_interrupts_only_own_print_or_scan_work(
                 }
             )
             if equipment == "printer":
-                prepared = await api_client.prepare_document(3001, "input.pdf", io.BytesIO(telegram.pdf))
-                job = await api_client.begin_job(3001, prepared.filename, "test-printer", PrintingOptions())
+                prepared = await api.prepare_document("input.pdf", io.BytesIO(telegram.pdf))
+                job = await api.begin_job(prepared.filename, "test-printer", PrintingOptions())
                 await owner.update_data(job_id=job)
                 await owner.set_state(PrintWork.printing)
                 cancel_path = "/print/cancel"
             else:
-                scanner = await api_client.get_scanner(3001, "test-scanner")
+                scanner = await api.get_scanner("test-scanner")
                 assert scanner is not None
-                job = await api_client.start_manual_scan(3001, scanner, ScanningOptions(crop="false"))
+                job = await api.start_manual_scan(scanner, ScanningOptions(crop="false"))
                 await owner.update_data(scan_job_id=job)
                 await owner.set_state(ScanWork.pause_menu)
                 cancel_path = "/scan/manual/cancel_scan"
@@ -382,7 +384,7 @@ def test_group_command_interrupts_only_own_print_or_scan_work(
 
 
 @pytest.mark.parametrize("equipment", ["printer", "scanner"])
-def test_status_background_continuation_uses_fsm_actor_not_bot_reply_sender_or_chat(
+def test_status_background_continuation_uses_update_sender_not_bot_reply_sender_or_chat(
     printers_client, bot_flow, monkeypatch, equipment
 ):
     async def scenario():

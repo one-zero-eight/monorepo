@@ -9,11 +9,11 @@ from aiogram.fsm.state import any_state
 from aiogram.types import BufferedInputFile
 from aiogram.utils.i18n import gettext as _
 
-from src.common_aiogram import accessible_message, callback_message, event_user
+from src.common_aiogram import accessible_message, callback_message
 from src.common_datetime import moscow_today
 from src.logging_ import logger
 from src.music_room_bot import constants
-from src.music_room_bot.api_client import MusicRoomApi
+from src.music_room_bot.api_client import MusicRoomUserApi
 
 router = Router(name="schedule")
 
@@ -40,9 +40,9 @@ def get_image_schedule_kb() -> types.InlineKeyboardMarkup:
 @router.message(
     any_state, (F.text == constants.image_schedule_message) | (F.text == constants.image_schedule_message_en)
 )
-async def get_image_schedule(message: types.Message, api_client: MusicRoomApi):
+async def get_image_schedule(message: types.Message, api: MusicRoomUserApi):
     start_of_week = get_start_of_week()
-    image_bytes = await api_client.get_image_schedule(start_of_week, event_user(message).id)
+    image_bytes = await api.get_image_schedule(start_of_week)
     photo = BufferedInputFile(image_bytes, "schedule.png")
     await message.answer(_("Sending image for the current week..."))
     await message.answer_photo(photo=photo)
@@ -67,12 +67,12 @@ def get_start_of_week(current_week=True):
 
 
 @router.callback_query(ImageScheduleCallbackData.filter(F.key))
-async def get_image_schedule_for_current_week(callback: types.CallbackQuery, bot: Bot, api_client: MusicRoomApi):
+async def get_image_schedule_for_current_week(callback: types.CallbackQuery, bot: Bot, api: MusicRoomUserApi):
     await callback.answer()
     choice = callback.data
     chat_id = callback.from_user.id
     start_of_week = get_start_of_week(choice == "schedule:current_week")
-    image_bytes = await api_client.get_image_schedule(start_of_week, callback.from_user.id)
+    image_bytes = await api.get_image_schedule(start_of_week)
     photo = BufferedInputFile(image_bytes, "schedule.png")
     if choice == "schedule:current_week":
         await callback_message(callback).answer(_("Sending image for the current week..."))

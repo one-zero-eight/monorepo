@@ -33,45 +33,44 @@ def test_actual_bot_adapter_registration_self_booking_png_usage_alias_and_backgr
             inh_accounts_mock_users,
             make_internal_token,
         )
-        async with service_client(caller_accounts, integration, "music-room", MusicRoomApi, transport=transport) as api:
-            assert (await api.start_registration(REGISTERED_TELEGRAM_ID))[0] is True
-            assert (await api.start_registration(REGISTERED_TELEGRAM_ID))[0] is False
-            assert (await api.start_registration(4242))[0] is None
-            me = await api.get_me(REGISTERED_TELEGRAM_ID)
+        async with service_client(
+            caller_accounts, integration, "music-room", MusicRoomApi, transport=transport
+        ) as bot_api:
+            api = bot_api.for_user(REGISTERED_TELEGRAM_ID)
+            assert (await api.start_registration())[0] is True
+            assert (await api.start_registration())[0] is False
+            assert (await bot_api.for_user(4242).start_registration())[0] is None
+            me = await api.get_me()
             assert me is not None
 
-            assert await api.sync_telegram_alias(REGISTERED_TELEGRAM_ID, "new_own_alias") == me.id
-            assert (await api.fill_profile(REGISTERED_TELEGRAM_ID, "Test Musician", "new_own_alias"))[0] is True
+            assert await api.sync_telegram_alias("new_own_alias") == me.id
+            assert (await api.fill_profile("Test Musician", "new_own_alias"))[0] is True
             body = booking_body()
             start = dtm.datetime.fromisoformat(body["time_start"])
             end = dtm.datetime.fromisoformat(body["time_end"])
-            success, booking = await api.book(REGISTERED_TELEGRAM_ID, start.date(), start.time(), end.time())
+            success, booking = await api.book(start.date(), start.time(), end.time())
             assert success is True
             assert booking.user_id == me.id
-            assert await api.get_remaining_daily_hours(
-                REGISTERED_TELEGRAM_ID, start.date().isoformat()
-            ) == pytest.approx(1)
-            assert await api.get_remaining_weekly_hours(
-                REGISTERED_TELEGRAM_ID, start.date().isoformat()
-            ) == pytest.approx(3)
-            daily = await api.get_daily_bookings(REGISTERED_TELEGRAM_ID, start.date().isoformat())
+            assert await api.get_remaining_daily_hours(start.date().isoformat()) == pytest.approx(1)
+            assert await api.get_remaining_weekly_hours(start.date().isoformat()) == pytest.approx(3)
+            daily = await api.get_daily_bookings(start.date().isoformat())
             assert daily[0]["id"] == booking.id
             week_start = start.date() - dtm.timedelta(days=start.weekday())
-            png = await api.get_image_schedule(week_start, REGISTERED_TELEGRAM_ID)
+            png = await api.get_image_schedule(week_start)
             assert png is not None and png.startswith(bytes.fromhex("89504e470d0a1a0a"))
             # The historical renderer highlights by Telegram ID, not local SQL ID.
             with Image.open(io.BytesIO(png)) as image:
                 colors = image.convert("RGB").getcolors(maxcolors=image.width * image.height)
                 assert colors is not None and any(color == (203, 231, 203) for _, color in colors)
-            mine = await api.get_user_bookings(REGISTERED_TELEGRAM_ID)
+            mine = await api.get_user_bookings()
             assert mine is not None and [item["id"] for item in mine] == [booking.id]
-            assert await api.export_users(REGISTERED_TELEGRAM_ID) is None  # ordinary actor is not an administrator
-            document = await api.export_users_for_receptionists()
+            assert await api.export_users() is None  # ordinary actor is not an administrator
+            document = await bot_api.export_users_for_receptionists()
             assert document is not None and document[0].startswith(b"PK")
             assert document[1].endswith(".docx")
-            assert await api.delete_booking(booking.id, REGISTERED_TELEGRAM_ID)
-            assert await api.submit_still_using_answer(REGISTERED_TELEGRAM_ID, False)
-            me = await api.get_me(REGISTERED_TELEGRAM_ID)
+            assert await api.delete_booking(booking.id)
+            assert await api.submit_still_using_answer(False)
+            me = await api.get_me()
             assert me is not None and me.is_using_music_room is False
 
     music_room_client.portal.call(workflow)
@@ -96,21 +95,25 @@ def test_actual_admin_adapter_checks_requester_role_not_target_or_accounts_privi
             inh_accounts_mock_users,
             make_internal_token,
         )
-        async with service_client(caller_accounts, integration, "music-room", MusicRoomApi, transport=transport) as api:
-            assert await api.set_user_status(REGISTERED_TELEGRAM_ID, 2002, UserStatus.SENIOR)
-            target = await api.get_me(2002)
+        async with service_client(
+            caller_accounts, integration, "music-room", MusicRoomApi, transport=transport
+        ) as bot_api:
+            api = bot_api.for_user(REGISTERED_TELEGRAM_ID)
+            other = bot_api.for_user(2002)
+            assert await api.set_user_status(2002, UserStatus.SENIOR)
+            target = await other.get_me()
             assert target is not None and target.status == UserStatus.SENIOR
-            assert not await api.set_user_status(2002, REGISTERED_TELEGRAM_ID, UserStatus.BANNED)
+            assert not await other.set_user_status(REGISTERED_TELEGRAM_ID, UserStatus.BANNED)
             with pytest.raises(ApiError) as denied:
-                await api.get_all_users(2002)
+                await other.get_all_users()
             assert denied.value.status_code == 403
-            assert len(await api.get_all_users(REGISTERED_TELEGRAM_ID)) == 2
+            assert len(await api.get_all_users()) == 2
             with pytest.raises(ApiError) as denied:
-                await api.get_user(2002, telegram_id=REGISTERED_TELEGRAM_ID)
+                await other.get_user(telegram_id=REGISTERED_TELEGRAM_ID)
             assert denied.value.status_code == 403
-            assert await api.get_user(REGISTERED_TELEGRAM_ID, telegram_id=9999) is None
-            assert await api.get_user(REGISTERED_TELEGRAM_ID, telegram_id=2002) is not None
-            assert await api.export_users(REGISTERED_TELEGRAM_ID) is not None
+            assert await api.get_user(telegram_id=9999) is None
+            assert await api.get_user(telegram_id=2002) is not None
+            assert await api.export_users() is not None
 
     music_room_client.portal.call(workflow)
 
@@ -174,7 +177,7 @@ async def test_bot_mutation_timeout_is_not_resent(caller_accounts):
         audience="music-room",
     )
     async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(boundary)) as http:
-        api = MusicRoomApi(http, auth.api_url)
+        api = MusicRoomApi(http, auth.api_url).for_user(1001)
         with pytest.raises(TransportError, match="Unknown mutation outcome"):
-            await api.set_user_status(1001, 1002, UserStatus.SENIOR)
+            await api.set_user_status(1002, UserStatus.SENIOR)
         assert len(captured) == 1

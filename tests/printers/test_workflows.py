@@ -36,10 +36,11 @@ def test_prepare_print_cancel_and_user_isolation(
         )
         async with service_client(
             printers_bot_accounts, integration, "printers", PrintersApi, transport=transport
-        ) as api:
-            prepared = await api.prepare_document(3001, "scan.pdf", io.BytesIO(SCANS.read_bytes()))
+        ) as bot_api:
+            api = bot_api.for_user(3001)
+            prepared = await api.prepare_document("scan.pdf", io.BytesIO(SCANS.read_bytes()))
             assert prepared.pages == 5
-            downloaded = await api.get_prepared_document(3001, prepared.filename)
+            downloaded = await api.get_prepared_document(prepared.filename)
             with pymupdf.open(stream=downloaded, filetype="pdf") as pdf:
                 assert len(pdf) == 5
             # A different valid Accounts identity must not read another user's file.
@@ -51,9 +52,9 @@ def test_prepare_print_cancel_and_user_isolation(
                     headers={"Authorization": "Bearer " + token},
                 )
             assert forbidden.status_code == 404
-            assert len(await api.get_printers_list(3001)) == 1
+            assert len(await api.get_printers_list()) == 1
             options = PrintingOptions(copies="2", page_ranges="1-2", number_up="2", sides="two-sided-long-edge")
-            job = await api.begin_job(3001, prepared.filename, "test-printer", options)
+            job = await api.begin_job(prepared.filename, "test-printer", options)
             assert job == 42
             args, kwargs = cups_server.printFile.call_args
             assert args[0] == "test-printer"
@@ -64,16 +65,16 @@ def test_prepare_print_cancel_and_user_isolation(
                 "sides": "two-sided-long-edge",
                 "job-billing": ACTOR,
             }
-            assert (await api.check_job(3001, job)).job_state == 5
-            await api.cancel_job(3001, job)
+            assert (await api.check_job(job)).job_state == 5
+            await api.cancel_job(job)
             cups_server.cancelJob.assert_called_once_with(42, True)
             with pytest.raises(ApiError) as deleted:
-                await api.get_prepared_document(3001, prepared.filename)
+                await api.get_prepared_document(prepared.filename)
             assert deleted.value.status_code == 404
-            another = await api.prepare_document(3001, "scan.pdf", io.BytesIO(SCANS.read_bytes()))
-            await api.cancel_not_started_job(3001, another.filename)
+            another = await api.prepare_document("scan.pdf", io.BytesIO(SCANS.read_bytes()))
+            await api.cancel_not_started_job(another.filename)
             with pytest.raises(ApiError):
-                await api.get_prepared_document(3001, another.filename)
+                await api.get_prepared_document(another.filename)
 
     assert printers_client.portal is not None
     printers_client.portal.call(scenario)
@@ -97,7 +98,8 @@ def test_manual_and_adf_scan_merge_remove_and_crop(
             expected_pages = page_digests(original)
         async with service_client(
             printers_bot_accounts, integration, "printers", PrintersApi, transport=transport
-        ) as api:
+        ) as bot_api:
+            api = bot_api.for_user(3001)
             with respx.mock(assert_all_called=True, assert_all_mocked=False) as equipment:
                 start = equipment.post("https://scanner.test/eSCL/ScanJobs").respond(
                     201, headers={"Location": "/eSCL/ScanJobs/urn:uuid:test-job"}
@@ -107,31 +109,31 @@ def test_manual_and_adf_scan_merge_remove_and_crop(
                 )
                 equipment.delete("https://scanner.test/eSCL/ScanJobs/urn:uuid:test-job").respond(200)
                 options = ScanningOptions(quality="300", crop="false", sides="false")
-                job = await api.start_manual_scan(3001, scanner, options)
+                job = await api.start_manual_scan(scanner, options)
                 assert job == "urn:uuid:test-job"
                 assert b"<scan:InputSource>Platen</scan:InputSource>" in start.calls[-1].request.content
-                first = await api.wait_and_merge_manual_scan(3001, scanner, job, None)
+                first = await api.wait_and_merge_manual_scan(scanner, job, None)
                 assert first is not None and first.page_count == 5
-                job = await api.start_manual_scan(3001, scanner, options)
-                merged = await api.wait_and_merge_manual_scan(3001, scanner, job, first.filename)
+                job = await api.start_manual_scan(scanner, options)
+                merged = await api.wait_and_merge_manual_scan(scanner, job, first.filename)
                 assert merged is not None and merged.page_count == 10
-                with pymupdf.open(stream=await api.get_scanned_file(3001, merged.filename), filetype="pdf") as pdf:
+                with pymupdf.open(stream=await api.get_scanned_file(merged.filename), filetype="pdf") as pdf:
                     assert page_digests(pdf) == expected_pages * 2
-                reduced = await api.remove_last_page_manual_scan(3001, merged.filename)
+                reduced = await api.remove_last_page_manual_scan(merged.filename)
                 assert reduced.page_count == 9
-                with pymupdf.open(stream=await api.get_scanned_file(3001, reduced.filename), filetype="pdf") as pdf:
+                with pymupdf.open(stream=await api.get_scanned_file(reduced.filename), filetype="pdf") as pdf:
                     assert page_digests(pdf) == (expected_pages * 2)[:-1]
-                await api.delete_scanned_file(3001, reduced.filename)
+                await api.delete_scanned_file(reduced.filename)
                 # Automatic feeder options use the same eSCL workflow, preserving string booleans.
                 job = await api.start_manual_scan(
-                    3001, scanner, ScanningOptions(input_source="Adf", crop="true", sides="true", quality="600")
+                    scanner, ScanningOptions(input_source="Adf", crop="true", sides="true", quality="600")
                 )
                 assert b"<scan:InputSource>Adf</scan:InputSource>" in start.calls[-1].request.content
                 assert b"<scan:Duplex>true</scan:Duplex>" in start.calls[-1].request.content
-                cropped = await api.wait_and_merge_manual_scan(3001, scanner, job, None)
+                cropped = await api.wait_and_merge_manual_scan(scanner, job, None)
                 assert cropped is not None and cropped.page_count == 5
-                await api.delete_scanned_file(3001, cropped.filename)
-                await api.cancel_manual_scan(3001, scanner, job)
+                await api.delete_scanned_file(cropped.filename)
+                await api.cancel_manual_scan(scanner, job)
 
     assert printers_client.portal is not None
     printers_client.portal.call(scenario)

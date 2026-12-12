@@ -7,6 +7,7 @@ __all__ = [
     "callback_message",
     "create_session",
     "event_user",
+    "user_api_middleware",
 ]
 
 import asyncio
@@ -141,6 +142,18 @@ def _describe_event(event: TelegramObject, user: User | None) -> str:
     if isinstance(event, CallbackQuery):
         return f"{user_string}: [{event_type}] `{event.data}`"
     return f"{user_string}: [{event_type}]"
+
+
+async def user_api_middleware(
+    handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+    event: TelegramObject,
+    data: dict[str, Any],
+) -> Any:
+    """Bind the API before filters run, using the sender of this update, not the message being replied to."""
+    user: User | None = data.get("event_from_user")
+    if user is not None:
+        data["api"] = data.pop("api_client").for_user(user.id)
+    return await handler(event, data)
 
 
 class LogAllEventsMiddleware(BaseMiddleware):

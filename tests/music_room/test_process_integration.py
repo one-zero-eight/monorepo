@@ -259,40 +259,41 @@ def test_separate_process_workflows_and_single_notification_owner(
                     service_name="printers-bot", environment="testing", api_key="inh_svc_printers-bot-test-only"
                 )
                 async with (
-                    service_client(music_accounts, ServiceToServiceSettings(), "music-room", MusicRoomApi) as music,
-                    service_client(printer_accounts, ServiceToServiceSettings(), "printers", PrintersApi) as printers,
+                    service_client(music_accounts, ServiceToServiceSettings(), "music-room", MusicRoomApi) as music_api,
+                    service_client(
+                        printer_accounts, ServiceToServiceSettings(), "printers", PrintersApi
+                    ) as printers_api,
                 ):
-                    musician = await music.get_me(1001)
+                    music = music_api.for_user(1001)
+                    printers = printers_api.for_user(1001)
+                    musician = await music.get_me()
                     assert musician is not None and musician.email == "test-user-1@innopolis.university"
-                    image = await music.get_image_schedule(moscow_today(), 1001)
+                    image = await music.get_image_schedule(moscow_today())
                     assert image is not None and image.startswith(bytes.fromhex("89504e47"))
-                    export = await music.export_users_for_receptionists()
+                    export = await music_api.export_users_for_receptionists()
                     assert export is not None and export[0].startswith(b"PK")
-                    bookings = await music.get_user_bookings(1001)
+                    bookings = await music.get_user_bookings()
                     assert bookings is not None and len(bookings) == 1
-                    prepared = await printers.prepare_document(1001, "scan.pdf", io.BytesIO(scan_path.read_bytes()))
+                    prepared = await printers.prepare_document("scan.pdf", io.BytesIO(scan_path.read_bytes()))
                     assert prepared.pages == 5
-                    assert (await printers.get_prepared_document(1001, prepared.filename)).startswith(b"%PDF")
+                    assert (await printers.get_prepared_document(prepared.filename)).startswith(b"%PDF")
                     assert (
                         await printers.begin_job(
-                            1001,
                             prepared.filename,
                             "test-printer",
                             PrintingOptions(copies="2", number_up="2", sides="two-sided-long-edge"),
                         )
                         == 42
                     )
-                    assert (await printers.check_job(1001, 42)).job_state == 5
-                    await printers.cancel_job(1001, 42)
-                    scanner = (await printers.get_scanners_list(1001))[0]
-                    scan_job = await printers.start_manual_scan(1001, scanner, ScanningOptions(crop="true"))
-                    result = await printers.wait_and_merge_manual_scan(1001, scanner, scan_job, None)
+                    assert (await printers.check_job(42)).job_state == 5
+                    await printers.cancel_job(42)
+                    scanner = (await printers.get_scanners_list())[0]
+                    scan_job = await printers.start_manual_scan(scanner, ScanningOptions(crop="true"))
+                    result = await printers.wait_and_merge_manual_scan(scanner, scan_job, None)
                     assert result is not None and result.page_count == 5
-                    with pymupdf.open(
-                        stream=await printers.get_scanned_file(1001, result.filename), filetype="pdf"
-                    ) as pdf:
+                    with pymupdf.open(stream=await printers.get_scanned_file(result.filename), filetype="pdf") as pdf:
                         assert len(pdf) == 5
-                    await printers.delete_scanned_file(1001, result.filename)
+                    await printers.delete_scanned_file(result.filename)
 
             asyncio.run(workflows())
             events = json.loads(events_path.read_text())

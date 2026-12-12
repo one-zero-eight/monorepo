@@ -190,13 +190,15 @@ async def test_bot_transport_process_credential_actor_concurrency_bodies_and_lon
         caller_accounts, ServiceToServiceSettings(api_url="https://api.innohassle.ru"), audience="printers"
     )
     async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(boundary)) as http:
-        api = PrintersApi(http, auth.api_url)
-        await asyncio.gather(api.get_printers_list(3001), api.get_printers_list(3002))
-        await api.prepare_document(3001, "input.pdf", io.BytesIO(b"%PDF-test"))
-        await api.get_prepared_document(3001, "prepared.pdf")
-        await api.begin_job(3001, "prepared.pdf", "test", PrintingOptions(copies="2"))
-        await api.start_manual_scan(
-            3002, Scanner(name="scan", display_name="Scan", escl="https://scanner.test"), ScanningOptions(crop="true")
+        bot_api = PrintersApi(http, auth.api_url)
+        api = bot_api.for_user(3001)
+        other = bot_api.for_user(3002)
+        await asyncio.gather(api.get_printers_list(), other.get_printers_list())
+        await api.prepare_document("input.pdf", io.BytesIO(b"%PDF-test"))
+        await api.get_prepared_document("prepared.pdf")
+        await api.begin_job("prepared.pdf", "test", PrintingOptions(copies="2"))
+        await other.start_manual_scan(
+            Scanner(name="scan", display_name="Scan", escl="https://scanner.test"), ScanningOptions(crop="true")
         )
         assert all(r.headers["Authorization"] == "Bearer inh_svc_test-process-token" for r in captured)
         assert {r.headers["X-Telegram-User-Id"] for r in captured[:2]} == {"3001", "3002"}
@@ -222,9 +224,9 @@ async def test_uncertain_print_mutation_is_not_resent(caller_accounts):
         caller_accounts, ServiceToServiceSettings(api_url="https://api.innohassle.ru"), audience="printers"
     )
     async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(boundary)) as http:
-        api = PrintersApi(http, auth.api_url)
+        api = PrintersApi(http, auth.api_url).for_user(3001)
         with pytest.raises(TransportError, match="Unknown print outcome"):
-            await api.begin_job(3001, "prepared.pdf", "test", PrintingOptions())
+            await api.begin_job("prepared.pdf", "test", PrintingOptions())
         assert len(captured) == 1
 
 
@@ -233,7 +235,7 @@ async def test_uncertain_print_mutation_is_not_resent(caller_accounts):
 async def test_lookup_propagates_credential_and_upstream_errors(status):
     transport = httpx.MockTransport(lambda request: httpx.Response(status, text="unavailable"))
     async with httpx.AsyncClient(transport=transport) as http:
-        api = PrintersApi(http, "https://api.test")
+        api = PrintersApi(http, "https://api.test").for_user(1001)
         with pytest.raises(ApiError) as error:
-            await api.get_innohassle_user_id(1001)
+            await api.get_innohassle_user_id()
     assert error.value.status_code == status

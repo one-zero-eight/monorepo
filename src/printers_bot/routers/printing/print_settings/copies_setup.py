@@ -5,7 +5,7 @@ from aiogram.filters.callback_data import CallbackData
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import PrintersApi
+from src.printers_bot.api_client import PrintersUserApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_states import PrintWork
 from src.printers_bot.routers.printing.printing_tools import (
@@ -59,7 +59,7 @@ async def handle_copies_action(
     callback_data: CopiesActionCallback,
     state: PrinterFSMContext,
     bot: Bot,
-    api_client: PrintersApi,
+    api: PrintersUserApi,
 ):
     await callback.answer()
     data = await state.get_data()
@@ -68,7 +68,7 @@ async def handle_copies_action(
     if callback_data.action == "reset":
         data = await state.update_data(copies="1")
         assert "confirmation_message_id" in data
-        printer_status = await api_client.get_printer_status(state.key.user_id, data.get("printer"))
+        printer_status = await api.get_printer_status(data.get("printer"))
         caption, markup = format_configure_message(data, printer_status)
         await bot.edit_message_caption(
             caption=caption,
@@ -79,7 +79,7 @@ async def handle_copies_action(
 
 
 @router.message(PrintWork.setup_copies)
-async def apply_settings_copies(message: Message, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi):
+async def apply_settings_copies(message: Message, state: PrinterFSMContext, bot: Bot, api: PrintersUserApi):
     await message.delete()
 
     data = await state.get_data()
@@ -98,7 +98,7 @@ async def apply_settings_copies(message: Message, state: PrinterFSMContext, bot:
     copies = str(max(0, min(50, int(message.text))))
     data = await state.update_data(copies=copies)
     assert "confirmation_message_id" in data
-    printer_status = await api_client.get_printer_status(state.key.user_id, data.get("printer"))
+    printer_status = await api.get_printer_status(data.get("printer"))
     caption, markup = format_configure_message(data, printer_status)
     await state.set_state(PrintWork.settings_menu)
     await bot.edit_message_caption(

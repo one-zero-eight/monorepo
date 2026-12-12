@@ -5,7 +5,7 @@ from aiogram import F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import any_state
-from aiogram.types import CallbackQuery, Message, User
+from aiogram.types import CallbackQuery, Message
 from aiogram.utils.i18n import gettext as _
 from aiogram_dialog import ChatEvent, Dialog, DialogManager, StartMode, Window
 from aiogram_dialog.widgets.common import Whenable
@@ -13,12 +13,13 @@ from aiogram_dialog.widgets.kbd import Back, Button, Cancel, Group, ManagedCalen
 from aiogram_dialog.widgets.text import Const
 
 from src.clients.music_room import UserStatus
-from src.common_aiogram import callback_message, event_user
+from src.common_aiogram import callback_message
 from src.common_datetime import moscow_today
 from src.music_room_bot import constants
-from src.music_room_bot.api_client import MusicRoomApi
+from src.music_room_bot.api_client import MusicRoomUserApi
 from src.music_room_bot.constants import ban_message
 from src.music_room_bot.i18n import I18NFormat
+from src.music_room_bot.middlewares import dialog_api
 from src.music_room_bot.routers.booking import router
 from src.music_room_bot.routers.booking.states import CreateBookingStates
 from src.music_room_bot.routers.booking.widgets.calendar import CustomCalendar
@@ -31,8 +32,8 @@ from src.music_room_bot.validators import is_russian_name
 @router.message(
     any_state, (F.text == constants.create_booking_message) | (F.text == constants.create_booking_message_en)
 )
-async def start_booking(_message: Message, dialog_manager: DialogManager, state: FSMContext, api_client: MusicRoomApi):
-    user = await api_client.get_me(event_user(_message).id)
+async def start_booking(_message: Message, dialog_manager: DialogManager, state: FSMContext, api: MusicRoomUserApi):
+    user = await api.get_me()
     if user is None:
         raise ValueError("Registered user is not found in the Music Room API")
     if user.status == UserStatus.BANNED:
@@ -64,7 +65,6 @@ async def on_date_selected(
 
 
 async def on_time_confirmed(callback: CallbackQuery, _button: Button, dialog_manager: DialogManager):
-    api_client: MusicRoomApi = dialog_manager.middleware_data["api_client"]
     date_string: str = dialog_manager.dialog_data["selected_date"]
     date = dtm.date.fromisoformat(date_string)
 
@@ -74,7 +74,7 @@ async def on_time_confirmed(callback: CallbackQuery, _button: Button, dialog_man
         await callback_message(callback).answer(_("You must choose both start and end time"))
         return
     start, end = chosen_timeslots
-    success, error = await api_client.book(callback.from_user.id, date, start, end)
+    success, error = await dialog_api(dialog_manager).book(date, start, end)
 
     if success:
         date_text = date.strftime("%B %d")
@@ -123,18 +123,17 @@ time_selection_widget = TimeRangeWidget(
 )
 
 
-async def getter_for_time_selection(dialog_manager: DialogManager, event_from_user: User, **_kwargs) -> dict:
-    api_client: MusicRoomApi = dialog_manager.middleware_data["api_client"]
+async def getter_for_time_selection(dialog_manager: DialogManager, api: MusicRoomUserApi, **_kwargs) -> dict:
     dialog_data: dict = dialog_manager.dialog_data
     date: str = dialog_data["selected_date"]
     data: dict[str, Any] = {"selected_date": date}
-    daily_hours = await api_client.get_remaining_daily_hours(event_from_user.id, date)
-    weekly_hours = await api_client.get_remaining_weekly_hours(event_from_user.id, date)
+    daily_hours = await api.get_remaining_daily_hours(date)
+    weekly_hours = await api.get_remaining_weekly_hours(date)
     hours = min(daily_hours, weekly_hours)
     data["remaining_daily_hours"] = hours
     data["remaining_daily_hours_hours"] = int(hours)
     data["remaining_daily_hours_minutes"] = int((hours - data["remaining_daily_hours_hours"]) * 60)
-    user = await api_client.get_me(event_from_user.id)
+    user = await api.get_me()
     data["status_of_user"] = "???" if user is None else user.status
     hours_per_day, hours_per_week = None, None
     if data["status_of_user"] == "free":
@@ -152,7 +151,7 @@ async def getter_for_time_selection(dialog_manager: DialogManager, event_from_us
     data["hours_per_day"] = hours_per_day
     data["hours_per_week"] = hours_per_week
     data["selected_date"] = dialog_data["selected_date"]
-    data["daily_bookings"] = await api_client.get_daily_bookings(event_from_user.id, date)
+    data["daily_bookings"] = await api.get_daily_bookings(date)
     return data
 
 
