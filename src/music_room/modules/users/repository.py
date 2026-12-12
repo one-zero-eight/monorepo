@@ -81,21 +81,6 @@ class SqlUserRepository:
         user.is_using_music_room = value
         await session.flush()
 
-    async def sync_telegram_alias(self, telegram_id: int, username: str) -> int | None:
-        session = self.session
-        query = select(User).where(User.telegram_id == telegram_id)
-        user = await session.scalar(query)
-
-        if user is None:
-            return None
-
-        user_id = user.id
-        if user.alias != username:
-            user.alias = username
-            await session.flush()
-
-        return user_id
-
     async def remaining_weekly_hours(self, user_id: int, date: dtm.date, status: UserStatus) -> float:
         session = self.session
         start_of_week = date - dtm.timedelta(days=date.weekday())

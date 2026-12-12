@@ -1,7 +1,7 @@
 """Profiles and quotas. ADMIN and LORD can export users; only ADMIN can change status."""
 
 import datetime as dtm
-from typing import Annotated, cast
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
@@ -17,6 +17,7 @@ from src.music_room.dependencies import (
     UserOrBotOrS2SDep,
     UserRepoDep,
     actor_status,
+    find_actor,
     require_role,
     resolve_actor,
 )
@@ -100,7 +101,11 @@ async def sync_telegram_alias(user_repo: UserRepoDep, data: SyncTelegramAliasReq
     telegram_id = auth.user.telegram_id
     if telegram_id is None:
         raise HTTPException(403, "Not enough permissions")
-    return await user_repo.sync_telegram_alias(telegram_id, data.username)
+    actor = await find_actor(auth, user_repo)
+    if actor is None or actor.telegram_id != telegram_id:
+        return None
+    actor.alias = data.username
+    return actor.id
 
 
 @router.get("/users/get_user")
@@ -113,7 +118,10 @@ async def get_user(
 ) -> ViewUser:
     await require_role(auth, user_repo, ADMIN_ROLES)
     user_id = await user_repo.get_user_id(telegram_id=telegram_id, email=email, alias=alias)
-    return cast(ViewUser, await user_repo.get_user(user_id=user_id))
+    user = await user_repo.get_user(user_id)
+    if user is None:
+        raise HTTPException(404, "No such user")
+    return user
 
 
 @router.post("/users/set_status")
@@ -145,16 +153,11 @@ async def set_is_using_music_room(
 ) -> Response:
     actor = await resolve_actor(auth, user_repo)
     if (
-        (telegram_id is not None and telegram_id != auth.user.telegram_id)
+        (telegram_id is None and email is None and alias is None)
+        or (telegram_id is not None and telegram_id != auth.user.telegram_id)
         or (email is not None and email != auth.user.email)
         or (alias is not None and alias != actor.alias)
     ):
         raise HTTPException(403, "Not enough permissions")
-    user_id = await user_repo.get_user_id(telegram_id=telegram_id, email=email, alias=alias)
-    if user_id != actor.id:
-        raise HTTPException(403, "Not enough permissions")
-    try:
-        await user_repo.set_is_using_music_room(user_id=user_id, value=is_using_music_room)
-        return JSONResponse(content={"status": "success"})
-    except NoResultFound:
-        return JSONResponse(status_code=404, content={"status": "error, no such user"})
+    actor.is_using_music_room = is_using_music_room
+    return JSONResponse(content={"status": "success"})

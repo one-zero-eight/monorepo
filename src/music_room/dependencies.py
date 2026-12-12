@@ -42,17 +42,19 @@ UserOrBotOrAiDep = Annotated[Auth, Depends(Accept(User, Bot, AiTools))]
 PublicOrBotDep = Annotated[Auth | None, Depends(Accept(User, Bot, NoToken()))]
 PublicOrBotOrAiDep = Annotated[Auth | None, Depends(Accept(User, Bot, AiTools, NoToken()))]
 S2SDep = Annotated[Auth, Depends(Accept(S2S))]
-
-
 UserOrBotOrS2SDep = Annotated[Auth, Depends(Accept(User, Bot, S2S))]
 
 
-async def resolve_actor(auth: Auth, users: SqlUserRepository) -> MusicUser:
+async def find_actor(auth: Auth, users: SqlUserRepository) -> MusicUser | None:
     user = auth.user
     try:
-        actor = await users.find_by_identity(user.email, user.telegram_id)
+        return await users.find_by_identity(user.email, user.telegram_id)
     except MultipleResultsFound as error:
         raise HTTPException(403, "Conflicting Music Room identities") from error
+
+
+async def resolve_actor(auth: Auth, users: SqlUserRepository) -> MusicUser:
+    actor = await find_actor(auth, users)
     if actor is None:
         raise HTTPException(403, "Not enough permissions")
     return actor

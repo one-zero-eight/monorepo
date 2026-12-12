@@ -323,7 +323,12 @@ def test_conflicting_local_email_and_telegram_links_do_not_pick_first_match(
             )
 
     music_room_client.portal.call(create_conflict)
-    assert music_room_client.get("/users/me", headers=bot_user_headers(REGISTERED_TELEGRAM_ID)).status_code == 403
+    headers = bot_user_headers(REGISTERED_TELEGRAM_ID)
+    assert music_room_client.get("/users/me", headers=headers).status_code == 403
+    assert (
+        music_room_client.post("/users/sync_telegram_alias", headers=headers, json={"username": "changed"}).status_code
+        == 403
+    )
 
 
 @pytest.mark.parametrize("scope", ["music-room/bot", "music-room/ai-tools"])
