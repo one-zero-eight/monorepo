@@ -63,16 +63,26 @@ def _merge_availability_with_hidden_slots(
 async def update_participant(event: Event, data: ParticipantUpdate, user_id: str) -> Event:
     """Update or add participant availability."""
     participant = _find_participant(event, user_id)
-    if participant:
-        participant.availability = _merge_availability_with_hidden_slots(
-            existing_availability=participant.availability,
-            new_availability=data.availability,
-            visible_slots=event.slots,
+    if participant is None:
+        added = await Event.find_one(Event.id == event.id, {"participants.user_id": {"$ne": user_id}}).update(
+            {"$push": {"participants": Participant(user_id=user_id, availability=data.availability)}},
+            response_type=UpdateResponse.NEW_DOCUMENT,
         )
-    else:
-        event.participants.append(Participant(user_id=user_id, availability=data.availability))
+        if added is not None:
+            return added
+        # A concurrent request may have just added this participant.
 
-    return await event.set({Event.participants: event.participants})
+    availability = _merge_availability_with_hidden_slots(
+        existing_availability=participant.availability if participant else [],
+        new_availability=data.availability,
+        visible_slots=event.slots,
+    )
+    updated = await Event.find_one(Event.id == event.id, {"participants.user_id": user_id}).update(
+        {"$set": {"participants.$.availability": availability}}, response_type=UpdateResponse.NEW_DOCUMENT
+    )
+    if updated is None:
+        raise HTTPException(404, "Meeting or participant not found")
+    return updated
 
 
 def _status_filter(meeting_status: MeetingStatus, now: dtm.datetime) -> dict[str, object]:
@@ -148,5 +158,9 @@ async def delete_event(event: Event) -> None:
 
 async def delete_participant(event: Event, user_id: str) -> Event:
     """Remove a participant from an event."""
-    event.participants = [p for p in event.participants if p.user_id != user_id]
-    return await event.set({Event.participants: event.participants})
+    updated = await Event.find_one(Event.id == event.id, {"participants.user_id": user_id}).update(
+        {"$pull": {"participants": {"user_id": user_id}}}, response_type=UpdateResponse.NEW_DOCUMENT
+    )
+    if updated is None:
+        raise HTTPException(404, "Participant not found")
+    return updated

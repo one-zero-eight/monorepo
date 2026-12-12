@@ -2870,3 +2870,28 @@ def test_slot_normalization_and_sorting(when2meet_client: TestClient, user_heade
     assert response.status_code == 201
     data = response.json()
     assert data["slots"] == ["2027-06-15T10:00:00Z", "2027-06-15T11:00:00Z"]
+
+
+def test_stale_participant_writes_preserve_other_users(when2meet_client, user_headers):
+    from src.when2meet.modules.events.schemas import ParticipantUpdate
+
+    created = when2meet_client.post(
+        "/api/v0/meetings", json={"name": "Concurrent", "slots": ["2027-06-15T10:00:00Z"]}, headers=user_headers
+    )
+    event_id = PydanticObjectId(created.json()["id"])
+
+    async def scenario():
+        first, second = await asyncio.gather(Event.get(event_id), Event.get(event_id))
+        assert first is not None and second is not None
+        available = ParticipantUpdate(availability=first.slots)
+        empty = ParticipantUpdate(availability=[])
+        await events_repo.update_participant(first, available, "alice")
+        both = await events_repo.update_participant(second, available, "bob")
+        assert {p.user_id for p in both.participants} == {"alice", "bob"}
+        await events_repo.update_participant(both.model_copy(deep=True), empty, "bob")
+        remaining = await events_repo.delete_participant(both, "alice")
+        assert [(p.user_id, p.availability) for p in remaining.participants] == [("bob", [])]
+        final = await events_repo.update_participant(second, available, "bob")
+        assert [p.user_id for p in final.participants] == ["bob"]
+
+    when2meet_client.portal.call(scenario)
