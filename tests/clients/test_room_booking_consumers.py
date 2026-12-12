@@ -31,22 +31,28 @@ async def test_assistant_all_machine_operations_reuse_process_credential_and_pre
     start = dtm.datetime(2027, 1, 4, 10, tzinfo=dtm.UTC)
     end = start + dtm.timedelta(hours=1)
     placement = {"room_id": "3.1", "start": start, "end": end}
-    base = "https://api.innohassle.ru/room-booking/v0/s2s"
+    base = "https://api.innohassle.ru/room-booking/v0"
     with respx.mock(assert_all_called=True) as mock:
         rooms = mock.get(f"{base}/rooms/").respond(
             200, json=[{"id": "3.1", "title": "Room", "ru_title": "Комната", "short_name": "3.1"}]
         )
         bookings = mock.get(f"{base}/bookings/").respond(200, json=[])
-        auto = mock.get(f"{base}/bmp/bookings").respond(200, json=[])
-        create = mock.post(f"{base}/bmp/bookings").respond(200, json=[{"operation_id": "op-1", "booking_id": "auto-1"}])
-        status = mock.post(f"{base}/bmp/bookings/status").respond(
+        auto = mock.get(f"{base}/s2s/bmp/bookings").respond(200, json=[])
+        create = mock.post(f"{base}/s2s/bmp/bookings").respond(
+            200, json=[{"operation_id": "op-1", "booking_id": "auto-1"}]
+        )
+        status = mock.post(f"{base}/s2s/bmp/bookings/status").respond(
             200, json=[{"booking_id": "auto-1", "exists": True, "room_response": "Tentative"}]
         )
-        release = mock.post(f"{base}/bmp/bookings/released").respond(
+        release = mock.post(f"{base}/s2s/bmp/bookings/released").respond(
             200, json=[{"room_id": "3.1", "start": start.isoformat(), "end": end.isoformat(), "released": False}]
         )
-        update = mock.post(f"{base}/bmp/bookings/update").respond(200, json=[{"booking_id": "auto-1", "updated": True}])
-        delete = mock.post(f"{base}/bmp/bookings/delete").respond(200, json=[{"booking_id": "auto-1", "deleted": True}])
+        update = mock.post(f"{base}/s2s/bmp/bookings/update").respond(
+            200, json=[{"booking_id": "auto-1", "updated": True}]
+        )
+        delete = mock.post(f"{base}/s2s/bmp/bookings/delete").respond(
+            200, json=[{"booking_id": "auto-1", "deleted": True}]
+        )
         async with service_client(
             caller_accounts, integration, "room-booking", partial(RoomBookingClient, timeout=HTTP_TIMEOUT_SECONDS)
         ) as api:

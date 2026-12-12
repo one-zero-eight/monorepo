@@ -43,7 +43,7 @@ def test_prepare_generates_only_local_form_secret(tmp_path, monkeypatch, capsys)
         ("schedule_assistant_service", {"room-booking/s2s"}),
         ("room_booking_service", {"accounts/read-users"}),
         ("events_service", {"accounts/read-users", "clubs/s2s"}),
-        ("when2meet_service", {"accounts/read-users", "room-booking/s2s"}),
+        ("when2meet_service", {"accounts/read-users", "room-booking/book-for-user"}),
         ("music_room_service", {"music-room-bot/s2s"}),
         ("music_room_bot_service", {"music-room/bot", "music-room/s2s"}),
         ("printers_bot_service", {"printers/bot"}),
@@ -89,6 +89,7 @@ def test_key_instructions_skip_disabled_integrations(monkeypatch, capsys):
     monkeypatch.setattr(prepare, "get_settings", lambda: settings)
     prepare.print_accounts_key_requirements()
     output = capsys.readouterr().out
+    assert "room-booking/book-for-user" not in output
     assert "room-booking/s2s" not in output and "music-room/s2s" not in output
     assert "events/s2s" in output and "schedule-assistant/s2s" in output
     assert "accounts/read-users" in output and "accounts/issue-sport-token" in output

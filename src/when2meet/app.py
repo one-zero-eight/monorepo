@@ -24,7 +24,6 @@ async def lifespan(app: FastAPI):
     from src.auth.service_to_service import service_client
     from src.clients.room_booking import RoomBookingClient
     from src.when2meet.mongo import document_models
-    from src.when2meet.room_booking import RoomBookings
 
     integration = settings.room_booking_integration
     async with (
@@ -34,7 +33,7 @@ async def lifespan(app: FastAPI):
         beanie_store = await setup_beanie(settings.mongo.uri, settings.service_name, document_models)
         try:
             app.state.beanie_store = beanie_store
-            app.state.room_bookings = RoomBookings(client, enabled=integration.enabled)
+            app.state.room_booking = client if integration.enabled else None
             yield
         finally:
             await beanie_store.close()

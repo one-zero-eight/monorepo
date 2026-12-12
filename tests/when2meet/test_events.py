@@ -13,17 +13,16 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from src.clients.room_booking import CreateBookingRequest, PatchBookingRequest
-from src.when2meet.config import settings
 from src.when2meet.modules.events import events_repo, routes
 from src.when2meet.modules.events.schemas import BookedRoom
+from src.when2meet.room_booking import RoomBookings
 
-ROOM_BOOKING_API_URL = "https://room-booking.test/api/v0"
+ROOM_BOOKING_API_URL = "https://api.innohassle.ru/room-booking/v0"
+ACTOR = "507f1f77bcf86cd799439011"
 
 
-def room_booking_local_token() -> str:
-    integration = settings.room_booking_integration
-    assert integration.local_token is not None
-    return integration.local_token.get_secret_value()
+def rooms_for(client: TestClient, uid: str = ACTOR) -> RoomBookings:
+    return RoomBookings(client.app.state.room_booking, uid)
 
 
 def _booking(room_id: str, start: str, end: str) -> dict:
@@ -63,7 +62,7 @@ def _create_booking_request(room_id: str) -> CreateBookingRequest:
 
 
 def _booking_url(outlook_booking_id: str) -> str:
-    return f"{ROOM_BOOKING_API_URL}/s2s/bookings/{quote(outlook_booking_id, safe='')}"
+    return f"{ROOM_BOOKING_API_URL}/bookings/{quote(outlook_booking_id, safe='')}"
 
 
 def _book_meeting_room(
@@ -86,10 +85,10 @@ def _book_meeting_room(
         headers=user_headers,
     )
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/{room_id}/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/{room_id}/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking(room_id, outlook_booking_id=outlook_booking_id))
         )
         book_response = when2meet_client.post(
@@ -119,27 +118,27 @@ def _patch_second_event_get(monkeypatch, first_event: Any, second_event: Any | N
 
 def test_room_booking_get_requires_config(when2meet_client: TestClient, monkeypatch):
     """Verify room-booking HTTP helper validates integration config."""
-    monkeypatch.setattr(when2meet_client.app.state.room_bookings, "enabled", False)
+    monkeypatch.setattr(when2meet_client.app.state, "room_booking", None)
     portal = when2meet_client.portal
     assert portal is not None
 
     with pytest.raises(HTTPException) as exc_info:
-        portal.call(when2meet_client.app.state.room_bookings.list_rooms)
+        portal.call(rooms_for(when2meet_client).list_rooms)
 
     assert exc_info.value.status_code == 503
     assert exc_info.value.detail == "Room Booking integration is not configured"
 
 
-def test_room_booking_wrappers_isolate_actor_queries_with_one_process_credential(when2meet_client: TestClient):
+def test_room_booking_requests_isolate_signed_in_users_with_one_service_key(when2meet_client: TestClient):
     portal = when2meet_client.portal
     assert portal is not None
     calls: list[tuple[str, str]] = []
 
     async def respond(request: httpx.Request) -> httpx.Response:
-        calls.append((request.headers["Authorization"], request.url.params["actor_user_id"]))
+        calls.append((request.headers["Authorization"], request.headers["X-Innohassle-User-Id"]))
         await asyncio.sleep(0)
         assert request.extensions["timeout"]["read"] == pytest.approx(30.0)
-        assert "X-Innohassle-User-Id" not in request.headers
+        assert "actor_user_id" not in request.url.params
         assert "X-Telegram-User-Id" not in request.headers
         return httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
 
@@ -148,16 +147,16 @@ def test_room_booking_wrappers_isolate_actor_queries_with_one_process_credential
         end = start + dtm.timedelta(hours=1)
         await asyncio.gather(
             *[
-                when2meet_client.app.state.room_bookings.can_book("3.1", start, end, actor)
+                rooms_for(when2meet_client, actor).can_book("3.1", start, end)
                 for actor in ("507f1f77bcf86cd799439011", "507f1f77bcf86cd799439012")
             ]
         )
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.1/can-book").mock(side_effect=respond)
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.1/can-book").mock(side_effect=respond)
         portal.call(check_for_actors)
 
-    expected = f"Bearer {room_booking_local_token()}"
+    expected = "Bearer test-token"
     assert sorted(calls) == [(expected, "507f1f77bcf86cd799439011"), (expected, "507f1f77bcf86cd799439012")]
 
 
@@ -167,10 +166,10 @@ def test_room_booking_get_network_failure_returns_bad_gateway(when2meet_client: 
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/rooms/").mock(side_effect=httpx.ConnectError("boom"))
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/rooms/").mock(side_effect=httpx.ConnectError("boom"))
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(when2meet_client.app.state.room_bookings.list_rooms)
+            portal.call(rooms_for(when2meet_client).list_rooms)
 
     assert exc_info.value.status_code == 502
     assert exc_info.value.detail == "Failed to call Room Booking API"
@@ -183,12 +182,10 @@ def test_room_booking_get_invalid_json_returns_bad_gateway(when2meet_client: Tes
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/rooms/").mock(
-            return_value=httpx.Response(200, content=response_body)
-        )
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/rooms/").mock(return_value=httpx.Response(200, content=response_body))
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(when2meet_client.app.state.room_bookings.list_rooms)
+            portal.call(rooms_for(when2meet_client).list_rooms)
 
     assert exc_info.value.status_code == 502
     assert exc_info.value.detail == "Room Booking API returned an invalid response"
@@ -200,15 +197,14 @@ def test_room_booking_post_forwards_client_errors(when2meet_client: TestClient):
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(403, json={"detail": "No access"})
         )
 
         with pytest.raises(HTTPException) as exc_info:
             portal.call(
-                when2meet_client.app.state.room_bookings.create,
+                rooms_for(when2meet_client).create,
                 _create_booking_request("3.2"),
-                "507f1f77bcf86cd799439011",
             )
 
     assert exc_info.value.status_code == 403
@@ -221,15 +217,14 @@ def test_room_booking_post_forwards_json_client_error_without_detail(when2meet_c
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(400, json=["bad request"])
         )
 
         with pytest.raises(HTTPException) as exc_info:
             portal.call(
-                when2meet_client.app.state.room_bookings.create,
+                rooms_for(when2meet_client).create,
                 _create_booking_request("3.2"),
-                "507f1f77bcf86cd799439011",
             )
 
     assert exc_info.value.status_code == 400
@@ -242,15 +237,12 @@ def test_room_booking_post_forwards_non_json_client_error(when2meet_client: Test
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
-            return_value=httpx.Response(404, content=b"not json")
-        )
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(return_value=httpx.Response(404, content=b"not json"))
 
         with pytest.raises(HTTPException) as exc_info:
             portal.call(
-                when2meet_client.app.state.room_bookings.create,
+                rooms_for(when2meet_client).create,
                 _create_booking_request("missing"),
-                "507f1f77bcf86cd799439011",
             )
 
     assert exc_info.value.status_code == 404
@@ -263,13 +255,12 @@ def test_room_booking_post_upstream_error_returns_bad_gateway(when2meet_client: 
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(return_value=httpx.Response(503))
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(return_value=httpx.Response(503))
 
         with pytest.raises(HTTPException) as exc_info:
             portal.call(
-                when2meet_client.app.state.room_bookings.create,
+                rooms_for(when2meet_client).create,
                 _create_booking_request("3.2"),
-                "507f1f77bcf86cd799439011",
             )
 
     assert exc_info.value.status_code == 502
@@ -282,13 +273,12 @@ def test_room_booking_post_network_failure_returns_bad_gateway(when2meet_client:
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(side_effect=httpx.ConnectError("boom"))
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(side_effect=httpx.ConnectError("boom"))
 
         with pytest.raises(HTTPException) as exc_info:
             portal.call(
-                when2meet_client.app.state.room_bookings.create,
+                rooms_for(when2meet_client).create,
                 _create_booking_request("3.2"),
-                "507f1f77bcf86cd799439011",
             )
 
     assert exc_info.value.status_code == 502
@@ -299,14 +289,11 @@ def test_room_booking_mutation_timeout_is_not_retried(when2meet_client: TestClie
     portal = when2meet_client.portal
     assert portal is not None
     with respx.mock(assert_all_called=True) as mock:
-        route = mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
-            side_effect=httpx.ReadTimeout("outcome unknown")
-        )
+        route = mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(side_effect=httpx.ReadTimeout("outcome unknown"))
         with pytest.raises(HTTPException) as error:
             portal.call(
-                when2meet_client.app.state.room_bookings.create,
+                rooms_for(when2meet_client).create,
                 _create_booking_request("3.1"),
-                "507f1f77bcf86cd799439011",
             )
         assert error.value.status_code == 502
         assert route.call_count == 1
@@ -318,16 +305,15 @@ def test_room_booking_patch_forwards_client_errors(when2meet_client: TestClient)
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.patch(f"{ROOM_BOOKING_API_URL}/s2s/bookings/booking-1").mock(
+        respx_mock.patch(f"{ROOM_BOOKING_API_URL}/bookings/booking-1").mock(
             return_value=httpx.Response(403, json={"detail": "No access"})
         )
 
         with pytest.raises(HTTPException) as exc_info:
             portal.call(
-                when2meet_client.app.state.room_bookings.update,
+                rooms_for(when2meet_client).update,
                 "booking-1",
                 PatchBookingRequest(title="New", start=None, end=None),
-                "507f1f77bcf86cd799439011",
             )
 
     assert exc_info.value.status_code == 403
@@ -340,14 +326,13 @@ def test_room_booking_patch_upstream_error_returns_bad_gateway(when2meet_client:
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.patch(f"{ROOM_BOOKING_API_URL}/s2s/bookings/booking-1").mock(return_value=httpx.Response(503))
+        respx_mock.patch(f"{ROOM_BOOKING_API_URL}/bookings/booking-1").mock(return_value=httpx.Response(503))
 
         with pytest.raises(HTTPException) as exc_info:
             portal.call(
-                when2meet_client.app.state.room_bookings.update,
+                rooms_for(when2meet_client).update,
                 "booking-1",
                 PatchBookingRequest(title="New", start=None, end=None),
-                "507f1f77bcf86cd799439011",
             )
 
     assert exc_info.value.status_code == 502
@@ -360,14 +345,13 @@ def test_room_booking_patch_network_failure_returns_bad_gateway(when2meet_client
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.patch(f"{ROOM_BOOKING_API_URL}/s2s/bookings/booking-1").mock(side_effect=httpx.ConnectError("boom"))
+        respx_mock.patch(f"{ROOM_BOOKING_API_URL}/bookings/booking-1").mock(side_effect=httpx.ConnectError("boom"))
 
         with pytest.raises(HTTPException) as exc_info:
             portal.call(
-                when2meet_client.app.state.room_bookings.update,
+                rooms_for(when2meet_client).update,
                 "booking-1",
                 PatchBookingRequest(title="New", start=None, end=None),
-                "507f1f77bcf86cd799439011",
             )
 
     assert exc_info.value.status_code == 502
@@ -380,12 +364,12 @@ def test_room_booking_delete_forwards_client_errors(when2meet_client: TestClient
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.delete(f"{ROOM_BOOKING_API_URL}/s2s/bookings/booking-1").mock(
+        respx_mock.delete(f"{ROOM_BOOKING_API_URL}/bookings/booking-1").mock(
             return_value=httpx.Response(404, json={"detail": "Missing"})
         )
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(when2meet_client.app.state.room_bookings.cancel, "booking-1", "507f1f77bcf86cd799439011")
+            portal.call(rooms_for(when2meet_client).cancel, "booking-1")
 
     assert exc_info.value.status_code == 404
     assert exc_info.value.detail == "Missing"
@@ -397,10 +381,10 @@ def test_room_booking_delete_upstream_error_returns_bad_gateway(when2meet_client
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.delete(f"{ROOM_BOOKING_API_URL}/s2s/bookings/booking-1").mock(return_value=httpx.Response(503))
+        respx_mock.delete(f"{ROOM_BOOKING_API_URL}/bookings/booking-1").mock(return_value=httpx.Response(503))
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(when2meet_client.app.state.room_bookings.cancel, "booking-1", "507f1f77bcf86cd799439011")
+            portal.call(rooms_for(when2meet_client).cancel, "booking-1")
 
     assert exc_info.value.status_code == 502
     assert exc_info.value.detail == "Room Booking API returned an error"
@@ -412,10 +396,10 @@ def test_room_booking_delete_network_failure_returns_bad_gateway(when2meet_clien
     assert portal is not None
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.delete(f"{ROOM_BOOKING_API_URL}/s2s/bookings/booking-1").mock(side_effect=httpx.ConnectError("boom"))
+        respx_mock.delete(f"{ROOM_BOOKING_API_URL}/bookings/booking-1").mock(side_effect=httpx.ConnectError("boom"))
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(when2meet_client.app.state.room_bookings.cancel, "booking-1", "507f1f77bcf86cd799439011")
+            portal.call(rooms_for(when2meet_client).cancel, "booking-1")
 
     assert exc_info.value.status_code == 502
     assert exc_info.value.detail == "Failed to call Room Booking API"
@@ -984,7 +968,7 @@ def test_available_rooms_returns_only_rooms_free_for_full_selected_time(
     when2meet_client.patch(f"/api/v0/meetings/{event_id}", json={"selected_time": selected_time}, headers=user_headers)
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        rooms_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/rooms/").mock(
+        rooms_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/rooms/").mock(
             return_value=httpx.Response(
                 200,
                 json=[
@@ -1019,7 +1003,7 @@ def test_available_rooms_returns_only_rooms_free_for_full_selected_time(
                 ],
             )
         )
-        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(
                 200,
                 json=[
@@ -1028,16 +1012,16 @@ def test_available_rooms_returns_only_rooms_free_for_full_selected_time(
                 ],
             )
         )
-        can_book_3_1_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.1/can-book").mock(
+        can_book_3_1_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.1/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        can_book_3_2_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        can_book_3_2_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        can_book_3_3_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.3/can-book").mock(
+        can_book_3_3_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.3/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": False, "reason_why_cannot": "No access"})
         )
-        can_book_107_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/107/can-book").mock(
+        can_book_107_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/107/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
 
@@ -1045,12 +1029,12 @@ def test_available_rooms_returns_only_rooms_free_for_full_selected_time(
         request_paths = [call.request.url.path for call in respx_mock.calls]
 
     assert rooms_route.calls.last is not None
-    assert rooms_route.calls.last.request.headers["Authorization"] == f"Bearer {room_booking_local_token()}"
+    assert rooms_route.calls.last.request.headers["Authorization"] == "Bearer test-token"
     assert rooms_route.calls.last.request.url.params["include_red"] == "true"
 
     assert bookings_route.calls.last is not None
     bookings_request = bookings_route.calls.last.request
-    assert bookings_request.headers["Authorization"] == f"Bearer {room_booking_local_token()}"
+    assert bookings_request.headers["Authorization"] == "Bearer test-token"
     assert bookings_request.url.params.get_list("room_ids") == ["3.1", "3.2", "107"]
     assert bookings_request.url.params["start"] == "2027-06-15T10:00:00+00:00"
     assert bookings_request.url.params["end"] == "2027-06-15T11:00:00+00:00"
@@ -1058,13 +1042,13 @@ def test_available_rooms_returns_only_rooms_free_for_full_selected_time(
     for route in (can_book_3_1_route, can_book_3_2_route, can_book_3_3_route, can_book_107_route):
         assert route.calls.last is not None
         can_book_request = route.calls.last.request
-        assert can_book_request.headers["Authorization"] == f"Bearer {room_booking_local_token()}"
+        assert can_book_request.headers["Authorization"] == "Bearer test-token"
         assert can_book_request.url.params["start"] == "2027-06-15T10:00:00+00:00"
         assert can_book_request.url.params["end"] == "2027-06-15T11:00:00+00:00"
 
-    bookings_call_index = request_paths.index("/api/v0/s2s/bookings/")
+    bookings_call_index = request_paths.index("/room-booking/v0/bookings/")
     assert all(
-        request_paths.index(f"/api/v0/s2s/room/{room_id}/can-book") < bookings_call_index
+        request_paths.index(f"/room-booking/v0/room/{room_id}/can-book") < bookings_call_index
         for room_id in ("3.1", "3.2", "3.3", "107")
     )
 
@@ -1105,7 +1089,7 @@ def test_available_rooms_forwards_selected_time_timezone_to_room_booking(
     when2meet_client.patch(f"/api/v0/meetings/{event_id}", json={"selected_time": selected_time}, headers=user_headers)
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/rooms/").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/rooms/").mock(
             return_value=httpx.Response(
                 200,
                 json=[
@@ -1119,10 +1103,10 @@ def test_available_rooms_forwards_selected_time_timezone_to_room_booking(
                 ],
             )
         )
-        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=[])
         )
-        can_book_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        can_book_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
         response = when2meet_client.get(f"/api/v0/meetings/{event_id}/available-rooms", headers=user_headers)
@@ -1154,7 +1138,7 @@ def test_available_rooms_excludes_rooms_with_can_book_errors(
     )
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/rooms/").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/rooms/").mock(
             return_value=httpx.Response(
                 200,
                 json=[
@@ -1182,12 +1166,12 @@ def test_available_rooms_excludes_rooms_with_can_book_errors(
                 ],
             )
         )
-        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=[])
         )
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.1/can-book").mock(return_value=httpx.Response(502))
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(return_value=httpx.Response(503))
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.3/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.1/can-book").mock(return_value=httpx.Response(502))
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(return_value=httpx.Response(503))
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.3/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
 
@@ -1216,7 +1200,7 @@ def test_available_rooms_returns_bad_gateway_when_all_can_book_requests_fail(
     )
 
     with respx.mock(assert_all_called=False) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/rooms/").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/rooms/").mock(
             return_value=httpx.Response(
                 200,
                 json=[
@@ -1237,9 +1221,9 @@ def test_available_rooms_returns_bad_gateway_when_all_can_book_requests_fail(
                 ],
             )
         )
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.1/can-book").mock(return_value=httpx.Response(502))
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(return_value=httpx.Response(503))
-        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.1/can-book").mock(return_value=httpx.Response(502))
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(return_value=httpx.Response(503))
+        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=[])
         )
 
@@ -1267,7 +1251,7 @@ def test_available_rooms_skips_bookings_request_when_no_rooms_are_bookable(
     )
 
     with respx.mock(assert_all_called=False) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/rooms/").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/rooms/").mock(
             return_value=httpx.Response(
                 200,
                 json=[
@@ -1281,10 +1265,10 @@ def test_available_rooms_skips_bookings_request_when_no_rooms_are_bookable(
                 ],
             )
         )
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.1/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.1/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": False, "reason_why_cannot": "No access"})
         )
-        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=[])
         )
 
@@ -1310,7 +1294,7 @@ def test_available_rooms_returns_bad_gateway_when_room_booking_fails(
     when2meet_client.patch(f"/api/v0/meetings/{event_id}", json={"selected_time": selected_time}, headers=user_headers)
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/rooms/").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/rooms/").mock(
             return_value=httpx.Response(
                 200,
                 json=[
@@ -1324,10 +1308,10 @@ def test_available_rooms_returns_bad_gateway_when_room_booking_fails(
                 ],
             )
         )
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.1/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.1/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(return_value=httpx.Response(502))
+        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/bookings/").mock(return_value=httpx.Response(502))
         response = when2meet_client.get(f"/api/v0/meetings/{event_id}/available-rooms", headers=user_headers)
 
     assert response.status_code == 502
@@ -1350,10 +1334,10 @@ def test_owner_books_room_for_selected_meeting_time(
     when2meet_client.patch(f"/api/v0/meetings/{event_id}", json={"selected_time": selected_time}, headers=user_headers)
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        can_book_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        can_book_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        booking_route = respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        booking_route = respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.2"))
         )
 
@@ -1365,13 +1349,15 @@ def test_owner_books_room_for_selected_meeting_time(
 
     assert can_book_route.calls.last is not None
     can_book_request = can_book_route.calls.last.request
-    assert can_book_request.headers["Authorization"] == f"Bearer {room_booking_local_token()}"
+    assert can_book_request.headers["Authorization"] == "Bearer test-token"
     assert can_book_request.url.params["start"] == "2027-06-15T10:00:00+00:00"
     assert can_book_request.url.params["end"] == "2027-06-15T11:00:00+00:00"
 
     assert booking_route.calls.last is not None
     booking_request = booking_route.calls.last.request
-    assert booking_request.headers["Authorization"] == f"Bearer {room_booking_local_token()}"
+    assert booking_request.headers["Authorization"] == "Bearer test-token"
+    assert booking_request.headers["X-Innohassle-User-Id"] == ACTOR
+    assert "actor_user_id" not in booking_request.url.params
     booking_payload = json.loads(booking_request.content)
     assert booking_payload == {
         "room_id": "3.2",
@@ -1415,10 +1401,10 @@ def test_book_room_forwards_selected_time_timezone_to_room_booking(
     when2meet_client.patch(f"/api/v0/meetings/{event_id}", json={"selected_time": selected_time}, headers=user_headers)
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        can_book_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        can_book_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        booking_route = respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        booking_route = respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.2"))
         )
         response = when2meet_client.post(
@@ -1452,10 +1438,10 @@ def test_book_room_forwards_custom_title_to_room_booking(when2meet_client: TestC
     )
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        booking_route = respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        booking_route = respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.2"))
         )
         response = when2meet_client.post(
@@ -1543,11 +1529,10 @@ def test_book_room_helper_requires_selected_meeting_time(when2meet_client: TestC
 
     with pytest.raises(HTTPException) as exc_info:
         portal.call(
-            partial(routes._book_room, rooms_api=when2meet_client.app.state.room_bookings),
+            partial(routes._book_room, rooms_api=rooms_for(when2meet_client)),
             event,
             "3.2",
             None,
-            "507f1f77bcf86cd799439011",
         )
 
     assert exc_info.value.status_code == 400
@@ -1621,10 +1606,9 @@ def test_update_room_booking_requires_booked_room(when2meet_client: TestClient, 
             partial(
                 routes._update_room_booking,
                 event,
-                rooms_api=when2meet_client.app.state.room_bookings,
+                rooms_api=rooms_for(when2meet_client),
                 selected_time=True,
                 booking_title=None,
-                actor_user_id="507f1f77bcf86cd799439011",
             )
         )
 
@@ -1651,10 +1635,9 @@ def test_update_room_booking_requires_selected_time(when2meet_client: TestClient
             partial(
                 routes._update_room_booking,
                 event,
-                rooms_api=when2meet_client.app.state.room_bookings,
+                rooms_api=rooms_for(when2meet_client),
                 selected_time=True,
                 booking_title=None,
-                actor_user_id="507f1f77bcf86cd799439011",
             )
         )
 
@@ -1677,7 +1660,7 @@ def test_book_room_rejects_unavailable_room(when2meet_client: TestClient, user_h
     )
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": False, "reason_why_cannot": "No access"})
         )
 
@@ -1722,10 +1705,10 @@ def test_book_room_rejects_concurrent_booking_attempt(when2meet_client: TestClie
     portal.call(event.save)
 
     with respx.mock(assert_all_called=False) as respx_mock:
-        can_book_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        can_book_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        booking_route = respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        booking_route = respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.2"))
         )
 
@@ -1756,10 +1739,10 @@ def test_book_room_rejects_duplicate_meeting_booking(when2meet_client: TestClien
     )
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.2", outlook_booking_id="booking/1"))
         )
 
@@ -1798,10 +1781,10 @@ def test_owner_changes_selected_time_updates_room_booking(when2meet_client: Test
         headers=user_headers,
     )
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.2", outlook_booking_id="booking/1"))
         )
         book_response = when2meet_client.post(
@@ -1828,7 +1811,7 @@ def test_owner_changes_selected_time_updates_room_booking(when2meet_client: Test
     }
     assert patch_route.calls.last is not None
     patch_request = patch_route.calls.last.request
-    assert patch_request.headers["Authorization"] == f"Bearer {room_booking_local_token()}"
+    assert patch_request.headers["Authorization"] == "Bearer test-token"
     assert json.loads(patch_request.content) == {
         "title": None,
         "start": "2027-06-15T12:00:00+03:00",
@@ -1935,10 +1918,10 @@ def test_owner_cannot_clear_selected_time_while_room_is_booked(when2meet_client:
         headers=user_headers,
     )
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.2", outlook_booking_id="booking/1"))
         )
         book_response = when2meet_client.post(
@@ -2045,10 +2028,10 @@ def test_owner_changes_booked_room(when2meet_client: TestClient, user_headers):
         headers=user_headers,
     )
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.2", outlook_booking_id="booking/1"))
         )
         book_response = when2meet_client.post(
@@ -2059,10 +2042,10 @@ def test_owner_changes_booked_room(when2meet_client: TestClient, user_headers):
     assert book_response.status_code == 200
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.3/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.3/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        new_booking_route = respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        new_booking_route = respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.3", outlook_booking_id="booking/2"))
         )
         old_delete_route = respx_mock.delete(_booking_url("booking/1")).mock(
@@ -2094,10 +2077,10 @@ def test_owner_changes_booked_room_when_old_booking_is_already_deleted(
     event_id = _book_meeting_room(when2meet_client, user_headers, name="Change Missing Room")
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.3/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.3/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.3", outlook_booking_id="booking/2"))
         )
         respx_mock.delete(_booking_url("booking/1")).mock(
@@ -2227,10 +2210,10 @@ def test_change_booked_room_rolls_back_new_booking_when_old_cancel_fails(
     event_id = _book_meeting_room(when2meet_client, user_headers, name="Rollback Change")
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.3/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.3/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.3", outlook_booking_id="booking/2"))
         )
         old_delete_route = respx_mock.delete(_booking_url("booking/1")).mock(return_value=httpx.Response(503))
@@ -2259,10 +2242,10 @@ def test_change_booked_room_logs_failed_rollback_when_new_cancel_fails(
     event_id = _book_meeting_room(when2meet_client, user_headers, name="Rollback Failure")
 
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.3/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.3/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.3", outlook_booking_id="booking/2"))
         )
         old_delete_route = respx_mock.delete(_booking_url("booking/1")).mock(return_value=httpx.Response(503))
@@ -2292,10 +2275,10 @@ def test_change_booked_room_same_room_is_noop(when2meet_client: TestClient, user
         headers=user_headers,
     )
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.2", outlook_booking_id="booking/1"))
         )
         book_response = when2meet_client.post(
@@ -2306,7 +2289,7 @@ def test_change_booked_room_same_room_is_noop(when2meet_client: TestClient, user
     assert book_response.status_code == 200
 
     with respx.mock(assert_all_called=False) as respx_mock:
-        can_book_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        can_book_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
         response = when2meet_client.patch(
@@ -2356,10 +2339,10 @@ def test_owner_cancels_booked_room(when2meet_client: TestClient, user_headers):
         headers=user_headers,
     )
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.2", outlook_booking_id="booking/1"))
         )
         book_response = when2meet_client.post(
@@ -2378,7 +2361,7 @@ def test_owner_cancels_booked_room(when2meet_client: TestClient, user_headers):
     assert response.status_code == 200
     assert response.json()["booked_room"] is None
     assert delete_route.calls.last is not None
-    assert delete_route.calls.last.request.headers["Authorization"] == f"Bearer {room_booking_local_token()}"
+    assert delete_route.calls.last.request.headers["Authorization"] == "Bearer test-token"
 
 
 def test_owner_cancels_booked_room_when_booking_is_already_deleted(
@@ -2497,10 +2480,10 @@ def test_delete_meeting_cancels_booked_room(when2meet_client: TestClient, user_h
         headers=user_headers,
     )
     with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/room/3.2/can-book").mock(
+        respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(
+        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
             return_value=httpx.Response(200, json=_created_booking("3.2", outlook_booking_id="booking/1"))
         )
         book_response = when2meet_client.post(

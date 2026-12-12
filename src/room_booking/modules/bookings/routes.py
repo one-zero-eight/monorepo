@@ -11,7 +11,15 @@ from pydantic import BaseModel, EmailStr
 from src.accounts_runtime import AccountsDep
 from src.auth import UserDep
 from src.logging_ import logger
-from src.room_booking.dependencies import BookingViewerDep, UserOrAiDep
+from src.room_booking.dependencies import (
+    S2S,
+    BookingEditorDep,
+    BookingReaderDep,
+    BookingWriterDep,
+    UserOrAiDep,
+    UserOrTvDep,
+    tv_room,
+)
 from src.room_booking.modules.bookings import operations
 from src.room_booking.modules.bookings.exchange_repository import exchange_booking_repository
 from src.room_booking.modules.bookings.schemas import (
@@ -40,7 +48,7 @@ router = APIRouter(
     responses={400: {"description": "Start must be before end"}, 404: {"description": "Room not found"}},
 )
 async def bookings(
-    auth: UserOrAiDep,
+    auth: BookingReaderDep,
     room_id: Annotated[str | None, Query(title="ID for getting single room bookings")] = None,
     room_ids: Annotated[list[str] | None, Query(title="IDs for multiple rooms bookings")] = None,
     start: Annotated[
@@ -63,7 +71,7 @@ async def bookings(
     """
 
     result = await operations.list_bookings(room_id, room_ids, start, end, include_red)
-    return set_related_to_me(result, auth.user.email)
+    return set_related_to_me(result, None if S2S.matches(auth.claims) else auth.user.email)
 
 
 @router.get("/bookings/my")
@@ -93,7 +101,7 @@ async def my_bookings(
         },
     },
 )
-async def create_booking(auth: UserOrAiDep, request: CreateBookingRequest) -> Booking:
+async def create_booking(auth: BookingWriterDep, request: CreateBookingRequest) -> Booking:
     return await operations.create_booking(auth.user, request)
 
 
@@ -114,9 +122,10 @@ async def get_attendee_details(
     outlook_booking_id: str,
     user_email: EmailStr,
     accounts: AccountsDep,
-    auth: BookingViewerDep,
+    auth: UserOrTvDep,
 ) -> AttendeeDetails:
-    identification = auth.user.email if auth.user is not None else auth.room.resource_email if auth.room else None
+    room = tv_room(auth)
+    identification = room.resource_email if room else auth.user.email
     logger.info(f"{identification=} trying to get attendee details for {user_email} in booking {outlook_booking_id}")
     if not (user_email.endswith(("@innopolis.university", "@innopolis.ru"))):
         logger.warning(
@@ -144,10 +153,11 @@ async def get_attendee_details(
     responses={404: {"description": "Booking not found OR Room attendee not found in booking attendees"}},
 )
 async def get_booking_by_entry_id(
-    auth: BookingViewerDep,
+    auth: UserOrTvDep,
     outlook_entry_id: str,
     room_id: str,
 ) -> Booking:
+    display = tv_room(auth)
     room = room_repository.get_by_id(room_id=room_id)
     if room is None:
         raise HTTPException(404, "Room not found")
@@ -159,7 +169,7 @@ async def get_booking_by_entry_id(
     if booking is None:
         raise HTTPException(404, "Booking not found")
 
-    if auth.user is not None:
+    if display is None:
         return set_related_to_me(booking, auth.user.email)
     return booking
 
@@ -218,7 +228,7 @@ async def get_booking(outlook_booking_id: str, auth: UserOrAiDep) -> Booking:
         404: {"description": "Booking not found OR Room attendee not found in booking attendees"},
     },
 )
-async def update_booking(outlook_booking_id: str, auth: UserDep, request: PatchBookingRequest) -> Booking:
+async def update_booking(outlook_booking_id: str, auth: BookingEditorDep, request: PatchBookingRequest) -> Booking:
     return await operations.update_booking(outlook_booking_id, auth.user, request)
 
 
@@ -231,5 +241,5 @@ async def update_booking(outlook_booking_id: str, auth: UserDep, request: PatchB
         404: {"description": "Booking not found"},
     },
 )
-async def delete_booking(auth: UserOrAiDep, outlook_booking_id: str) -> None:
+async def delete_booking(auth: BookingWriterDep, outlook_booking_id: str) -> None:
     await operations.cancel_booking(auth.user, outlook_booking_id, own_only=auth.via_ai)

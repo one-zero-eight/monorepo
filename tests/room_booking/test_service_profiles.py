@@ -25,6 +25,7 @@ ACTOR = "507f1f77bcf86cd799439011"
 OTHER = "507f1f77bcf86cd799439012"
 EMAIL = "guard-author@innopolis.university"
 OTHER_EMAIL = "guard-other@innopolis.university"
+BOOK_FOR_USER = "room-booking/book-for-user"
 
 
 def headers(make_service_token, scope="room-booking/ai-tools", actor=ACTOR):
@@ -108,7 +109,7 @@ def test_old_machine_urls_are_removed(receiver, service_headers, method, path):
     assert receiver.request(method, path, headers=service_headers).status_code == 404
 
 
-@pytest.mark.parametrize("path", ["/rooms/", "/s2s/rooms/", "/s2s/bmp/bookings"])
+@pytest.mark.parametrize("path", ["/rooms/", "/s2s/bmp/bookings"])
 def test_old_pairwise_key_is_not_a_credential(receiver, path):
     assert receiver.get(path, headers={"Authorization": "Bearer test-room-booking-api-key"}).status_code == 401
 
@@ -128,7 +129,7 @@ def test_ai_reads_the_same_bookings_as_the_actor(
     assert booking["outlook_booking_id"] == "item-1"
     assert booking["related_to_me"] is False
     assert EMAIL in {attendee["email"] for attendee in booking["attendees"]}
-    machine = receiver.get("/s2s/bookings/", params=parameters, headers=service_headers)
+    machine = receiver.get("/bookings/", params=parameters, headers=service_headers)
     assert machine.status_code == 200
     assert machine.json()[0]["title"] == "Private research meeting"
     assert machine.json()[0]["related_to_me"] is None
@@ -150,58 +151,57 @@ def test_ai_exact_booking_read_and_own_list_use_actor_permission(receiver, ews, 
     assert response.json()[0]["related_to_me"] is True
 
 
-def test_four_s2s_actor_queries_are_required_typed_and_do_not_accept_headers(receiver, service_headers):
-    for method, path in [
-        ("GET", "/s2s/room/3.1/can-book"),
-        ("POST", "/s2s/bookings/"),
-        ("PATCH", "/s2s/bookings/item-1"),
-        ("DELETE", "/s2s/bookings/item-1"),
-    ]:
-        assert receiver.request(method, path, headers=service_headers, json={}).status_code == 422
-        assert (
-            receiver.request(
-                method, path, headers=service_headers, params={"actor_user_id": "not-an-accounts-id"}, json={}
-            ).status_code
-            == 422
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("GET", "/room/3.1/can-book"),
+        ("POST", "/bookings/"),
+        ("PATCH", "/bookings/item-1"),
+        ("DELETE", "/bookings/item-1"),
+    ],
+)
+def test_booking_changes_require_a_signed_actor(receiver, service_headers, make_service_token, method, path):
+    for auth in (service_headers, headers(make_service_token, BOOK_FOR_USER, None)):
+        response = receiver.request(
+            method, path, headers={**auth, ACCOUNTS_ID_HEADER: ACTOR}, params={"actor_user_id": ACTOR}, json={}
         )
+        assert response.status_code == 403
+    assert receiver.request(method, "/s2s" + path, headers=service_headers, json={}).status_code == 404
 
 
-def test_s2s_can_book_and_creation_share_normal_rules(receiver, ews, service_headers):
+def test_delegated_creation_uses_signed_identity_and_normal_room_rules(receiver, ews, make_service_token):
+    auth = headers(make_service_token, BOOK_FOR_USER)
     body = create_body()
-    parameters = {"actor_user_id": ACTOR, "start": body["start"], "end": body["end"]}
-    allowed = receiver.get("/s2s/room/3.1/can-book", params=parameters, headers=service_headers)
+    parameters = {"start": body["start"], "end": body["end"]}
+    allowed = receiver.get("/room/3.1/can-book", params=parameters, headers=auth)
     assert allowed.status_code == 200
     assert allowed.json()["can_book"] is True
-    response = receiver.post("/s2s/bookings/", params={"actor_user_id": ACTOR}, headers=service_headers, json=body)
+    response = receiver.post(
+        "/bookings/", params={"actor_user_id": OTHER}, headers={**auth, ACCOUNTS_ID_HEADER: OTHER}, json=body
+    )
     assert response.status_code == 200
     assert response.json()["related_to_me"] is True
-    assert len(ews.writes) == 1
     assert ews.items[response.json()["outlook_booking_id"]].location == f"{ews.room.title} ({EMAIL})"
-    denied = receiver.post(
-        "/s2s/bookings/", params={"actor_user_id": ACTOR}, headers=service_headers, json=create_body(room_id="107")
-    )
+    denied = receiver.post("/bookings/", headers=auth, json=create_body(room_id="107"))
     assert denied.status_code == 403
     assert len(ews.writes) == 1
 
 
-def test_s2s_mutations_preserve_participant_checks_and_path_ids(receiver, ews, service_headers):
+def test_delegated_mutations_preserve_participant_checks_and_path_ids(receiver, ews, make_service_token):
+    auth = headers(make_service_token, BOOK_FOR_USER)
     patch = {"title": "Renamed", "start": None, "end": None}
     for method in ("PATCH", "DELETE"):
         response = receiver.request(
-            method, "/s2s/bookings/item-1", headers=service_headers, params={"actor_user_id": OTHER}, json=patch
+            method, "/bookings/item-1", headers=headers(make_service_token, BOOK_FOR_USER, OTHER), json=patch
         )
         assert response.status_code == 403
     assert ews.writes == []
-    response = receiver.patch(
-        "/s2s/bookings/item-1", headers=service_headers, params={"actor_user_id": ACTOR}, json=patch
-    )
+    response = receiver.patch("/bookings/item-1", headers=auth, json=patch)
     assert response.status_code == 200
     assert response.json()["title"] == "Renamed"
     ews.item.id = "item/with/slashes"
     ews.items[ews.item.id] = ews.item
-    canceled = receiver.delete(
-        "/s2s/bookings/item/with/slashes", headers=service_headers, params={"actor_user_id": ACTOR}
-    )
+    canceled = receiver.delete("/bookings/item/with/slashes", headers=auth)
     assert canceled.status_code == 200
     assert ews.writes[-1][0] == "item/with/slashes"
 
@@ -223,14 +223,12 @@ def test_ai_cannot_cancel_another_authors_booking_even_as_admin_participant(
     assert len(ews.writes) == 1
 
 
-@pytest.mark.parametrize("profile", ["room-booking/ai-tools", "room-booking/s2s"])
+@pytest.mark.parametrize("profile", ["room-booking/ai-tools", BOOK_FOR_USER])
 def test_successful_save_with_failed_confirmation_retains_identity_without_resending(
     receiver, ews, make_service_token, profile
 ):
     ews.calendar.get.side_effect = exchangelib.errors.ErrorAccessDenied("fixture response unavailable")
-    auth = headers(make_service_token, profile, ACTOR if profile.endswith("/ai-tools") else None)
-    path = "/bookings/" if profile.endswith("/ai-tools") else "/s2s/bookings/"
-    response = receiver.post(path, headers=auth, params={"actor_user_id": ACTOR}, json=create_body())
+    response = receiver.post("/bookings/", headers=headers(make_service_token, profile), json=create_body())
     assert response.status_code == 200
     assert response.json()["outlook_booking_id"] == "created-0"
     assert response.json()["room_response"] == "Unknown"
@@ -238,33 +236,15 @@ def test_successful_save_with_failed_confirmation_retains_identity_without_resen
     assert len(ews.writes) == 1
 
 
-def test_timeout_during_save_is_not_retried(receiver, ews, service_headers, monkeypatch):
+def test_timeout_during_save_is_not_retried(receiver, ews, make_service_token, monkeypatch):
     def uncertain_save(item, **kwargs):
         ews.writes.append(("uncertain-save", kwargs))
         raise TimeoutError("fixture: outcome unknown")
 
     monkeypatch.setattr(exchangelib.CalendarItem, "save", uncertain_save)
-    response = receiver.post(
-        "/s2s/bookings/", headers=service_headers, params={"actor_user_id": ACTOR}, json=create_body()
-    )
+    response = receiver.post("/bookings/", headers=headers(make_service_token, BOOK_FOR_USER), json=create_body())
     assert response.status_code == 500
     assert len(ews.writes) == 1
-
-
-@pytest.mark.parametrize("mismatch", [False, True])
-def test_explicit_actor_must_exist_and_match_accounts(
-    receiver, service_headers, inh_accounts_mock_users, monkeypatch, mismatch
-):
-    actor_id = ACTOR if mismatch else "507f1f77bcf86cd799439013"
-    if mismatch:
-        monkeypatch.setitem(inh_accounts_mock_users, ACTOR, deepcopy(inh_accounts_mock_users[OTHER]))
-    body = create_body()
-    response = receiver.get(
-        "/s2s/room/3.1/can-book",
-        headers=service_headers,
-        params={"actor_user_id": actor_id, "start": body["start"], "end": body["end"]},
-    )
-    assert response.status_code == 403
 
 
 def test_service_calendar_feed_keeps_explicit_target_and_date_contract(receiver, ews, service_headers):
@@ -348,7 +328,7 @@ def test_signed_room_tv_read_is_preserved_and_actor_headers_are_ignored(receiver
         receiver.get("/room/3.1/bookings", headers={**auth, ACCOUNTS_ID_HEADER: ACTOR}, params=params).status_code
         == 200
     )
-    assert receiver.get("/s2s/rooms/", headers=auth).status_code == 403
+    assert receiver.get("/rooms/", headers=auth).status_code == 403
 
 
 @pytest.mark.parametrize(
@@ -362,32 +342,23 @@ def test_room_tv_audience_never_turns_mixed_service_user_or_expired_claims_into_
     assert receiver.get("/room/3.1/bookings", headers={"Authorization": f"Bearer {token}"}).status_code == 401
 
 
-def test_booking_operations_require_a_typed_actor_id(receiver):
+def test_booking_operations_describe_gateway_identity_not_query_parameters(receiver):
     selected = select_service_operations("room_booking", receiver.app)
-    assert (
-        sum(method in {"get", "post", "patch", "delete"} for item in selected["paths"].values() for method in item)
-        == 21
-    )
     for path, method in [
-        ("/s2s/room/{id}/can-book", "get"),
-        ("/s2s/bookings/", "post"),
-        ("/s2s/bookings/{outlook_booking_id}", "patch"),
-        ("/s2s/bookings/{outlook_booking_id}", "delete"),
+        ("/room/{id}/can-book", "get"),
+        ("/bookings/", "post"),
+        ("/bookings/{outlook_booking_id}", "patch"),
+        ("/bookings/{outlook_booking_id}", "delete"),
     ]:
-        actor = next(
-            parameter
-            for parameter in selected["paths"][path][method]["parameters"]
-            if parameter["name"] == "actor_user_id"
-        )
-        assert actor["in"] == "query"
-        assert actor["required"] is True
-        assert actor["schema"]["type"] == "string"
+        op = selected["paths"][path][method]
+        assert f"ServiceJWT({BOOK_FOR_USER}, act_sub=uid)" in op["x-accepts"]
+        assert not any(p["name"] == "actor_user_id" for p in op["parameters"])
+        actor = next(p for p in op["parameters"] if p["name"] == ACCOUNTS_ID_HEADER)
+        assert actor["in"] == "header" and not actor["required"]
         assert actor["schema"]["pattern"] == "^[0-9a-f]{24}$"
 
 
-def test_actual_runtime_selected_client_imports_and_sends_typed_actor_query(
-    receiver, make_service_token, tmp_path, monkeypatch
-):
+def test_generated_client_uses_signed_actor(receiver, make_service_token, tmp_path, monkeypatch):
     schema = client_schema("room_booking", select_service_operations("room_booking", receiver.app))
     write_client(
         spec=schema,
@@ -399,7 +370,6 @@ def test_actual_runtime_selected_client_imports_and_sends_typed_actor_query(
     monkeypatch.syspath_prepend(str(tmp_path))
     client_type = importlib.import_module("room_contract_client").RoomBookingClient
     for forbidden in (
-        "bookings_update_booking",
         "rooms_all_access_lists",
         "bookings_get_attendee_details",
         "bookings_get_booking_by_entry_id",
@@ -409,46 +379,44 @@ def test_actual_runtime_selected_client_imports_and_sends_typed_actor_query(
     async def roundtrip() -> None:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=receiver.app)) as http:
             client = client_type(
-                http, "http://test", headers={"Authorization": "Bearer " + make_service_token("room-booking/s2s")}
+                http,
+                "http://test",
+                headers={"Authorization": "Bearer " + make_service_token(BOOK_FOR_USER, actor=ACTOR)},
             )
             start, end = slot()
-            allowed = await client.room_booking_s2s_can_book(id="3.1", actor_user_id=ACTOR, start=start, end=end)
+            allowed = await client.rooms_room_can_book_route(id="3.1", start=start, end=end)
             assert allowed.can_book is True
-            assert any(room.id == "107" for room in await client.room_booking_s2s_rooms(include_red=True))
+            assert any(room.id == "107" for room in await client.rooms_rooms(include_red=True))
 
     receiver.portal.call(roundtrip)
 
 
-def test_when2meet_process_client_reaches_actual_receiver_without_forwarding_user_jwt(
-    receiver, ews, make_internal_token, caller_accounts
+def test_when2meet_uses_gateway_actor_for_booking_changes(
+    receiver, ews, make_internal_token, caller_accounts, inh_accounts_mock_users
 ):
     from fastapi import HTTPException
-    from pydantic import SecretStr
 
     from src.auth.service_to_service import service_client
     from src.clients.room_booking import CreateBookingRequest, RoomBookingClient
     from src.when2meet.room_booking import RoomBookings
+    from tests.gateway_boundary import gateway_transport
 
-    token = make_internal_token("room-booking", scope="room-booking/s2s", act_sub="all", sub="when2meet-process")
-    integration = ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token))
-
-    async def roundtrip() -> None:
+    async def roundtrip():
+        transport = gateway_transport(
+            receiver.app, "room-booking", {"test-token": BOOK_FOR_USER}, inh_accounts_mock_users, make_internal_token
+        )
         async with service_client(
-            caller_accounts,
-            integration,
-            "room-booking",
-            RoomBookingClient,
-            transport=httpx.ASGITransport(app=receiver.app),
+            caller_accounts, ServiceToServiceSettings(), "room-booking", RoomBookingClient, transport=transport
         ) as client:
-            rooms = RoomBookings(client)
+            rooms = RoomBookings(client, ACTOR)
             start, end = slot()
-            assert (await rooms.can_book("3.1", start, end, ACTOR)).can_book is True
-            created = await rooms.create(CreateBookingRequest.model_validate(create_body()), ACTOR)
+            assert (await rooms.can_book("3.1", start, end)).can_book
+            created = await rooms.create(CreateBookingRequest.model_validate(create_body()))
             assert created.outlook_booking_id is not None
             with pytest.raises(HTTPException) as error:
-                await rooms.cancel(created.outlook_booking_id, OTHER)
+                await RoomBookings(client, OTHER).cancel(created.outlook_booking_id)
             assert error.value.status_code == 403
-            await rooms.cancel(created.outlook_booking_id, ACTOR)
+            await rooms.cancel(created.outlook_booking_id)
 
     receiver.portal.call(roundtrip)
     assert len(ews.writes) == 2
@@ -456,13 +424,13 @@ def test_when2meet_process_client_reaches_actual_receiver_without_forwarding_use
 
 def test_s2s_audit_logs_caller_and_operation_without_credentials(receiver, make_service_token, caplog):
     body = create_body()
-    token = make_service_token("room-booking/s2s", sub="arbitrary-display-client")
+    token = make_service_token(BOOK_FOR_USER, actor=ACTOR, sub="arbitrary-display-client")
     response = receiver.get(
-        "/s2s/room/3.1/can-book",
-        params={"actor_user_id": ACTOR, "start": body["start"], "end": body["end"]},
+        "/room/3.1/can-book",
+        params={"start": body["start"], "end": body["end"]},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 200
     assert '"sub": "arbitrary-display-client"' in caplog.text
-    assert '"operation": "/s2s/room/{id}/can-book"' in caplog.text
+    assert '"operation": "/room/{id}/can-book"' in caplog.text
     assert token not in caplog.text

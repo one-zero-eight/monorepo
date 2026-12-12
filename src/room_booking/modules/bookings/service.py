@@ -9,7 +9,6 @@ from exchangelib.recurrence import Recurrence
 
 from src.logging_ import logger
 from src.room_booking.config_schema import Room
-from src.room_booking.dependencies import BookingViewer
 from src.room_booking.modules.bookings.recurrence import recurrence_to_xml
 from src.room_booking.modules.bookings.schemas import Attendee, Booking, BookingStatus
 from src.room_booking.modules.bookings.tz_utils import to_msk
@@ -136,25 +135,19 @@ def calendar_item_to_booking(
 
 
 @overload
-def set_related_to_me(bookings: list[Booking], user_email: str) -> list[Booking]: ...
+def set_related_to_me(bookings: list[Booking], user_email: str | None) -> list[Booking]: ...
 
 
 @overload
-def set_related_to_me(bookings: Booking, user_email: str) -> Booking: ...
+def set_related_to_me(bookings: Booking, user_email: str | None) -> Booking: ...
 
 
-def set_related_to_me(bookings: list[Booking] | Booking, user_email: str) -> list[Booking] | Booking:
+def set_related_to_me(bookings: list[Booking] | Booking, user_email: str | None) -> list[Booking] | Booking:
     """Compute the viewer's flag without modifying shared Exchange cache entries."""
     if isinstance(bookings, list):
         return [set_related_to_me(booking, user_email) for booking in bookings]
     attendees = bookings.attendees
-    related = None if attendees is None else any(attendee.email == user_email for attendee in attendees)
+    related = (
+        None if attendees is None or user_email is None else any(attendee.email == user_email for attendee in attendees)
+    )
     return bookings.model_copy(update={"related_to_me": related})
-
-
-def apply_related_to_me(bookings: list[Booking], auth: BookingViewer) -> list[Booking]:
-    if auth.room is not None:
-        return [booking.model_copy(update={"related_to_me": None}) for booking in bookings]
-    if auth.user is None:
-        raise RuntimeError("User is not authenticated")
-    return set_related_to_me(bookings, auth.user.email)

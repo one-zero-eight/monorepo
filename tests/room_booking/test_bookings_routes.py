@@ -112,7 +112,7 @@ def test_bookings_service_auth_skips_related_to_me(
 ):
     mock_get_bookings.return_value = [_sample_booking()]
     response = room_booking_client.get(
-        "/s2s/bookings/",
+        "/bookings/",
         params=dt_params(room_id="3.1", start=msk(2025, 6, 2, 10), end=msk(2025, 6, 2, 12)),
         headers=service_headers,
     )

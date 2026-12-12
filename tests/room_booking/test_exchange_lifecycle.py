@@ -137,7 +137,7 @@ def test_bookings_list_matches_free_busy_by_room_and_window(
     b.repo.account.protocol = protocol
 
     response = room_booking_client.get(
-        "/s2s/bookings/",
+        "/bookings/",
         headers=service_headers,
         params={"room_id": b.room.id, "start": b.item.start.isoformat(), "end": msk(2026, 9, 11, 13).isoformat()},
     )

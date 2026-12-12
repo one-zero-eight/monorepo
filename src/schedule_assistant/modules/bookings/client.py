@@ -146,11 +146,11 @@ class BookingClient:
     async def get_all_bookings(
         self, start: dtm.datetime, end: dtm.datetime, *, room_ids: list[str] | None = None
     ) -> list[BookingDTO]:
-        bookings = await self.api.room_booking_s2s_bookings(start=start, end=end, include_red=True, room_ids=room_ids)
+        bookings = await self.api.bookings_bookings(start=start, end=end, include_red=True, room_ids=room_ids)
         return [BookingDTO.model_validate(booking.model_dump(exclude_unset=True)) for booking in bookings]
 
     async def get_rooms(self) -> list[RoomDTO]:
-        rooms = await self.api.room_booking_s2s_rooms(include_red=True)
+        rooms = await self.api.rooms_rooms(include_red=True)
         return [RoomDTO.model_validate(room.model_dump(exclude_unset=True)) for room in rooms]
 
     async def get_auto_bookings(self, start: dtm.datetime, end: dtm.datetime) -> list[BookingDTO]:

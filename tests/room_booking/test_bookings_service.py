@@ -3,13 +3,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.auth import UserClaims
 from src.room_booking.config_schema import Room
-from src.room_booking.dependencies import BookingViewer
 from src.room_booking.modules.bookings import service as bookings_service
 from src.room_booking.modules.bookings.schemas import Attendee, Booking
 from src.room_booking.modules.bookings.service import (
-    apply_related_to_me,
     calendar_item_to_booking,
     set_related_to_me,
 )
@@ -57,20 +54,11 @@ def test_set_related_to_me_list():
     assert all(booking.related_to_me is None for booking in bookings)
 
 
-def test_apply_related_to_me_room_tv_passthrough():
-    bookings = [_booking(attendees=[Attendee(email="me@innopolis.university", status=None, assosiated_room_id=None)])]
-    result = apply_related_to_me(bookings, BookingViewer(user=None, room=_room()))
-    assert result[0].related_to_me is None
-
-
-def test_apply_related_to_me_user():
-    bookings = [_booking(attendees=[Attendee(email="me@innopolis.university", status=None, assosiated_room_id=None)])]
-    auth = BookingViewer(
-        user=UserClaims(uid="u1", email="me@innopolis.university"),
-        room=None,
-    )
-    result = apply_related_to_me(bookings, auth)
-    assert result[0].related_to_me is True
+def test_room_tv_has_no_personal_booking_flag():
+    booking = _booking(attendees=[Attendee(email="me@innopolis.university", status=None, assosiated_room_id=None)])
+    booking.related_to_me = True
+    assert set_related_to_me(booking, None).related_to_me is None
+    assert booking.related_to_me is True
 
 
 def _room() -> Room:

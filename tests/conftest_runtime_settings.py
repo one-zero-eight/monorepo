@@ -188,8 +188,7 @@ def load_root_settings() -> Settings:
                 uri=SecretStr(mongo_uri.replace("<service_name>", "when2meet")),
             ),
             room_booking_integration=OptionalServiceToServiceSettings(
-                local_token=local_s2s_token("room-booking"),
-                api_url="https://room-booking.test/api/v0",
+                api_url="https://api.innohassle.ru/room-booking/v0",
             ),
         ),
         tabletennis_service=TabletennisSettings(

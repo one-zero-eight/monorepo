@@ -34,7 +34,7 @@ def test_rooms_with_jwt(room_booking_client: TestClient, user_headers: dict[str,
 
 
 def test_rooms_with_service_grant(room_booking_client: TestClient, service_headers: dict[str, str]):
-    response = room_booking_client.get("/s2s/rooms/", headers=service_headers)
+    response = room_booking_client.get("/rooms/", headers=service_headers)
     assert response.status_code == 200
 
 

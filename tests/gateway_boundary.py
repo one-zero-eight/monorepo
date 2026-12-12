@@ -35,6 +35,9 @@ def gateway_transport(
             return httpx.Response(403)
         actor = {}
         if account is not None:
+            scopes = [scope for scope in scopes if scope.endswith(("/bot", "/ai-tools", "/book-for-user"))]
+            if not scopes:
+                return httpx.Response(403)
             info, linked = account.get("innopolis_info") or {}, account.get("telegram_info") or {}
             actor = {
                 "email": info.get("email", ""),

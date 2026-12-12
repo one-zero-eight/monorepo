@@ -151,35 +151,29 @@ printers POST /scan/manual/remove_last_page UserJWT, ServiceJWT(printers/bot, ac
 printers POST /scan/manual/start_scan UserJWT, ServiceJWT(printers/bot, act_sub=uid)
 printers POST /scan/manual/wait_and_merge UserJWT, ServiceJWT(printers/bot, act_sub=uid)
 room_booking DELETE /bookings/by-entry-id/{outlook_entry_id:path} UserJWT
-room_booking DELETE /bookings/{outlook_booking_id:path} UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid)
-room_booking DELETE /s2s/bookings/{outlook_booking_id:path} ServiceJWT(room-booking/s2s, act_sub=all)
-room_booking GET /bookings/ UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid)
+room_booking DELETE /bookings/{outlook_booking_id:path} UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid), ServiceJWT(room-booking/book-for-user, act_sub=uid)
+room_booking GET /bookings/ UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid), ServiceJWT(room-booking/book-for-user, act_sub=uid), ServiceJWT(room-booking/s2s, act_sub=all)
 room_booking GET /bookings/by-entry-id/{outlook_entry_id:path} UserJWT, TvJWT
 room_booking GET /bookings/my UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid)
 room_booking GET /bookings/{outlook_booking_id:path} UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid)
 room_booking GET /bookings/{outlook_booking_id:path}/get-attendee-details UserJWT, TvJWT
 room_booking GET /room/{id} UserJWT
 room_booking GET /room/{id}/bookings UserJWT, TvJWT
-room_booking GET /room/{id}/can-book UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid)
-room_booking GET /rooms/ UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid)
+room_booking GET /room/{id}/can-book UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid), ServiceJWT(room-booking/book-for-user, act_sub=uid)
+room_booking GET /rooms/ UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid), ServiceJWT(room-booking/book-for-user, act_sub=uid), ServiceJWT(room-booking/s2s, act_sub=all)
 room_booking GET /rooms/all-access-lists UserJWT
 room_booking GET /rooms/my-access-list UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid)
 room_booking GET /s2s/bmp/bookings ServiceJWT(room-booking/s2s, act_sub=all)
-room_booking GET /s2s/bookings/ ServiceJWT(room-booking/s2s, act_sub=all)
-room_booking GET /s2s/room/{id}/can-book ServiceJWT(room-booking/s2s, act_sub=all)
-room_booking GET /s2s/rooms/ ServiceJWT(room-booking/s2s, act_sub=all)
 room_booking GET /s2s/user/{user_id}/bookings ServiceJWT(room-booking/s2s, act_sub=all)
 room_booking GET /status -
-room_booking PATCH /bookings/{outlook_booking_id:path} UserJWT
-room_booking PATCH /s2s/bookings/{outlook_booking_id:path} ServiceJWT(room-booking/s2s, act_sub=all)
-room_booking POST /bookings/ UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid)
+room_booking PATCH /bookings/{outlook_booking_id:path} UserJWT, ServiceJWT(room-booking/book-for-user, act_sub=uid)
+room_booking POST /bookings/ UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid), ServiceJWT(room-booking/book-for-user, act_sub=uid)
 room_booking POST /ews-callback -
 room_booking POST /s2s/bmp/bookings ServiceJWT(room-booking/s2s, act_sub=all)
 room_booking POST /s2s/bmp/bookings/delete ServiceJWT(room-booking/s2s, act_sub=all)
 room_booking POST /s2s/bmp/bookings/released ServiceJWT(room-booking/s2s, act_sub=all)
 room_booking POST /s2s/bmp/bookings/status ServiceJWT(room-booking/s2s, act_sub=all)
 room_booking POST /s2s/bmp/bookings/update ServiceJWT(room-booking/s2s, act_sub=all)
-room_booking POST /s2s/bookings/ ServiceJWT(room-booking/s2s, act_sub=all)
 schedule DELETE /event-groups/by-alias ServiceJWT(schedule/import-schedule, act_sub=all)
 schedule DELETE /event-groups/by-tag-alias ServiceJWT(schedule/import-schedule, act_sub=all)
 schedule DELETE /tags/by-alias ServiceJWT(schedule/import-schedule, act_sub=all)

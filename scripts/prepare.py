@@ -24,7 +24,7 @@ PROCESS_SCOPES: dict[str, tuple[str, ...]] = {
     "schedule_assistant_service": (ServiceScope.ROOM_BOOKING_S2S,),
     "room_booking_service": ("accounts/read-users",),
     "events_service": ("accounts/read-users", ServiceScope.CLUBS_S2S),
-    "when2meet_service": ("accounts/read-users", ServiceScope.ROOM_BOOKING_S2S),
+    "when2meet_service": ("accounts/read-users", ServiceScope.ROOM_BOOKING_BOOK_FOR_USER),
     "music_room_service": (ServiceScope.MUSIC_ROOM_BOT_S2S,),
     "music_room_bot_service": (ServiceScope.MUSIC_ROOM_BOT, ServiceScope.MUSIC_ROOM_S2S),
     "printers_bot_service": (ServiceScope.PRINTERS_BOT,),

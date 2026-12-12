@@ -1,13 +1,10 @@
 """Resolve the user or display room for a booking request."""
 
-from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, HTTPException
 
-from src.accounts_runtime import AccountsDep
-from src.auth import Accept, Auth, ServiceJWT, TvClaims, TvJWT, UserClaims, UserJWT
-from src.auth.scopes import ACCOUNTS_ID_PATTERN
+from src.auth import Accept, Auth, ServiceJWT, TvClaims, TvJWT, UserJWT
 from src.room_booking.config_schema import Room
 from src.room_booking.modules.rooms.repository import room_repository
 
@@ -15,40 +12,20 @@ User = UserJWT()
 AiTools = ServiceJWT("room-booking/ai-tools", act_sub="uid")
 S2S = ServiceJWT("room-booking/s2s", act_sub="all")
 
+BookForUser = ServiceJWT("room-booking/book-for-user", act_sub="uid")
+
 UserOrAiDep = Annotated[Auth, Depends(Accept(User, AiTools))]
+BookingReaderDep = Annotated[Auth, Depends(Accept(User, AiTools, BookForUser, S2S))]
+BookingWriterDep = Annotated[Auth, Depends(Accept(User, AiTools, BookForUser))]
+BookingEditorDep = Annotated[Auth, Depends(Accept(User, BookForUser))]
 S2SDep = Annotated[Auth, Depends(Accept(S2S))]
-
-
-async def s2s_actor(
-    _: S2SDep,
-    accounts: AccountsDep,
-    actor_user_id: Annotated[str, Query(pattern=f"^{ACCOUNTS_ID_PATTERN}$")],
-) -> UserClaims:
-    account = await accounts.get_user(innohassle_id=actor_user_id)
-    if account is None or account.id != actor_user_id:
-        raise HTTPException(403, "Accounts actor is unavailable")
-    return account.user_claims()
-
-
-S2SActorDep = Annotated[UserClaims, Depends(s2s_actor)]
-
-
-@dataclass(frozen=True)
-class BookingViewer:
-    user: UserClaims | None
-    room: Room | None
-
-
 UserOrTvDep = Annotated[Auth, Depends(Accept(User, TvJWT()))]
 
 
-def room_tv_or_user(auth: UserOrTvDep) -> BookingViewer:
+def tv_room(auth: Auth) -> Room | None:
     if not isinstance(auth.claims, TvClaims):
-        return BookingViewer(user=auth.user, room=None)
+        return None
     room = room_repository.get_by_id(auth.claims.room_id)
     if room is None:
         raise HTTPException(401, "Unable to verify credentials")
-    return BookingViewer(user=None, room=room)
-
-
-BookingViewerDep = Annotated[BookingViewer, Depends(room_tv_or_user)]
+    return room
