@@ -87,6 +87,7 @@ async def test_signature_expiration_and_foreign_scopes_rejected(accounts, make_i
 async def test_missing_required_signed_claims_are_rejected(accounts, internal_signing_key):
     now = int(dtm.datetime.now(dtm.UTC).timestamp())
     base = {
+        "typ": "service",
         "sub": "caller",
         "scope": "clubs/s2s",
         "act_sub": "all",
@@ -95,7 +96,15 @@ async def test_missing_required_signed_claims_are_rejected(accounts, internal_si
         "iat": now,
         "exp": now + 3600,
     }
-    for name in ("iss", "aud", "iat", "exp", "act_sub"):
+    for typ in ("user", "tv", "unknown"):
+        token = jwt.encode(
+            {"alg": "Ed25519", "kid": internal_signing_key.kid},
+            {**base, "typ": typ},
+            internal_signing_key,
+            algorithms=["Ed25519"],
+        )
+        assert await accounts.verify(token) is None
+    for name in ("typ", "iss", "aud", "iat", "exp", "act_sub"):
         token = jwt.encode(
             {"alg": "Ed25519", "kid": internal_signing_key.kid},
             {k: v for k, v in base.items() if k != name},
@@ -234,6 +243,7 @@ async def test_non_object_and_missing_jwt_headers_are_rejected_without_exception
 async def test_internal_user_subject_cannot_disagree_with_uid(accounts, internal_signing_key, sub):
     now = dtm.datetime.now(dtm.UTC)
     claims = {
+        "typ": "user",
         "uid": UID,
         "sub": sub,
         "email": "self@innopolis.university",

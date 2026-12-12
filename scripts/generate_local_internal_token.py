@@ -9,7 +9,31 @@ from joserfc.jwk import OKPKey
 
 from src.auth.scopes import ServiceScope
 from src.config_root_schema import load_root_settings
-from src.inh_accounts_sdk import service_claims, user_claims
+
+
+def user_claims(
+    *,
+    uid: str,
+    email: str = "",
+    name: str | None = None,
+    telegram_id: int | None = None,
+    telegram_username: str | None = None,
+    roles: list[str] | None = None,
+) -> dict:
+    return {
+        "typ": "user",
+        "sub": uid,
+        "uid": uid,
+        "email": email,
+        "name": name,
+        "telegram_id": telegram_id,
+        "telegram_username": telegram_username,
+        "roles": roles or [],
+    }
+
+
+def service_claims(*, sub: str, scope: str, act_sub: str, **actor) -> dict:
+    return {"typ": "service", "sub": sub, "scope": scope, "act_sub": act_sub, **actor}
 
 
 def main() -> None:

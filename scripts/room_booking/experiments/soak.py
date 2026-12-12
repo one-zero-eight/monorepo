@@ -37,9 +37,10 @@ from psycopg import sql
 from pydantic import SecretStr
 from sqlalchemy import delete
 
+from scripts.generate_local_internal_token import service_claims
 from src.clients.room_booking import BmpDeleteRequest
 from src.common_config import ServiceToServiceSettings
-from src.inh_accounts_sdk import InNoHassleAccounts, service_claims
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.room_booking.modules.bmp import routes as bmp_routes
 from src.room_booking.modules.bmp.repository import BmpRepository, recurrence_to_xml
 from src.room_booking.modules.rooms.repository import room_repository

@@ -101,7 +101,7 @@ def load_root_settings() -> Settings:
     minio_bucket = f"worker-{get_worker_id()}-<service_name>"
 
     def local_s2s_token(audience: str) -> SecretStr:
-        from src.inh_accounts_sdk import service_claims
+        from scripts.generate_local_internal_token import service_claims
 
         now = dtm.datetime.now(dtm.UTC)
         return SecretStr(

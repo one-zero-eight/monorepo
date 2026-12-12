@@ -199,7 +199,7 @@ def internal_signing_key():
 
 @pytest.fixture(scope="session")
 def make_internal_token(internal_signing_key):
-    from src.inh_accounts_sdk import service_claims, user_claims
+    from scripts.generate_local_internal_token import service_claims, user_claims
 
     def make(
         aud,

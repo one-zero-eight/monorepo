@@ -409,6 +409,7 @@ def sign_room_token(internal_signing_key, **claims):
     return jwt.encode(
         {"alg": "Ed25519", "kid": internal_signing_key.kid},
         {
+            "typ": "tv",
             "iss": "innohassle-internal-dev",
             "iat": now,
             "room_id": "3.1",

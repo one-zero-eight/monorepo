@@ -36,30 +36,6 @@ def _peek(token: str, part: int) -> dict:
     return result
 
 
-def user_claims(
-    *,
-    uid: str,
-    email: str = "",
-    name: str | None = None,
-    telegram_id: int | None = None,
-    telegram_username: str | None = None,
-    roles: list[str] | None = None,
-) -> dict:
-    return {
-        "sub": uid,
-        "uid": uid,
-        "email": email,
-        "name": name,
-        "telegram_id": telegram_id,
-        "telegram_username": telegram_username,
-        "roles": roles or [],
-    }
-
-
-def service_claims(*, sub: str, scope: str, act_sub: str, **actor) -> dict:
-    return {"sub": sub, "scope": scope, "act_sub": act_sub, **actor}
-
-
 class TelegramInfo(BaseModel):
     id: int
     first_name: str
