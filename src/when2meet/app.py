@@ -10,6 +10,7 @@ from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
     generate_unique_operation_id,
+    popule_openapi_tags,
     tune_fastapi,
 )
 from src.logging_ import logger
@@ -19,20 +20,21 @@ from .config import settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.inh_accounts_sdk import inh_accounts
-    from src.when2meet.modules.events.routes import room_booking_transport
+    from src.accounts_runtime import accounts_lifespan
+    from src.when2meet.modules.events.routes import room_booking_client, room_booking_transport
     from src.when2meet.mongo import document_models
 
-    await inh_accounts.update_key_set()
-    beanie_store = await setup_beanie(settings.mongo.uri, settings.service_name, document_models)
-    app.state.beanie_store = beanie_store
+    async with accounts_lifespan(app, "when2meet", settings):
+        beanie_store = await setup_beanie(settings.mongo.uri, settings.service_name, document_models)
+        app.state.beanie_store = beanie_store
 
-    try:
-        yield
-    finally:
-        await room_booking_transport.aclose()
-        await beanie_store.close()
-        await inh_accounts.aclose()
+        try:
+            if settings.room_booking is not None:
+                room_booking_client()
+            yield
+        finally:
+            await room_booking_transport.aclose()
+            await beanie_store.close()
 
 
 app = FastAPI(
@@ -71,3 +73,4 @@ app.add_middleware(
 import src.when2meet.modules.events.routes  # noqa: E402
 
 app.include_router(src.when2meet.modules.events.routes.router)
+popule_openapi_tags(app, src.when2meet.modules.events.routes)

@@ -8,6 +8,12 @@ from fastapi.testclient import TestClient
 from src.common_beanie import BeanieStore
 
 
+@pytest.fixture(scope="module")
+def user_headers(auth_header_factory) -> dict[str, str]:
+    """Use a real Accounts-ID shape for the organizer passed to Room Booking."""
+    return auth_header_factory("507f1f77bcf86cd799439011", "guard-author@innopolis.university")
+
+
 @pytest.fixture(scope="session")
 def when2meet_client() -> Generator[TestClient, Any]:
     from src.migrations import migrate_service
