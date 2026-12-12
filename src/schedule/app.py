@@ -15,6 +15,7 @@ from src.schedule import docs
 from src.schedule.config import settings
 from src.schedule.modules.predefined.storage import JsonPredefinedUsers
 from src.schedule.modules.predefined.utils import setup_predefined_data_from_object
+from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from src.schedule.storage import SQLAlchemyStorage
 
 
@@ -36,21 +37,24 @@ def setup_predefined_data_from_file() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from src.schedule.modules.ics.utils import close_internal_integration_clients, start_internal_integration_clients
-    from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
 
     async with accounts_lifespan(app, "schedule", settings) as accounts:
         storage = SQLAlchemyStorage.from_url(settings.db_url.get_secret_value())
         app.state.sql_storage = storage
 
-        setup_predefined_data_from_file()
-
+        assistant = None
         try:
+            setup_predefined_data_from_file()
             start_internal_integration_clients(accounts)
-            schedule_assistant_client.start(accounts)
+            if settings.schedule_assistant_integration is not None:
+                assistant = ScheduleAssistantClient(accounts, settings.schedule_assistant_integration)
+            app.state.schedule_assistant = assistant
             yield
         finally:
+            app.state.schedule_assistant = None
+            if assistant is not None:
+                await assistant.aclose()
             await close_internal_integration_clients()
-            await schedule_assistant_client.aclose()
             await storage.close_connection()
 
 

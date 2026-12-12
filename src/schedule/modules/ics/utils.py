@@ -27,6 +27,7 @@ from src.logging_ import logger
 from src.schedule.config import settings
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
 from src.schedule.modules.predefined.repository import predefined_repository
+from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from src.schedule.modules.sport.client import SportScheduleClient
 from src.schedule.modules.users.schemas import ViewUser
 from src.schedule.utils import aware_utcnow, get_base_calendar, locate_ics_by_path
@@ -260,16 +261,17 @@ async def _generate_ics_from_multiple(
     yield b"END:VCALENDAR"
 
 
-async def selected_event_group_aliases(user: ViewUser) -> set[str]:
-    predefined = await predefined_repository.get_user_predefined(user.email)
+async def selected_event_group_aliases(user: ViewUser, assistant: ScheduleAssistantClient | None) -> set[str]:
+    predefined = await predefined_repository.get_user_predefined(user.email, assistant)
     return (set(user.favorite_event_groups) | set(predefined)) - set(user.hidden_event_groups)
 
 
 async def get_personal_event_groups_ics(
     user: ViewUser,
     event_groups: SqlEventGroupRepository,
+    assistant: ScheduleAssistantClient | None,
 ) -> AsyncGenerator[bytes]:
-    nonhidden = await selected_event_group_aliases(user)
+    nonhidden = await selected_event_group_aliases(user, assistant)
     paths = set()
     external_aliases = set(nonhidden)
     for event_group_alias in nonhidden:
@@ -286,11 +288,9 @@ async def get_personal_event_groups_ics(
         paths.add(ics_path)
     external_ics = None
     if external_aliases:
-        if settings.schedule_assistant_integration is None:
+        if assistant is None:
             raise HTTPException(status_code=502, detail="Schedule Assistant integration is not configured")
-        from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
-
-        external_ics = await schedule_assistant_client.get_event_groups_ics(sorted(external_aliases))
+        external_ics = await assistant.get_event_groups_ics(sorted(external_aliases))
     ical_generator = _generate_ics_from_multiple(
         user,
         *paths,

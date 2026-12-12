@@ -3,7 +3,14 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 
-from src.schedule.dependencies import AiCurrentUserIdDep, CurrentUserIdDep, EventGroupRepoDep, UserOrAiDep, UserRepoDep
+from src.schedule.dependencies import (
+    AiCurrentUserIdDep,
+    CurrentUserIdDep,
+    EventGroupRepoDep,
+    ScheduleAssistantDep,
+    UserOrAiDep,
+    UserRepoDep,
+)
 from src.schedule.exceptions import EventGroupNotFoundException, IncorrectCredentialsException, ObjectNotFound
 from src.schedule.modules.predefined.repository import predefined_repository
 from src.schedule.modules.users.linked import LinkedCalendarCreate, LinkedCalendarUpdate, LinkedCalendarView
@@ -42,7 +49,7 @@ class UserPredefinedGroupsResponse(BaseModel):
 
 @router.get("/me/predefined", responses={200: {"description": "Predefined event groups for user"}})
 async def get_predefined(
-    user_id: AiCurrentUserIdDep, users: UserRepoDep, auth: UserOrAiDep
+    user_id: AiCurrentUserIdDep, users: UserRepoDep, auth: UserOrAiDep, assistant: ScheduleAssistantDep
 ) -> UserPredefinedGroupsResponse:
     """
     Get predefined event groups for user
@@ -51,7 +58,7 @@ async def get_predefined(
     if user is None:
         raise ObjectNotFound()
     delegated = auth.caller is not None
-    groups = await predefined_repository.get_user_predefined(auth.user.email if delegated else user.email)
+    groups = await predefined_repository.get_user_predefined(auth.user.email if delegated else user.email, assistant)
     if delegated:
         groups = [alias for alias in groups if alias not in user.hidden_event_groups]
     return UserPredefinedGroupsResponse(event_groups=groups)
@@ -62,21 +69,18 @@ async def get_predefined(
     responses={200: {"description": "Favorite added successfully"}, **EventGroupNotFoundException.responses},
 )
 async def add_favorite(
-    user_id: CurrentUserIdDep, group_alias: str, users: UserRepoDep, event_groups: EventGroupRepoDep
+    user_id: CurrentUserIdDep,
+    group_alias: str,
+    users: UserRepoDep,
+    event_groups: EventGroupRepoDep,
+    assistant: ScheduleAssistantDep,
 ) -> ViewUser:
     """
     Add favorite to current user
     """
     if await event_groups.read_by_alias(group_alias) is None:
-        from src.schedule.config import settings
-        from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
-
-        virtual_aliases = (
-            {group.alias for group in await schedule_assistant_client.get_event_groups()}
-            if settings.schedule_assistant_integration is not None
-            else set()
-        )
-        if group_alias not in virtual_aliases:
+        virtual_groups = await assistant.get_event_groups() if assistant is not None else []
+        if not any(group.alias == group_alias for group in virtual_groups):
             raise EventGroupNotFoundException(detail=f"Event group with alias {group_alias} does not exist")
     updated_user = await users.add_favorite(user_id, group_alias)
     return updated_user
@@ -102,7 +106,9 @@ async def delete_favorite(user_id: CurrentUserIdDep, group_alias: str, users: Us
         **ObjectNotFound.responses,
     },
 )
-async def hide_favorite(user_id: CurrentUserIdDep, group_alias: str, users: UserRepoDep, hide: bool = True) -> ViewUser:
+async def hide_favorite(
+    user_id: CurrentUserIdDep, group_alias: str, users: UserRepoDep, assistant: ScheduleAssistantDep, hide: bool = True
+) -> ViewUser:
     """
     Hide a favorite or predefined event group from current user
     """
@@ -110,7 +116,7 @@ async def hide_favorite(user_id: CurrentUserIdDep, group_alias: str, users: User
     if user is None:
         raise ObjectNotFound()
 
-    predefined_aliases = await predefined_repository.get_user_predefined(user.email)
+    predefined_aliases = await predefined_repository.get_user_predefined(user.email, assistant)
     if group_alias not in user.favorite_event_groups and group_alias not in predefined_aliases:
         raise ObjectNotFound(f"Favorite or predefined event group with alias {group_alias} does not exist")
 

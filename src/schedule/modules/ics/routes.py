@@ -11,12 +11,12 @@ from starlette.responses import FileResponse, Response, StreamingResponse
 
 from src.accounts_runtime import AccountsDep
 from src.logging_ import logger
-from src.schedule.config import settings
 from src.schedule.dependencies import (
     AiCurrentUserIdDep,
     CurrentUserIdDep,
     EventGroupRepoDep,
     PublicIcsAuthDep,
+    ScheduleAssistantDep,
     UserPublicAuthDep,
     UserRepoDep,
     resolve_local_user,
@@ -52,7 +52,7 @@ router = APIRouter(prefix="", tags=["ICS"], route_class=AutoDeriveResponsesAPIRo
     tags=["Users"],
 )
 async def get_current_user_schedule(
-    user_id: CurrentUserIdDep, users: UserRepoDep, event_groups: EventGroupRepoDep
+    user_id: CurrentUserIdDep, users: UserRepoDep, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep
 ) -> StreamingResponse:
     """
     Get schedule in ICS format for the current user
@@ -62,7 +62,7 @@ async def get_current_user_schedule(
     if user is None:
         raise ObjectNotFound()
 
-    ical_generator = await get_personal_event_groups_ics(user, event_groups)
+    ical_generator = await get_personal_event_groups_ics(user, event_groups, assistant)
 
     return StreamingResponse(
         content=ical_generator,
@@ -83,7 +83,12 @@ async def get_current_user_schedule(
     tags=["Users"],
 )
 async def get_user_schedule(
-    user_id: int, access_key: str, users: UserRepoDep, event_groups: EventGroupRepoDep, _: UserPublicAuthDep
+    user_id: int,
+    access_key: str,
+    users: UserRepoDep,
+    event_groups: EventGroupRepoDep,
+    assistant: ScheduleAssistantDep,
+    _: UserPublicAuthDep,
 ) -> StreamingResponse:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/all.ics` resource
@@ -98,7 +103,7 @@ async def get_user_schedule(
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
         raise ForbiddenException()
 
-    ical_generator = await get_personal_event_groups_ics(user, event_groups)
+    ical_generator = await get_personal_event_groups_ics(user, event_groups, assistant)
 
     return StreamingResponse(
         content=ical_generator,
@@ -450,6 +455,7 @@ async def get_event_group_ics_by_alias(
     event_groups: EventGroupRepoDep,
     users: UserRepoDep,
     auth: PublicIcsAuthDep,
+    assistant: ScheduleAssistantDep,
     user_agent: Annotated[str | None, Header()] = None,
 ):
     """
@@ -464,18 +470,16 @@ async def get_event_group_ics_by_alias(
         if export_type == CalendarExportType.WEB:
             user = await users.read(actor_id)
             if user is None or event_group_alias not in await selected_event_group_aliases(
-                user.model_copy(update={"email": auth.user.email})
+                user.model_copy(update={"email": auth.user.email}), assistant
             ):
                 raise EventGroupNotFoundException()
     event_group = await event_groups.read_by_alias(event_group_alias)
     logger.info(f"User-Agent: {user_agent}")
 
     if event_group is None:
-        if settings.schedule_assistant_integration is None:
+        if assistant is None:
             raise EventGroupNotFoundException()
-        from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
-
-        ical_bytes = await schedule_assistant_client.get_event_group_ics(event_group_alias)
+        ical_bytes = await assistant.get_event_group_ics(event_group_alias)
         return Response(content=ical_bytes, media_type="text/calendar")
     if event_group.path:
         try:

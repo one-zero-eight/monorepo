@@ -8,8 +8,13 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from sqlalchemy.exc import IntegrityError
 from starlette.responses import JSONResponse
 
-from src.schedule.config import settings
-from src.schedule.dependencies import CatalogAuthDep, EventGroupRepoDep, UserPublicAuthDep, VerifyParserDep
+from src.schedule.dependencies import (
+    CatalogAuthDep,
+    EventGroupRepoDep,
+    ScheduleAssistantDep,
+    UserPublicAuthDep,
+    VerifyParserDep,
+)
 from src.schedule.exceptions import (
     EventGroupNotFoundException,
     EventGroupWithMissingPath,
@@ -22,7 +27,6 @@ from src.schedule.modules.event_groups.schemas import (
     UpdateEventGroup,
     ViewEventGroup,
 )
-from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
 from src.schedule.utils import locate_ics_by_path
 
 router = APIRouter(prefix="/event-groups", tags=["Event Groups"], route_class=AutoDeriveResponsesAPIRoute)
@@ -114,7 +118,7 @@ async def find_event_group_by_path(path: str, event_groups: EventGroupRepoDep, _
     },
 )
 async def find_event_group_by_alias(
-    alias: str, event_groups: EventGroupRepoDep, _: UserPublicAuthDep
+    alias: str, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep, _: UserPublicAuthDep
 ) -> ViewEventGroup:
     """
     Get event group info by alias
@@ -126,8 +130,8 @@ async def find_event_group_by_alias(
 
     if event_group is not None:
         return event_group
-    if settings.schedule_assistant_integration is not None:
-        virtual_groups = await schedule_assistant_client.get_event_groups()
+    if assistant is not None:
+        virtual_groups = await assistant.get_event_groups()
         virtual_group = next((group for group in virtual_groups if group.alias == alias), None)
         if virtual_group is not None:
             return ViewEventGroup(**virtual_group.model_dump(), virtual=True)
@@ -195,15 +199,17 @@ async def get_event_group(event_group_id: int, event_groups: EventGroupRepoDep, 
         200: {"description": "List of event groups", "model": ListEventGroupsResponse},
     },
 )
-async def list_event_groups(event_groups: EventGroupRepoDep, _: CatalogAuthDep) -> ListEventGroupsResponse:
+async def list_event_groups(
+    event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep, _: CatalogAuthDep
+) -> ListEventGroupsResponse:
     """
     Get a list of all event groups
     """
 
     groups = await event_groups.read_all()
-    if settings.schedule_assistant_integration is not None:
+    if assistant is not None:
         local_aliases = {group.alias for group in groups}
-        virtual_groups = await schedule_assistant_client.get_event_groups()
+        virtual_groups = await assistant.get_event_groups()
         groups.extend(
             ViewEventGroup(**group.model_dump(), virtual=True)
             for group in virtual_groups

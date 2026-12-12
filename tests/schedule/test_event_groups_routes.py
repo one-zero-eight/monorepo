@@ -2,9 +2,7 @@ import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 
-from src.common_config import ServiceToServiceSettings
 from tests.schedule.conftest import create_event_group
 from tests.schedule.constants import AUTH_REQUIRED_DETAIL, SAMPLE_EVENT_GROUP
 
@@ -102,15 +100,8 @@ def test_batch_create_or_read(schedule_client: TestClient, parser_headers: dict[
     assert second_ids == first_ids
 
 
-def test_list_and_read_include_assistant_groups(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    from src.schedule.config import settings
-
+def test_list_and_read_include_assistant_groups(schedule_client: TestClient, schedule_assistant):
     api_url = "https://assistant.test"
-    monkeypatch.setattr(
-        settings,
-        "schedule_assistant_integration",
-        ServiceToServiceSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
-    )
     payload = {
         "event_groups": [
             {

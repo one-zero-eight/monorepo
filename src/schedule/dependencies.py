@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserJWT
 from src.schedule.exceptions import ForbiddenException, IncorrectCredentialsException
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
+from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from src.schedule.modules.tags.repository import SqlTagRepository
 from src.schedule.modules.users.repository import SqlUserRepository
 from src.schedule.storage import SQLAlchemyStorage
@@ -25,6 +26,13 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
 
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+
+async def get_schedule_assistant(request: Request) -> ScheduleAssistantClient | None:
+    return request.app.state.schedule_assistant
+
+
+ScheduleAssistantDep = Annotated[ScheduleAssistantClient | None, Depends(get_schedule_assistant)]
 
 
 def get_user_repository(session: SessionDep) -> SqlUserRepository:

@@ -13,31 +13,17 @@ from src.common_config import ServiceToServiceSettings
 
 
 @pytest.mark.parametrize("status", [401, 403, 503])
-def test_assistant_errors_are_bad_gateway(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch, status: int):
-    from src.schedule.config import settings
-
-    monkeypatch.setattr(
-        settings,
-        "schedule_assistant_integration",
-        ServiceToServiceSettings(api_url="https://assistant-errors.test", local_token=SecretStr("local-test-token")),
-    )
+def test_assistant_errors_are_bad_gateway(schedule_client: TestClient, schedule_assistant, status: int):
     with respx.mock(assert_all_called=True) as mock:
-        mock.get("https://assistant-errors.test/s2s/event-groups").respond(status, text="unavailable")
+        mock.get("https://assistant.test/s2s/event-groups").respond(status, text="unavailable")
         response = schedule_client.get("/event-groups/")
     assert response.status_code == 502
     assert response.json()["detail"] == f"Schedule Assistant request failed with status {status}"
 
 
-def test_assistant_transport_failure_is_bad_gateway(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    from src.schedule.config import settings
-
-    monkeypatch.setattr(
-        settings,
-        "schedule_assistant_integration",
-        ServiceToServiceSettings(api_url="https://assistant-timeout.test", local_token=SecretStr("local-test-token")),
-    )
+def test_assistant_transport_failure_is_bad_gateway(schedule_client: TestClient, schedule_assistant):
     with respx.mock(assert_all_called=True) as mock:
-        mock.get("https://assistant-timeout.test/s2s/event-groups").mock(side_effect=httpx.ConnectTimeout("timeout"))
+        mock.get("https://assistant.test/s2s/event-groups").mock(side_effect=httpx.ConnectTimeout("timeout"))
         response = schedule_client.get("/event-groups/")
     assert response.status_code == 502
     assert response.json()["detail"] == "Schedule Assistant request failed"
@@ -136,11 +122,14 @@ def test_room_booking_requires_linked_account(schedule_client: TestClient, monke
     assert error.value.detail == "User has no innohassle account linked"
 
 
-def test_generated_wrappers_observe_current_settings(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
+def test_events_and_assistant_use_separate_endpoints(
+    schedule_client: TestClient, schedule_assistant, monkeypatch: pytest.MonkeyPatch
+):
     from src.schedule.config import settings
 
     calendar = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
     with respx.mock(assert_all_called=True) as mock:
+        assistant = mock.get("https://assistant.test/s2s/event-groups/group/schedule.ics").respond(200, text=calendar)
         for index in range(2):
             url = f"https://integration-{index}.test/prefix"
 
@@ -149,20 +138,14 @@ def test_generated_wrappers_observe_current_settings(schedule_client: TestClient
                 "events_integration",
                 ServiceToServiceSettings(api_url=url, local_token=SecretStr("local-test-token")),
             )
-            monkeypatch.setattr(
-                settings,
-                "schedule_assistant_integration",
-                ServiceToServiceSettings(api_url=url, local_token=SecretStr("local-test-token")),
-            )
             events = mock.get(f"{url}/s2s/events.ics").respond(200, text=calendar)
-            assistant = mock.get(f"{url}/s2s/event-groups/group/schedule.ics").respond(200, text=calendar)
             assert schedule_client.get("/events.ics").content == calendar.encode()
             assert (
                 schedule_client.get("/group.ics", params={"user_id": 1, "export_type": "default"}).content
                 == calendar.encode()
             )
             assert events.calls[0].request.headers["authorization"] == "Bearer local-test-token"
-            assert assistant.calls[0].request.headers["authorization"] == "Bearer local-test-token"
+            assert assistant.calls[index].request.headers["authorization"] == "Bearer local-test-token"
 
 
 def test_integration_clients_close_and_reopen(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
@@ -170,20 +153,11 @@ def test_integration_clients_close_and_reopen(schedule_client: TestClient, monke
     from src.schedule.modules.ics.utils import InternalIntegrationClients
     from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 
-    monkeypatch.setattr(
-        settings,
-        "room_booking_integration",
-        ServiceToServiceSettings(api_url="https://lifecycle.test", local_token=SecretStr("local-test-token")),
-    )
-    monkeypatch.setattr(
-        settings,
-        "schedule_assistant_integration",
-        ServiceToServiceSettings(api_url="https://lifecycle.test", local_token=SecretStr("local-test-token")),
-    )
+    integration = ServiceToServiceSettings(api_url="https://lifecycle.test", local_token=SecretStr("local-test-token"))
+    monkeypatch.setattr(settings, "room_booking_integration", integration)
 
     async def exercise() -> None:
         internal = InternalIntegrationClients()
-        assistant = ScheduleAssistantClient()
         with respx.mock(assert_all_called=True) as mock:
             mock.get("https://lifecycle.test/s2s/user/user/bookings").respond(200, json=[])
             mock.get("https://lifecycle.test/s2s/users/user%40example.test/predefined").respond(
@@ -191,13 +165,14 @@ def test_integration_clients_close_and_reopen(schedule_client: TestClient, monke
             )
             for _ in range(2):
                 internal.start(schedule_client.app.state.inh_accounts)
-                assistant.start(schedule_client.app.state.inh_accounts)
-                assert await internal.room_booking().room_booking_s2s_get_user_bookings("user") == []
-                assert await assistant.get_user_predefined("user@example.test") == ["group"]
-                await internal.aclose()
-                await assistant.aclose()
+                assistant = ScheduleAssistantClient(schedule_client.app.state.inh_accounts, integration)
+                try:
+                    assert await internal.room_booking().room_booking_s2s_get_user_bookings("user") == []
+                    assert await assistant.get_user_predefined("user@example.test") == ["group"]
+                finally:
+                    await internal.aclose()
+                    await assistant.aclose()
         await internal.aclose()
-        await assistant.aclose()
 
     assert schedule_client.portal is not None
     schedule_client.portal.call(exercise)
