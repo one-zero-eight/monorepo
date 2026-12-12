@@ -197,8 +197,7 @@ async def delete_booking_by_entry_id(
     if calendar_item is None:
         raise HTTPException(404, "Booking not found")
 
-    if user.email not in get_emails_to_attendees_index(calendar_item):
-        raise HTTPException(403, "You are not the participant of the booking")
+    operations.require_booking_participant(user.email, get_emails_to_attendees_index(calendar_item).keys())
 
     canceled = await exchange_booking_repository.cancel_booking(calendar_item, email=user.email)
     if not canceled:

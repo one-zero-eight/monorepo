@@ -1,6 +1,7 @@
 """Booking and room access rules shared by user and service routes."""
 
 import datetime as dtm
+from collections.abc import Collection
 from hashlib import sha256
 from typing import cast
 
@@ -89,6 +90,11 @@ async def create_booking(user: UserClaims, request: CreateBookingRequest) -> Boo
     return set_related_to_me(booking, user.email)
 
 
+def require_booking_participant(email: str, attendee_emails: Collection[str]) -> None:
+    if email not in attendee_emails:
+        raise HTTPException(403, "You are not the participant of the booking")
+
+
 async def update_booking(
     outlook_booking_id: str,
     user: UserClaims,
@@ -99,12 +105,10 @@ async def update_booking(
     if booking is None:
         raise HTTPException(404, "Booking not found")
 
-    email_index = get_emails_to_attendees_index(booking)
-    room = get_first_room_from_emails(email_index.keys())
+    attendee_emails = get_emails_to_attendees_index(booking).keys()
+    require_booking_participant(user.email, attendee_emails)
 
-    if user.email not in email_index:
-        raise HTTPException(403, "You are not the participant of the booking")
-
+    room = get_first_room_from_emails(attendee_emails)
     if room is None:
         raise HTTPException(400, "Invalid booking")
 
@@ -136,8 +140,7 @@ async def cancel_booking(user: UserClaims, outlook_booking_id: str, *, own_only:
     if booking is None:
         raise HTTPException(404, "Booking not found")
 
-    if user.email not in get_emails_to_attendees_index(booking):
-        raise HTTPException(403, "You are not the participant of the booking")
+    require_booking_participant(user.email, get_emails_to_attendees_index(booking).keys())
 
     if own_only and (not isinstance(booking.location, str) or not booking.location.endswith(f" ({user.email})")):
         raise HTTPException(403, "AI may only cancel bookings created by its actor")
