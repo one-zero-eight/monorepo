@@ -11,7 +11,7 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pypdf import PdfReader
 from starlette.responses import FileResponse
 
-from src.auth import UserDep
+from src.auth import AdminDep, UserDep
 from src.logging_ import logger
 from src.printers.config import settings
 from src.printers.config_schema import Printer
@@ -153,7 +153,7 @@ async def cancel_preparation(filename: str, auth: UserOrBotDep) -> None:
 
 @router.post("/debug/getPrinterAttributes")
 async def get_printer_attributes(
-    _: UserDep,
+    _: AdminDep,
     printer_cups_name: str,
 ) -> dict[str, Any]:
     cups_server = printing_repository.server
@@ -162,7 +162,7 @@ async def get_printer_attributes(
 
 @router.post("/debug/createJob")
 async def create_job(
-    auth: UserDep,
+    auth: AdminDep,
     printer: str,
     file_upload_file: UploadFile,
 ) -> int:

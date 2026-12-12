@@ -117,3 +117,21 @@ def test_debug_scan_download_is_removed(printers_client: TestClient, printers_he
         )
     assert response.status_code == 404
     assert "/scan/debug/fetch_scanned_document" not in printers_client.get("/openapi.json").json()["paths"]
+
+
+@pytest.mark.parametrize("endpoint", ["getPrinterAttributes", "createJob"])
+def test_printer_debug_requires_admin(printers_client, user_headers, superadmin_headers, cups_server, endpoint):
+    def request(headers):
+        return printers_client.post(
+            f"/print/debug/{endpoint}",
+            headers=headers,
+            params={"printer": "test", "printer_cups_name": "test"},
+            files={"file_upload_file": ("test.pdf", b"%PDF-test", "application/pdf")},
+        )
+
+    operation = getattr(cups_server, endpoint)
+    assert request(user_headers).status_code == 403
+    operation.assert_not_called()
+    operation.return_value = 42 if endpoint == "createJob" else {"printer-name": "test"}
+    assert request(superadmin_headers).status_code == 200
+    operation.assert_called_once()
