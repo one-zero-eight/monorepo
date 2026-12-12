@@ -1,4 +1,7 @@
-"""Resolve the current InNoHassle Accounts user for Printers requests."""
+"""Own canonical Accounts identity for user JWT or exact printers/bot actor.
+
+No Printers S2S/AI profile, raw Telegram credential or caller-selected local ID.
+"""
 
 from fastapi import APIRouter
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute

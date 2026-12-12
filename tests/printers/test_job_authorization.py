@@ -20,8 +20,8 @@ def test_print_job_owner_is_server_assigned_and_survives_repository_restart(
     from src.printers.modules.printing import routes
     from src.printers.modules.printing.repository import PrintingRepository
 
-    owner_id = "print-owner"
-    foreign_id = "another-print-user"
+    owner_id = "507f1f77bcf86cd799439071"
+    foreign_id = "507f1f77bcf86cd799439072"
     owner_headers = {"Authorization": f"Bearer {make_user_token(uid=owner_id, email='owner@innopolis.university')}"}
     foreign_headers = {"Authorization": f"Bearer {make_user_token(uid=foreign_id, email='other@innopolis.university')}"}
     prepared = printers_client.post(

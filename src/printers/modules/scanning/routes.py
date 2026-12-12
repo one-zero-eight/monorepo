@@ -1,4 +1,4 @@
-"""Scan documents through eSCL, combine pages, and download the resulting PDF."""
+"""Manage scans and download PDFs. Jobs belong to one user and scanner for six hours."""
 
 import asyncio
 import tempfile
@@ -12,7 +12,7 @@ from starlette.responses import FileResponse, Response
 
 from src.printers.config import settings
 from src.printers.config_schema import Scanner
-from src.printers.dependencies import CurrentUserIdDep
+from src.printers.dependencies import BotAuthDep, CurrentUserIdDep, DebugUserIdDep
 from src.printers.modules.scanning.repository import scanning_repository
 from src.printers.modules.scanning.schemas import ScannerStatus, ScanningOptions, ScanningResult
 from src.printers.modules.scanning.tools.auto_crop import autocrop_pdf_bytes
@@ -47,6 +47,7 @@ def get_file(filename: str, innohassle_user_id: CurrentUserIdDep) -> FileRespons
 async def manual_start_scan(
     innohassle_user_id: CurrentUserIdDep,
     scanner_name: str,
+    auth: BotAuthDep,
     scanning_options: Annotated[ScanningOptions, Body(embed=True)] = DEFAULT_SCANNING_OPTIONS,
 ) -> str | None:
     scanner = scanning_repository.get_scanner(scanner_name)
@@ -55,20 +56,26 @@ async def manual_start_scan(
     job_id = await scanning_repository.start_scan_one(scanner, scanning_options)
     if not job_id:
         raise HTTPException(503, "Scanner is busy or not available")
-    scanning_repository.store_job_options(innohassle_user_id, job_id, scanning_options)
+    scanning_repository.store_job_options(innohassle_user_id, job_id, scanning_options, scanner.name)
+    auth.audit_target("printers.start-scan", {"scanner": scanner.name, "job_id": job_id})
     return job_id
 
 
 @router.post("/manual/cancel_scan")
 async def manual_cancel_scan(
-    _innohassle_user_id: CurrentUserIdDep,
+    innohassle_user_id: CurrentUserIdDep,
     scanner_name: str,
     job_id: str,
+    auth: BotAuthDep,
 ) -> None:
     scanner = scanning_repository.get_scanner(scanner_name)
     if not scanner:
         raise HTTPException(404, "No such scanner")
+    if not scanning_repository.owns_job(innohassle_user_id, scanner_name, job_id):
+        raise HTTPException(404, "No such scan")
     await scanning_repository.delete_printer_scan_job(scanner, job_id)
+    scanning_repository.retrieve_job_options(innohassle_user_id, scanner_name, job_id)
+    auth.audit_target("printers.cancel-scan", {"scanner": scanner.name, "job_id": job_id})
 
 
 @router.post("/manual/wait_and_merge")
@@ -85,10 +92,17 @@ async def manual_wait_and_merge(
     if not scanner:
         raise HTTPException(404, "No such scanner")
 
+    if (
+        not scanning_repository.owns_job(innohassle_user_id, scanner_name, job_id)
+        or (innohassle_user_id, scanner_name, job_id) not in scanning_repository.job_options
+    ):
+        raise HTTPException(404, "No such scan")
+    options = scanning_repository.job_options[(innohassle_user_id, scanner_name, job_id)][0]
     document = await scanning_repository.fetch_scan_one(scanner, job_id)
     if not document:
         raise HTTPException(404, "The scan document was not found")
-    if scanning_repository.retrieve_job_options(innohassle_user_id, job_id).crop == "true":
+    scanning_repository.retrieve_job_options(innohassle_user_id, scanner_name, job_id)
+    if options.crop == "true":
         document = await asyncio.to_thread(autocrop_pdf_bytes, document)
 
     if prev_filename:
@@ -141,7 +155,7 @@ async def manual_delete_file(
     response_class=Response,
 )
 async def get_scanner_capabilities_debug(
-    _innohassle_user_id: CurrentUserIdDep,
+    _innohassle_user_id: DebugUserIdDep,
     scanner_name: str,
 ):
     scanner = scanning_repository.get_scanner(scanner_name)
@@ -152,7 +166,7 @@ async def get_scanner_capabilities_debug(
 
 
 @router.get("/debug/get_scanners_status")
-async def get_scanners_status(_innohassle_user_id: CurrentUserIdDep) -> list[ScannerStatus]:
+async def get_scanners_status(_innohassle_user_id: DebugUserIdDep) -> list[ScannerStatus]:
     result: list[ScannerStatus] = await asyncio.gather(
         *(scanning_repository.get_scanner_status(scanner) for scanner in settings.scanners_list)
     )
@@ -174,7 +188,7 @@ async def get_scanner_status(
 
 @router.post("/debug/scan_one_page", responses={200: PDF_RESPONSE}, response_class=Response)
 async def scan_one_page(
-    _innohassle_user_id: CurrentUserIdDep,
+    _innohassle_user_id: DebugUserIdDep,
     scanner_name: str,
     scanning_options: ScanningOptions,
 ):
@@ -189,7 +203,7 @@ async def scan_one_page(
 
 @router.post("/debug/start_scan")
 async def start_scan(
-    _innohassle_user_id: CurrentUserIdDep,
+    _innohassle_user_id: DebugUserIdDep,
     scanner_name: str,
     options: ScanningOptions,
 ) -> str | None:

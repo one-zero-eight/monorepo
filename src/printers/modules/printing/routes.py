@@ -1,4 +1,4 @@
-"""Prepare documents for printing, submit CUPS jobs, and inspect printer status."""
+"""Prepare documents and manage your print jobs. Cancellation checks the owner recorded in CUPS."""
 
 import asyncio
 import tempfile
@@ -14,7 +14,7 @@ from starlette.responses import FileResponse
 from src.logging_ import logger
 from src.printers.config import settings
 from src.printers.config_schema import Printer
-from src.printers.dependencies import CurrentUserIdDep
+from src.printers.dependencies import BotAuthDep, CurrentUserIdDep, DebugUserIdDep
 from src.printers.modules.converting.repository import converting_repository
 from src.printers.modules.printing.repository import printing_repository
 from src.printers.modules.printing.schemas import JobAttributes, PreparePrintingResponse, PrinterStatus, PrintingOptions
@@ -27,10 +27,12 @@ PDF_RESPONSE = {"content": {"application/pdf": {"schema": {"type": "string", "fo
 
 
 @router.get("/job_status")
-async def job_status(job_id: int, _innohassle_user_id: CurrentUserIdDep) -> JobAttributes:
+async def job_status(job_id: int, innohassle_user_id: CurrentUserIdDep) -> JobAttributes:
     """
     Returns the status of a job
     """
+    if not printing_repository.owns_job(innohassle_user_id, job_id):
+        raise HTTPException(404, "No such job")
     status = printing_repository.get_job_status(job_id)
     logger.info(f"Job {job_id} status: {status}")
     return status
@@ -113,6 +115,7 @@ async def actual_print(
     filename: str,
     printer_cups_name: str,
     innohassle_user_id: CurrentUserIdDep,
+    auth: BotAuthDep,
     printing_options: Annotated[PrintingOptions, Body(embed=True)] = DEFAULT_PRINTING_OPTIONS,
 ) -> int:
     """
@@ -125,6 +128,7 @@ async def actual_print(
         if not printer:
             raise HTTPException(400, "No such printer")
         job_id = printing_repository.print_file(innohassle_user_id, filename, printer, printing_options)
+        auth.audit_target("printers.print", {"job_id": job_id, "printer": printer.cups_name})
         logger.info(f"Job {job_id} has started")
         return job_id
     else:
@@ -132,11 +136,12 @@ async def actual_print(
 
 
 @router.post("/cancel", responses={404: {"description": "No such job"}})
-async def cancel_printing(job_id: int, innohassle_user_id: CurrentUserIdDep) -> None:
+async def cancel_printing(job_id: int, innohassle_user_id: CurrentUserIdDep, auth: BotAuthDep) -> None:
     """Cancel a job submitted by the current account; missing, foreign, and unmarked jobs return 404."""
     if not printing_repository.cancel_job(innohassle_user_id, job_id):
         raise HTTPException(404, "No such job")
     logger.info(f"Job {job_id} cancelled")
+    auth.audit_target("printers.cancel-print", {"job_id": job_id})
 
 
 @router.post("/cancel_preparation", responses={404: {"description": "No such file"}})
@@ -147,7 +152,7 @@ async def cancel_preparation(filename: str, innohassle_user_id: CurrentUserIdDep
 
 @router.post("/debug/getPrinterAttributes")
 async def get_printer_attributes(
-    _innohassle_user_id: CurrentUserIdDep,
+    _innohassle_user_id: DebugUserIdDep,
     printer_cups_name: str,
 ) -> dict[str, Any]:
     cups_server = printing_repository.server
@@ -156,7 +161,7 @@ async def get_printer_attributes(
 
 @router.post("/debug/createJob")
 async def create_job(
-    innohassle_user_id: CurrentUserIdDep,
+    innohassle_user_id: DebugUserIdDep,
     printer: str,
     file_upload_file: UploadFile,
 ) -> int:
@@ -171,7 +176,7 @@ async def create_job(
 
 @router.post("/debug/getJobAttributes")
 async def get_job_attributes(
-    _innohassle_user_id: CurrentUserIdDep,
+    _innohassle_user_id: DebugUserIdDep,
     job_id: int,
 ) -> dict[str, Any]:
     cups_server = printing_repository.server
