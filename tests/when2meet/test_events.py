@@ -13,8 +13,9 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from src.clients.room_booking import CreateBookingRequest, PatchBookingRequest
-from src.when2meet.modules.events import events_repo, routes
+from src.when2meet.modules.events import events_repo, service
 from src.when2meet.modules.events.schemas import BookedRoom
+from src.when2meet.mongo import Event
 from src.when2meet.room_booking import RoomBookings
 
 ROOM_BOOKING_API_URL = "https://api.innohassle.ru/room-booking/v0"
@@ -113,7 +114,7 @@ def _patch_second_event_get(monkeypatch, first_event: Any, second_event: Any | N
         calls += 1
         return first_event if calls == 1 else second_event
 
-    monkeypatch.setattr(routes.Event, "get", fake_get)
+    monkeypatch.setattr(Event, "get", fake_get)
 
 
 def test_room_booking_get_requires_config(when2meet_client: TestClient, monkeypatch):
@@ -1529,7 +1530,7 @@ def test_book_room_helper_requires_selected_meeting_time(when2meet_client: TestC
 
     with pytest.raises(HTTPException) as exc_info:
         portal.call(
-            partial(routes._book_room, rooms_api=rooms_for(when2meet_client)),
+            partial(service._book_room, rooms_api=rooms_for(when2meet_client)),
             event,
             "3.2",
             None,
@@ -1553,7 +1554,7 @@ def test_save_booked_room_requires_booking_lock(when2meet_client: TestClient, us
     assert event is not None
 
     with pytest.raises(HTTPException) as exc_info:
-        portal.call(routes._save_booked_room, event, routes.BookedRoom(room_id="3.2"))
+        portal.call(service._save_booked_room, event, BookedRoom(room_id="3.2"))
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == "Room is already booked for this meeting"
@@ -1573,7 +1574,7 @@ def test_replace_booked_room_requires_booking_lock(when2meet_client: TestClient,
     assert event is not None
 
     with pytest.raises(HTTPException) as exc_info:
-        portal.call(routes._replace_booked_room, event, routes.BookedRoom(room_id="3.2"))
+        portal.call(service._replace_booked_room, event, BookedRoom(room_id="3.2"))
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == "Room booking is already being changed for this meeting"
@@ -1582,7 +1583,7 @@ def test_replace_booked_room_requires_booking_lock(when2meet_client: TestClient,
 def test_booked_room_management_requires_outlook_booking_id():
     """Verify unmanaged room bookings cannot be edited through Room Booking."""
     with pytest.raises(HTTPException) as exc_info:
-        routes._manageable_booking_id(routes.BookedRoom(room_id="3.2"))
+        service._manageable_booking_id(BookedRoom(room_id="3.2"))
 
     assert exc_info.value.status_code == 400
     assert exc_info.value.detail == "Stored room booking cannot be managed"
@@ -1604,7 +1605,7 @@ def test_update_room_booking_requires_booked_room(when2meet_client: TestClient, 
     with pytest.raises(HTTPException) as exc_info:
         portal.call(
             partial(
-                routes._update_room_booking,
+                service._update_room_booking,
                 event,
                 rooms_api=rooms_for(when2meet_client),
                 selected_time=True,
@@ -1628,12 +1629,12 @@ def test_update_room_booking_requires_selected_time(when2meet_client: TestClient
     assert portal is not None
     event = portal.call(events_repo.read, event_id)
     assert event is not None
-    event.booked_room = routes.BookedRoom(room_id="3.2", outlook_booking_id="booking-1")
+    event.booked_room = BookedRoom(room_id="3.2", outlook_booking_id="booking-1")
 
     with pytest.raises(HTTPException) as exc_info:
         portal.call(
             partial(
-                routes._update_room_booking,
+                service._update_room_booking,
                 event,
                 rooms_api=rooms_for(when2meet_client),
                 selected_time=True,
