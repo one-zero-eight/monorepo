@@ -602,13 +602,13 @@ class MusicRoomClient:
             )
             raise validation_error from error
 
-    async def s2s_get_music_room_ics(
+    async def root_get_music_room_ics(
         self,
         *,
         timeout: float | None = None,
     ) -> str:
         try:
-            path = "/s2s/music-room.ics"
+            path = "/music-room.ics"
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "text/calendar", default=True)
@@ -638,63 +638,6 @@ class MusicRoomClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 403:
                 detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 503:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def s2s_get_user_ics(
-        self,
-        local_user_id: int,
-        *,
-        timeout: float | None = None,
-    ) -> str:
-        try:
-            path = "/s2s/users/{local_user_id}/bookings.ics"
-            path = path.replace(
-                "{local_user_id}", serialize_path("local_user_id", local_user_id)
-            )
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "text/calendar, application/json", default=True)
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.GET,
-                url=f"{self._base_url}{path}",
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return response.text
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 503:
                 detail = None
@@ -923,6 +866,9 @@ class MusicRoomClient:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 404:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
@@ -1523,6 +1469,61 @@ class MusicRoomClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+
+            raise ApiError(response.status_code, response.text, response=response)
+        except ClientError:
+            raise
+        except Exception as error:
+            validation_error = ResponseValidationError(
+                response.status_code, response, error
+            )
+            raise validation_error from error
+
+    async def root_get_user_ics(
+        self,
+        user_id: int,
+        *,
+        timeout: float | None = None,
+    ) -> str:
+        try:
+            path = "/users/{user_id}/bookings.ics"
+            path = path.replace("{user_id}", serialize_path("user_id", user_id))
+
+            headers = dict(self._headers)
+            set_header(headers, "Accept", "text/calendar, application/json", default=True)
+
+        except ClientError:
+            raise
+        except Exception as error:
+            raise RequestValidationError(error) from error
+
+        try:
+            response = await self._client.request(
+                method=HttpMethods.GET,
+                url=f"{self._base_url}{path}",
+                headers=headers,
+                timeout=self._timeout if timeout is None else timeout,
+            )
+        except ClientError:
+            raise
+        except Exception as error:
+            raise TransportError(error) from error
+
+        try:
+            if response.status_code == 200:
+                return response.text
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 422:
+                detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 503:
                 detail = None
