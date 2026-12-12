@@ -11,10 +11,11 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pypdf import PdfReader
 from starlette.responses import FileResponse
 
+from src.auth import UserDep
 from src.logging_ import logger
 from src.printers.config import settings
 from src.printers.config_schema import Printer
-from src.printers.dependencies import CurrentUserIdDep, DebugUserIdDep
+from src.printers.dependencies import UserOrBotDep
 from src.printers.modules.converting.repository import converting_repository
 from src.printers.modules.printing.repository import printing_repository
 from src.printers.modules.printing.schemas import JobAttributes, PreparePrintingResponse, PrinterStatus, PrintingOptions
@@ -27,11 +28,11 @@ PDF_RESPONSE = {"content": {"application/pdf": {"schema": {"type": "string", "fo
 
 
 @router.get("/job_status")
-async def job_status(job_id: int, innohassle_user_id: CurrentUserIdDep) -> JobAttributes:
+async def job_status(job_id: int, auth: UserOrBotDep) -> JobAttributes:
     """
     Returns the status of a job
     """
-    if not printing_repository.owns_job(innohassle_user_id, job_id):
+    if not printing_repository.owns_job(auth.user.uid, job_id):
         raise HTTPException(404, "No such job")
     status = printing_repository.get_job_status(job_id)
     logger.info(f"Job {job_id} status: {status}")
@@ -41,7 +42,8 @@ async def job_status(job_id: int, innohassle_user_id: CurrentUserIdDep) -> JobAt
 @router.get(
     "/get_file", responses={200: PDF_RESPONSE, 404: {"description": "No such file"}}, response_class=FileResponse
 )
-def get_file(filename: str, innohassle_user_id: CurrentUserIdDep) -> FileResponse:
+def get_file(filename: str, auth: UserOrBotDep) -> FileResponse:
+    innohassle_user_id = auth.user.uid
     if (innohassle_user_id, filename) in printing_repository.tempfiles:
         return FileResponse(
             printing_repository.get_tempfile_path(innohassle_user_id, filename),
@@ -52,12 +54,12 @@ def get_file(filename: str, innohassle_user_id: CurrentUserIdDep) -> FileRespons
 
 
 @router.get("/get_printers")
-def get_printers(_innohassle_user_id: CurrentUserIdDep) -> list[Printer]:
+def get_printers(_: UserOrBotDep) -> list[Printer]:
     return settings.printers_list
 
 
 @router.get("/get_printers_status")
-async def get_printers_status(_innohassle_user_id: CurrentUserIdDep) -> list[PrinterStatus]:
+async def get_printers_status(_: UserOrBotDep) -> list[PrinterStatus]:
     result: list[PrinterStatus] = await asyncio.gather(
         *(printing_repository.get_printer_status(printer) for printer in settings.printers_list)
     )
@@ -68,7 +70,7 @@ async def get_printers_status(_innohassle_user_id: CurrentUserIdDep) -> list[Pri
 
 
 @router.get("/get_printer_status")
-async def get_printer_status(printer_cups_name: str, _innohassle_user_id: CurrentUserIdDep) -> PrinterStatus:
+async def get_printer_status(printer_cups_name: str, _: UserOrBotDep) -> PrinterStatus:
     printer = printing_repository.get_printer(printer_cups_name)
     if not printer:
         raise HTTPException(400, "No such printer")
@@ -78,11 +80,12 @@ async def get_printer_status(printer_cups_name: str, _innohassle_user_id: Curren
 
 
 @router.post("/prepare", responses={400: {"description": "Unsupported format"}})
-async def prepare_printing(file: UploadFile, innohassle_user_id: CurrentUserIdDep) -> PreparePrintingResponse:
+async def prepare_printing(file: UploadFile, auth: UserOrBotDep) -> PreparePrintingResponse:
     """
     Convert a file to PDF and return the path to the converted file
     """
 
+    innohassle_user_id = auth.user.uid
     if not file.size:
         raise HTTPException(400, "Empty file")
     if not file.filename:
@@ -114,12 +117,13 @@ async def prepare_printing(file: UploadFile, innohassle_user_id: CurrentUserIdDe
 async def actual_print(
     filename: str,
     printer_cups_name: str,
-    innohassle_user_id: CurrentUserIdDep,
+    auth: UserOrBotDep,
     printing_options: Annotated[PrintingOptions, Body(embed=True)] = DEFAULT_PRINTING_OPTIONS,
 ) -> int:
     """
     Returns job identifier
     """
+    innohassle_user_id = auth.user.uid
     logger.info(f"Printing options: {printing_options}")
 
     if (innohassle_user_id, filename) in printing_repository.tempfiles:
@@ -134,22 +138,22 @@ async def actual_print(
 
 
 @router.post("/cancel", responses={404: {"description": "No such job"}})
-async def cancel_printing(job_id: int, innohassle_user_id: CurrentUserIdDep) -> None:
+async def cancel_printing(job_id: int, auth: UserOrBotDep) -> None:
     """Cancel a job submitted by the current account; missing, foreign, and unmarked jobs return 404."""
-    if not printing_repository.cancel_job(innohassle_user_id, job_id):
+    if not printing_repository.cancel_job(auth.user.uid, job_id):
         raise HTTPException(404, "No such job")
     logger.info(f"Job {job_id} cancelled")
 
 
 @router.post("/cancel_preparation", responses={404: {"description": "No such file"}})
-async def cancel_preparation(filename: str, innohassle_user_id: CurrentUserIdDep) -> None:
-    if not printing_repository.remove_tempfile(innohassle_user_id, filename):
+async def cancel_preparation(filename: str, auth: UserOrBotDep) -> None:
+    if not printing_repository.remove_tempfile(auth.user.uid, filename):
         raise HTTPException(404, "No such file. It was removed from our servers due to expiration")
 
 
 @router.post("/debug/getPrinterAttributes")
 async def get_printer_attributes(
-    _innohassle_user_id: DebugUserIdDep,
+    _: UserDep,
     printer_cups_name: str,
 ) -> dict[str, Any]:
     cups_server = printing_repository.server
@@ -158,7 +162,7 @@ async def get_printer_attributes(
 
 @router.post("/debug/createJob")
 async def create_job(
-    innohassle_user_id: DebugUserIdDep,
+    auth: UserDep,
     printer: str,
     file_upload_file: UploadFile,
 ) -> int:
@@ -166,14 +170,14 @@ async def create_job(
     with tempfile.NamedTemporaryFile(dir=temp_directory.path, suffix=".pdf") as f:
         f.write(await file_upload_file.read())
         f.flush()
-        job_id = cups_server.createJob(printer, f.name, {"job-billing": innohassle_user_id})
+        job_id = cups_server.createJob(printer, f.name, {"job-billing": auth.user.uid})
         logger.info(f"Job {job_id} has started")
         return job_id
 
 
 @router.post("/debug/getJobAttributes")
 async def get_job_attributes(
-    _innohassle_user_id: DebugUserIdDep,
+    _: UserDep,
     job_id: int,
 ) -> dict[str, Any]:
     cups_server = printing_repository.server
