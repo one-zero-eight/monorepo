@@ -161,6 +161,9 @@ class RoomBookingClient:
             if response.status_code == 429:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -235,6 +238,9 @@ class RoomBookingClient:
             if response.status_code == 429:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -306,6 +312,9 @@ class RoomBookingClient:
             if response.status_code == 429:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -371,6 +380,9 @@ class RoomBookingClient:
             if response.status_code == 429:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -434,6 +446,9 @@ class RoomBookingClient:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 429:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
@@ -513,6 +528,9 @@ class RoomBookingClient:
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -576,6 +594,9 @@ class RoomBookingClient:
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -626,6 +647,9 @@ class RoomBookingClient:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
@@ -689,6 +713,9 @@ class RoomBookingClient:
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -748,6 +775,9 @@ class RoomBookingClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -809,6 +839,9 @@ class RoomBookingClient:
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -868,6 +901,9 @@ class RoomBookingClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -929,6 +965,9 @@ class RoomBookingClient:
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -988,6 +1027,9 @@ class RoomBookingClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -1063,6 +1105,9 @@ class RoomBookingClient:
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -1131,6 +1176,9 @@ class RoomBookingClient:
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -1192,6 +1240,9 @@ class RoomBookingClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -1265,6 +1316,9 @@ class RoomBookingClient:
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -1334,6 +1388,9 @@ class RoomBookingClient:
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -1391,6 +1448,9 @@ class RoomBookingClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -1456,6 +1516,9 @@ class RoomBookingClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)

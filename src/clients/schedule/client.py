@@ -100,6 +100,9 @@ class ScheduleClient:
             if response.status_code == 403:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -155,6 +158,9 @@ class ScheduleClient:
             if response.status_code == 404:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -208,6 +214,9 @@ class ScheduleClient:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
@@ -273,6 +282,9 @@ class ScheduleClient:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
@@ -355,6 +367,9 @@ class ScheduleClient:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 501:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
