@@ -10,6 +10,7 @@ from PIL import Image, UnidentifiedImageError
 from starlette import status
 from starlette.responses import RedirectResponse
 
+from src.auth import UserDep
 from src.board_games.config import settings
 from src.board_games.dependencies import BOARD_GAMES_ADMIN_AUTH
 from src.board_games.modules.board_games import board_games_repo
@@ -20,7 +21,6 @@ from src.board_games.schemas import (
     BoardGameWithStorageAvailabilityOut,
     ReservationOut,
 )
-from src.dependencies import INH_TOKEN_AUTH
 
 router = APIRouter(
     tags=["Board Games"],
@@ -210,7 +210,7 @@ async def remove_reservation(id: PydanticObjectId, _: BOARD_GAMES_ADMIN_AUTH) ->
 
 
 @router.get("/board-games")
-async def get_all_board_games(_: INH_TOKEN_AUTH) -> list[BoardGameWithAvailabilityOut]:
+async def get_all_board_games(_: UserDep) -> list[BoardGameWithAvailabilityOut]:
     return await board_games_repo.read_all_with_availability()
 
 
@@ -231,26 +231,26 @@ async def get_board_game_photo(id: PydanticObjectId) -> RedirectResponse:
 
 @router.get("/users/me/reservations")
 async def get_users_reservations(
-    current_user: INH_TOKEN_AUTH, how: Annotated[str, Query(pattern="^(current|all)$")] = "current"
+    auth: UserDep, how: Annotated[str, Query(pattern="^(current|all)$")] = "current"
 ) -> list[ReservationOut]:
     if how == "current":
-        reservations = await board_games_repo.read_user_current_reservations(current_user.uid)
+        reservations = await board_games_repo.read_user_current_reservations(auth.user.uid)
     else:  # how == "all"
-        reservations = await board_games_repo.read_user_reservations(current_user.uid)
+        reservations = await board_games_repo.read_user_reservations(auth.user.uid)
     return [ReservationOut.from_document(r) for r in reservations]
 
 
 @router.post("/board-games/{id}/reservations")
 async def make_reservation(
     id: PydanticObjectId,
-    current_user: INH_TOKEN_AUTH,
+    auth: UserDep,
     body: board_games_repo.CreateReservation,
 ) -> ReservationOut:
     try:
         reservation = await board_games_repo.create_reservation_for_game(
             id,
-            current_user.uid,
-            current_user.email,
+            auth.user.uid,
+            auth.user.email,
             body,
         )
     except board_games_repo.BoardGameNotFoundError as exc:
@@ -264,10 +264,10 @@ async def make_reservation(
 async def edit_user_reservation(
     id: PydanticObjectId,
     body: board_games_repo.UpdateReservation,
-    current_user: INH_TOKEN_AUTH,
+    auth: UserDep,
 ) -> ReservationOut:
     try:
-        reservation = await board_games_repo.update_user_reservation(id, current_user.uid, body)
+        reservation = await board_games_repo.update_user_reservation(id, auth.user.uid, body)
     except board_games_repo.ReservationNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reservation not found") from exc
     except board_games_repo.ReservationConflictError as exc:
@@ -278,10 +278,10 @@ async def edit_user_reservation(
 @router.delete("/users/me/reservations/{id}")
 async def remove_user_reservation(
     id: PydanticObjectId,
-    current_user: INH_TOKEN_AUTH,
+    auth: UserDep,
 ) -> None:
     try:
-        await board_games_repo.delete_user_reservation(id, current_user.uid)
+        await board_games_repo.delete_user_reservation(id, auth.user.uid)
     except board_games_repo.ReservationNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reservation not found") from exc
     except board_games_repo.ReservationConflictError as exc:

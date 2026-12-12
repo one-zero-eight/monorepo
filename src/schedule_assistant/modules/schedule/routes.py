@@ -4,12 +4,12 @@ from urllib.parse import quote
 from fastapi import APIRouter
 from fastapi.responses import Response as FastAPIResponse
 
+from src.auth import UserDep
 from src.schedule_assistant.dependencies import (
     OwnerScheduleDep,
     ReadableScheduleConfigRepoDep,
     RunningScheduleConfigReposDep,
-    S2sAuthDep,
-    UserDep,
+    S2SDep,
     VisibleScheduleConfigReposDep,
 )
 from src.schedule_assistant.modules.schedule import service
@@ -30,14 +30,12 @@ ICS_MEDIA_TYPE = "text/calendar; charset=utf-8"
 
 
 @router.get("/my-groups")
-async def get_my_groups(user: UserDep, config_repo: ReadableScheduleConfigRepoDep) -> list[StudentsGroups]:
-    return service.get_my_groups(config_repo, user.email)
+async def get_my_groups(auth: UserDep, config_repo: ReadableScheduleConfigRepoDep) -> list[StudentsGroups]:
+    return service.get_my_groups(config_repo, auth.user.email)
 
 
 @s2s_router.get("/event-groups")
-async def list_event_groups(
-    _: S2sAuthDep, config_repos: VisibleScheduleConfigReposDep
-) -> ListVirtualEventGroupsResponse:
+async def list_event_groups(_: S2SDep, config_repos: VisibleScheduleConfigReposDep) -> ListVirtualEventGroupsResponse:
     """Event groups of every visible term (preliminary or published), one per alias."""
     return ListVirtualEventGroupsResponse(event_groups=service.list_virtual_event_groups(config_repos))
 
@@ -78,7 +76,7 @@ def _user_groups(groups_by_term: Iterable[list[StudentsGroups]]) -> list[UserGro
 )
 async def get_event_groups_ics(
     request: BatchAliasesIcsRequest,
-    _: S2sAuthDep,
+    _: S2SDep,
     config_repos: VisibleScheduleConfigReposDep,
 ) -> FastAPIResponse:
     """Meetings of the requested aliases from every visible term."""
@@ -90,9 +88,7 @@ async def get_event_groups_ics(
     response_class=FastAPIResponse,
     responses={200: {"content": {"text/calendar": {"schema": {"type": "string"}}}}},
 )
-async def get_event_group_ics(
-    alias: str, _: S2sAuthDep, config_repos: VisibleScheduleConfigReposDep
-) -> FastAPIResponse:
+async def get_event_group_ics(alias: str, _: S2SDep, config_repos: VisibleScheduleConfigReposDep) -> FastAPIResponse:
     """Meetings of the alias from every visible term."""
     return FastAPIResponse(content=service.get_group_ics(config_repos, alias), media_type=ICS_MEDIA_TYPE)
 

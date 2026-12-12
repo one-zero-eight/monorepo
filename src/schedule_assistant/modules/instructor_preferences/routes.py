@@ -3,13 +3,8 @@ import datetime as dtm
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.orm import Session
 
-from src.schedule_assistant.dependencies import (
-    ModeratorDep,
-    PreferenceInviteRepoDep,
-    ScheduleConfigRepoDep,
-    SessionDep,
-    UserDep,
-)
+from src.auth import UserDep
+from src.schedule_assistant.dependencies import ModeratorDep, PreferenceInviteRepoDep, ScheduleConfigRepoDep, SessionDep
 from src.schedule_assistant.modules.instructor_preferences.repository import PreferenceInviteRepository
 from src.schedule_assistant.modules.instructor_preferences.schemas import (
     InstructorPreferenceForm,
@@ -89,11 +84,11 @@ def _instructor_for_invite_key(
 
 
 @term_router.get("/me")
-async def get_my_preferences(user: UserDep, config_repo: ScheduleConfigRepoDep) -> InstructorPreferenceForm:
+async def get_my_preferences(auth: UserDep, config_repo: ScheduleConfigRepoDep) -> InstructorPreferenceForm:
     """Preference form of the caller's own instructor profile, also in hidden terms where preferences are gathered."""
     instructor = find_instructor_by_email(
         config_repo.get_instructors(),
-        user.email,
+        auth.user.email,
     )
     if instructor is None:
         raise HTTPException(
@@ -105,13 +100,13 @@ async def get_my_preferences(user: UserDep, config_repo: ScheduleConfigRepoDep) 
 
 @term_router.put("/me")
 async def update_my_preferences(
-    user: UserDep,
+    auth: UserDep,
     body: InstructorPreferenceUpdate,
     config_repo: ScheduleConfigRepoDep,
 ) -> InstructorPreferenceForm:
     instructor = find_instructor_by_email(
         config_repo.get_instructors(),
-        user.email,
+        auth.user.email,
     )
     if instructor is None:
         raise HTTPException(

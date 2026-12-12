@@ -10,14 +10,14 @@ from pydantic import HttpUrl
 from starlette.responses import FileResponse, Response, StreamingResponse
 
 from src.accounts_runtime import AccountsDep
+from src.auth import PublicDep
 from src.logging_ import logger
 from src.schedule.dependencies import (
     AiCurrentUserIdDep,
     CurrentUserIdDep,
     EventGroupRepoDep,
-    PublicIcsAuthDep,
+    PublicOrAiDep,
     ScheduleAssistantDep,
-    UserPublicAuthDep,
     UserRepoDep,
     resolve_local_user,
 )
@@ -88,7 +88,7 @@ async def get_user_schedule(
     users: UserRepoDep,
     event_groups: EventGroupRepoDep,
     assistant: ScheduleAssistantDep,
-    _: UserPublicAuthDep,
+    _: PublicDep,
 ) -> StreamingResponse:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/all.ics` resource
@@ -149,7 +149,7 @@ async def get_music_room_current_user_schedule(user_id: CurrentUserIdDep, users:
     tags=["Users"],
 )
 async def get_music_room_user_schedule(
-    user_id: int, access_key: str, users: UserRepoDep, _: UserPublicAuthDep
+    user_id: int, access_key: str, users: UserRepoDep, _: PublicDep
 ) -> StreamingResponse:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/music-room.ics` resource
@@ -206,7 +206,7 @@ async def get_sport_current_user_schedule(
     tags=["Users"],
 )
 async def get_sport_user_schedule(
-    user_id: int, access_key: str, users: UserRepoDep, _: UserPublicAuthDep, accounts: AccountsDep
+    user_id: int, access_key: str, users: UserRepoDep, _: PublicDep, accounts: AccountsDep
 ) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/sport.ics` resource
@@ -259,7 +259,7 @@ async def get_events_current_user_schedule(user_id: CurrentUserIdDep, users: Use
     },
     tags=["Users"],
 )
-async def get_events_user_schedule(user_id: int, access_key: str, users: UserRepoDep, _: UserPublicAuthDep) -> Response:
+async def get_events_user_schedule(user_id: int, access_key: str, users: UserRepoDep, _: PublicDep) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/events.ics` resource
     """
@@ -317,9 +317,7 @@ async def get_moodle_user_schedule(user_id: CurrentUserIdDep, users: UserRepoDep
     },
     tags=["Users"],
 )
-async def get_moodle_current_user_schedule(
-    user_id: int, access_key: str, users: UserRepoDep, _: UserPublicAuthDep
-) -> Response:
+async def get_moodle_current_user_schedule(user_id: int, access_key: str, users: UserRepoDep, _: PublicDep) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/moodle.ics` resource
     """
@@ -372,9 +370,7 @@ async def check_calendar_url(user_id: CurrentUserIdDep, calendar_url: HttpUrl) -
     },
     tags=["Users"],
 )
-async def get_user_linked_schedule(
-    user_id: int, linked_alias: str, users: UserRepoDep, _: UserPublicAuthDep
-) -> Response:
+async def get_user_linked_schedule(user_id: int, linked_alias: str, users: UserRepoDep, _: PublicDep) -> Response:
     """
     Get schedule in ICS format for the user
     """
@@ -406,7 +402,7 @@ async def get_user_linked_schedule(
     },
     response_class=StreamingResponse,
 )
-async def get_music_room_schedule(_: UserPublicAuthDep) -> StreamingResponse:
+async def get_music_room_schedule(_: PublicDep) -> StreamingResponse:
     """
     Get schedule in ICS format for the music room
     """
@@ -426,7 +422,7 @@ async def get_music_room_schedule(_: UserPublicAuthDep) -> StreamingResponse:
         404: {"description": "Events are not configured"},
     },
 )
-async def get_events_schedule(_: UserPublicAuthDep, only_published: bool = True) -> Response:
+async def get_events_schedule(_: PublicDep, only_published: bool = True) -> Response:
     """
     Get schedule in ICS format for events.
     By default, returns only active non-draft events.
@@ -454,7 +450,7 @@ async def get_event_group_ics_by_alias(
     event_group_alias: str,
     event_groups: EventGroupRepoDep,
     users: UserRepoDep,
-    auth: PublicIcsAuthDep,
+    auth: PublicOrAiDep,
     assistant: ScheduleAssistantDep,
     user_agent: Annotated[str | None, Header()] = None,
 ):
@@ -549,7 +545,7 @@ async def get_current_user_room_bookings(user_id: CurrentUserIdDep, users: UserR
         **ForbiddenException.responses,
     },
 )
-async def get_user_room_bookings(user_id: int, access_key: str, users: UserRepoDep, _: UserPublicAuthDep) -> Response:
+async def get_user_room_bookings(user_id: int, access_key: str, users: UserRepoDep, _: PublicDep) -> Response:
     """
     Get bookings in ICS format for the room bookings;
     Requires access key for `/users/{user_id}/room-bookings.ics` resource

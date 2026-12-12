@@ -8,15 +8,10 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from starlette.responses import RedirectResponse, Response
 
+from src.auth import PublicDep
 from src.events import repo as events_repo
 from src.events.calendars import published_calendar
-from src.events.dependencies import (
-    MODERATOR_AUTH,
-    AiRolesDep,
-    EventViewerDep,
-    OptionalAiRolesDep,
-    PublicAuthDep,
-)
+from src.events.dependencies import MODERATOR_AUTH, AiRolesDep, EventViewerDep, OptionalAiRolesDep
 from src.events.images_repo import images_repo
 from src.events.mongo import EnrollmentType, Event, PublicEvent
 from src.events.schemas import EventListItem, EventOut
@@ -71,7 +66,7 @@ async def list_events(
     response_class=Response,
     responses={200: {"content": {"text/calendar": {"schema": {"type": "string"}}}}},
 )
-async def get_events_ics(_: PublicAuthDep) -> Response:
+async def get_events_ics(_: PublicDep) -> Response:
     """ICS feed of all published events (no descriptions or enrollment filtering)."""
     return Response(content=await published_calendar(), media_type="text/calendar")
 
@@ -123,7 +118,7 @@ async def unpublish_event(id: PydanticObjectId, _: MODERATOR_AUTH) -> None:
 
 
 @router.get("/{id}/image")
-async def get_event_image(id: PydanticObjectId, _: PublicAuthDep) -> RedirectResponse:
+async def get_event_image(id: PydanticObjectId, _: PublicDep) -> RedirectResponse:
     """Redirect to the event image in MinIO (public; for <img src>)."""
     _, public = await _get_published_or_404(id)
     image_id = public.data.image_id

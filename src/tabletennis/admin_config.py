@@ -7,29 +7,28 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, status
 
 from src.accounts_runtime import AccountsDep
-from src.auth import UserClaims
-from src.dependencies import INH_TOKEN_AUTH
+from src.auth import UserClaims, UserDep
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
 
 from .config import settings
 
 
-async def ensure_tabletennis_admin(auth: INH_TOKEN_AUTH) -> UserClaims:
+async def ensure_tabletennis_admin(auth: UserDep) -> UserClaims:
     """
     Dependency to ensure the user's email is listed in tabletennis_service.admin_emails.
     """
-    if auth.email not in settings.admin_emails:
-        logger.warning(f"User {auth.uid} ({auth.email}) tried to access coach-only endpoint.")
+    if auth.user.email not in settings.admin_emails:
+        logger.warning(f"User {auth.user.uid} ({auth.user.email}) tried to access coach-only endpoint.")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You are not a Table Tennis administrator/coach!",
         )
-    return auth
+    return auth.user
 
 
-async def is_tabletennis_admin(auth: INH_TOKEN_AUTH) -> bool:
-    return auth.email in settings.admin_emails
+async def is_tabletennis_admin(auth: UserDep) -> bool:
+    return auth.user.email in settings.admin_emails
 
 
 TABLETENNIS_ADMIN_AUTH = Annotated[UserClaims, Depends(ensure_tabletennis_admin)]

@@ -3,9 +3,9 @@ from fastapi import APIRouter, HTTPException
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from starlette.responses import RedirectResponse
 
-from src.dependencies import INH_TOKEN_AUTH
+from src.auth import PublicDep, UserDep
 from src.events import repo as events_repo
-from src.events.dependencies import MODERATOR_AUTH, ROLES, PublicAuthDep
+from src.events.dependencies import MODERATOR_AUTH, ROLES
 from src.events.images_repo import images_repo
 from src.events.mongo import Event, Moderation, ModerationStatus, PublicEvent, Submission
 from src.events.schemas import DeclineBody, FeedbackBody, SubmissionListItem, SubmissionOut
@@ -27,7 +27,7 @@ async def _get_submission_or_404(id: PydanticObjectId) -> tuple[Event, Submissio
 
 
 @router.post("/{id}")
-async def submit_draft(id: PydanticObjectId, auth: INH_TOKEN_AUTH, roles: ROLES) -> SubmissionOut:
+async def submit_draft(id: PydanticObjectId, roles: ROLES) -> SubmissionOut:
     """Submit the draft to moderators."""
     event = await get_editable_draft(id, roles)
     reasons = eligibility_reasons(event, roles)
@@ -49,7 +49,7 @@ async def submit_draft(id: PydanticObjectId, auth: INH_TOKEN_AUTH, roles: ROLES)
 
 @router.get("/")
 async def list_submissions(
-    auth: INH_TOKEN_AUTH,
+    auth: UserDep,
     roles: ROLES,
     status: ModerationStatus | None = None,
 ) -> list[SubmissionListItem]:
@@ -57,7 +57,7 @@ async def list_submissions(
     if roles.is_moderator:
         events = await events_repo.list_with_submission()
     else:
-        events = await events_repo.list_with_submission_by_creator(auth.uid)
+        events = await events_repo.list_with_submission_by_creator(auth.user.uid)
     items: list[SubmissionListItem] = []
     for event in events:
         if event.submission is None:
@@ -69,16 +69,16 @@ async def list_submissions(
 
 
 @router.get("/{id}")
-async def get_submission(id: PydanticObjectId, auth: INH_TOKEN_AUTH, roles: ROLES) -> SubmissionOut:
+async def get_submission(id: PydanticObjectId, auth: UserDep, roles: ROLES) -> SubmissionOut:
     """Get a submission; visible to its author and to moderators."""
     event, submission = await _get_submission_or_404(id)
-    if not roles.is_moderator and event.creator_id != auth.uid:
+    if not roles.is_moderator and event.creator_id != auth.user.uid:
         raise HTTPException(status_code=404, detail="Submission not found")
     return build_submission_out(event, submission)
 
 
 @router.get("/{id}/image")
-async def get_submission_image(id: PydanticObjectId, _: PublicAuthDep) -> RedirectResponse:
+async def get_submission_image(id: PydanticObjectId, _: PublicDep) -> RedirectResponse:
     """Redirect to the submission image in MinIO (public; for <img src>)."""
     _event, submission = await _get_submission_or_404(id)
     image_id = submission.data.image_id
@@ -121,10 +121,10 @@ async def decline_submission(id: PydanticObjectId, body: DeclineBody, _: MODERAT
 
 
 @router.delete("/{id}")
-async def delete_submission(id: PydanticObjectId, auth: INH_TOKEN_AUTH) -> None:
+async def delete_submission(id: PydanticObjectId, auth: UserDep) -> None:
     """Delete a pending submission (author only)."""
     event, submission = await _get_submission_or_404(id)
-    if event.creator_id != auth.uid:
+    if event.creator_id != auth.user.uid:
         raise HTTPException(status_code=404, detail="Submission not found")
     if submission.moderation.status != ModerationStatus.PENDING:
         raise HTTPException(status_code=400, detail="Only pending submissions can be deleted")

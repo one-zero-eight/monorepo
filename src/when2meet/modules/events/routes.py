@@ -13,7 +13,7 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import ValidationError
 
 from src.accounts_runtime import AccountsDep
-from src.auth import UserClaims
+from src.auth import UserClaims, UserDep
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.room_booking import (
     ApiError,
@@ -23,11 +23,10 @@ from src.clients.room_booking import (
     RoomBookingClient,
     TransportError,
 )
-from src.dependencies import INH_TOKEN_AUTH
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
 from src.when2meet.config import settings
-from src.when2meet.dependencies import UserOrAiAuthDep
+from src.when2meet.dependencies import UserOrAiDep
 from src.when2meet.mongo import Event, Participant
 
 from . import events_repo
@@ -668,7 +667,7 @@ def _ensure_can_delete_participant(event: Event, participant: Participant, user_
     },
 )
 async def get_my_meetings(
-    auth: UserOrAiAuthDep,
+    auth: UserOrAiDep,
     meeting_status: Annotated[MeetingStatus, Query(alias="status")] = MeetingStatus.ACTIVE,
 ) -> list[EventSummary]:
     """Get meetings owned by the authenticated user."""
@@ -683,7 +682,7 @@ async def get_my_meetings(
     },
     status_code=status.HTTP_201_CREATED,
 )
-async def create_meeting(event_in: EventCreate, auth: UserOrAiAuthDep) -> EventView:
+async def create_meeting(event_in: EventCreate, auth: UserOrAiDep) -> EventView:
     """Create a new meeting with time slots."""
     event = await events_repo.create(event_in, owner_id=auth.user.uid)
     return _event_view(event, [])
@@ -696,7 +695,7 @@ async def create_meeting(event_in: EventCreate, auth: UserOrAiAuthDep) -> EventV
     },
 )
 async def get_participating_meetings(
-    auth: UserOrAiAuthDep,
+    auth: UserOrAiDep,
     meeting_status: Annotated[MeetingStatus, Query(alias="status")] = MeetingStatus.ACTIVE,
 ) -> list[EventSummary]:
     """Get meetings where the authenticated user is a participant."""
@@ -715,7 +714,7 @@ async def get_participating_meetings(
         status.HTTP_404_NOT_FOUND: {"description": "Meeting not found"},
     },
 )
-async def get_meeting(meeting_ref: str, auth: UserOrAiAuthDep, accounts: AccountsDep) -> EventView:
+async def get_meeting(meeting_ref: str, auth: UserOrAiDep, accounts: AccountsDep) -> EventView:
     """Get meeting details and participants' availability."""
     event = await _get_meeting_or_404(meeting_ref)
     if auth.caller is not None:
@@ -750,11 +749,11 @@ async def get_meeting(meeting_ref: str, auth: UserOrAiAuthDep, accounts: Account
     },
 )
 async def update_meeting(
-    meeting_ref: str, event_update: EventUpdate, auth: INH_TOKEN_AUTH, accounts: AccountsDep
+    meeting_ref: str, event_update: EventUpdate, auth: UserDep, accounts: AccountsDep
 ) -> EventView:
     """Update meeting details (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
-    _ensure_owner(event, auth.uid, "update")
+    _ensure_owner(event, auth.user.uid, "update")
     _ensure_active(event)
 
     changed_fields = event_update.model_fields_set
@@ -784,7 +783,7 @@ async def update_meeting(
             event,
             event_update,
             update_booking_time=updates_booking_time,
-            actor_user_id=auth.uid,
+            actor_user_id=auth.user.uid,
         )
         return await _full_event_view(event, accounts)
 
@@ -800,10 +799,10 @@ async def update_meeting(
         status.HTTP_404_NOT_FOUND: {"description": "Meeting not found"},
     },
 )
-async def archive_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH, accounts: AccountsDep) -> EventView:
+async def archive_meeting(meeting_ref: str, auth: UserDep, accounts: AccountsDep) -> EventView:
     """Archive a meeting manually (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
-    _ensure_owner(event, auth.uid, "archive")
+    _ensure_owner(event, auth.user.uid, "archive")
 
     now = dtm.datetime.now(dtm.UTC)
     is_archived, _ = archive_state(event.archive_after, event.manually_archived_at, now)
@@ -822,13 +821,13 @@ async def archive_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH, accounts: Acco
     },
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH) -> None:
+async def delete_meeting(meeting_ref: str, auth: UserDep) -> None:
     """Delete a meeting (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
-    _ensure_owner(event, auth.uid, "delete")
+    _ensure_owner(event, auth.user.uid, "delete")
 
     try:
-        await _cancel_room_before_delete(event, auth.uid)
+        await _cancel_room_before_delete(event, auth.user.uid)
         await events_repo.delete_event(event)
     finally:
         await _release_room_booking_lock(event)
@@ -843,7 +842,7 @@ async def delete_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH) -> None:
     },
 )
 async def update_participant(
-    meeting_ref: str, participant_in: ParticipantUpdate, auth: UserOrAiAuthDep, accounts: AccountsDep
+    meeting_ref: str, participant_in: ParticipantUpdate, auth: UserOrAiDep, accounts: AccountsDep
 ) -> EventView:
     """Add or update a participant's availability for a meeting."""
     event = await _get_meeting_or_404(meeting_ref)
@@ -864,11 +863,11 @@ async def update_participant(
         status.HTTP_409_CONFLICT: {"description": "Meeting is archived"},
     },
 )
-async def delete_participant(meeting_ref: str, user_id: str, auth: INH_TOKEN_AUTH, accounts: AccountsDep) -> EventView:
+async def delete_participant(meeting_ref: str, user_id: str, auth: UserDep, accounts: AccountsDep) -> EventView:
     """Remove a participant from a meeting (owner or the participant themselves)."""
     event = await _get_meeting_or_404(meeting_ref)
     participant = _get_participant_or_404(event, user_id)
-    _ensure_can_delete_participant(event, participant, auth.uid)
+    _ensure_can_delete_participant(event, participant, auth.user.uid)
     _ensure_active(event)
 
     event = await events_repo.delete_participant(event, user_id)
@@ -886,11 +885,11 @@ async def delete_participant(meeting_ref: str, user_id: str, auth: INH_TOKEN_AUT
     },
 )
 async def book_room_for_meeting(
-    meeting_ref: str, request_body: BookRoomRequest, auth: INH_TOKEN_AUTH, accounts: AccountsDep
+    meeting_ref: str, request_body: BookRoomRequest, auth: UserDep, accounts: AccountsDep
 ) -> EventView:
     """Book a room for the meeting's selected time window (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
-    _ensure_owner(event, auth.uid, "book a room for")
+    _ensure_owner(event, auth.user.uid, "book a room for")
     _ensure_active(event)
     if event.selected_time is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selected meeting time is not set")
@@ -904,7 +903,7 @@ async def book_room_for_meeting(
         event,
         request_body.room_id,
         request_body.title,
-        auth.uid,
+        auth.user.uid,
     )
     return await _full_event_view(event, accounts)
 
@@ -922,11 +921,11 @@ async def book_room_for_meeting(
     },
 )
 async def change_room_for_meeting(
-    meeting_ref: str, request_body: BookRoomRequest, auth: INH_TOKEN_AUTH, accounts: AccountsDep
+    meeting_ref: str, request_body: BookRoomRequest, auth: UserDep, accounts: AccountsDep
 ) -> EventView:
     """Change the booked room for a meeting (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
-    _ensure_owner(event, auth.uid, "change the booked room for")
+    _ensure_owner(event, auth.user.uid, "change the booked room for")
     _ensure_active(event)
     if event.booked_room is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Room is not booked for this meeting")
@@ -937,7 +936,7 @@ async def change_room_for_meeting(
             event = await _update_meeting_room_booking_title(
                 event,
                 request_body.title,
-                auth.uid,
+                auth.user.uid,
             )
         return await _full_event_view(event, accounts)
 
@@ -945,7 +944,7 @@ async def change_room_for_meeting(
         event,
         request_body.room_id,
         request_body.title,
-        auth.uid,
+        auth.user.uid,
     )
     return await _full_event_view(event, accounts)
 
@@ -960,15 +959,15 @@ async def change_room_for_meeting(
         status.HTTP_409_CONFLICT: {"description": "Meeting is archived or its room booking is being changed"},
     },
 )
-async def cancel_room_for_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH, accounts: AccountsDep) -> EventView:
+async def cancel_room_for_meeting(meeting_ref: str, auth: UserDep, accounts: AccountsDep) -> EventView:
     """Cancel the booked room for a meeting (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
-    _ensure_owner(event, auth.uid, "cancel the booked room for")
+    _ensure_owner(event, auth.user.uid, "cancel the booked room for")
     _ensure_active(event)
     if event.booked_room is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Room is not booked for this meeting")
 
-    event = await _cancel_meeting_room(event, auth.uid)
+    event = await _cancel_meeting_room(event, auth.user.uid)
     return await _full_event_view(event, accounts)
 
 
@@ -983,11 +982,11 @@ async def cancel_room_for_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH, accoun
 )
 async def get_available_rooms(
     meeting_ref: str,
-    auth: INH_TOKEN_AUTH,
+    auth: UserDep,
 ) -> list[AvailableRoom]:
     """Get rooms free and bookable by the verified meeting organizer (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
-    _ensure_owner(event, auth.uid, "select rooms for")
+    _ensure_owner(event, auth.user.uid, "select rooms for")
     if event.selected_time is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selected meeting time is not set")
     start, end = _selected_time_for_room_booking(event)
@@ -995,5 +994,5 @@ async def get_available_rooms(
     return await _get_available_rooms_for_time(
         start=start,
         end=end,
-        actor_user_id=auth.uid,
+        actor_user_id=auth.user.uid,
     )

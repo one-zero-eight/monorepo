@@ -11,10 +11,9 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from src.common_datetime import moscow_today
 from src.music_room.dependencies import (
     ActorDep,
-    AiTools,
     BookingRepoDep,
-    PublicBotAiAuthDep,
-    PublicBotAuthDep,
+    PublicOrBotDep,
+    PublicOrBotOrAiDep,
     UserRepoDep,
     resolve_actor,
 )
@@ -95,13 +94,13 @@ async def get_my_bookings(booking_repo: BookingRepoDep, verified: ActorDep) -> l
 async def form_schedule(
     booking_repo: BookingRepoDep,
     user_repo: UserRepoDep,
-    auth: PublicBotAuthDep,
+    auth: PublicOrBotDep,
     start_of_week: Annotated[dtm.date | None, Query(default_factory=_get_start_of_week)],
     from_user_id: int | None = None,
 ) -> Response:
     if start_of_week is None:
         start_of_week = _get_start_of_week()
-    if auth is not None and auth.caller is not None:
+    if auth is not None and auth.via_bot:
         actor = await resolve_actor(auth, user_repo)
         # Historical renderer highlights by Telegram ID, not local database ID.
         if from_user_id is not None and from_user_id != actor.user.telegram_id:
@@ -113,10 +112,10 @@ async def form_schedule(
 
 @router.get("/bookings/daily_bookings")
 async def daily_bookings(
-    booking_repo: BookingRepoDep, user_repo: UserRepoDep, date: dtm.date, auth: PublicBotAiAuthDep
+    booking_repo: BookingRepoDep, user_repo: UserRepoDep, date: dtm.date, auth: PublicOrBotOrAiDep
 ) -> list[ViewBooking | BusyBooking]:
     bookings = await booking_repo.get_daily_bookings(date)
-    if auth is not None and auth.has_scope(AiTools.scope):
+    if auth is not None and auth.via_ai:
         actor = await resolve_actor(auth, user_repo)
         return [
             booking

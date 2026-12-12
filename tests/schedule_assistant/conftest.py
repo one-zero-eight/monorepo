@@ -211,18 +211,17 @@ def service_headers(inh_accounts_key_set: None, make_service_token: MakeServiceT
 @pytest_asyncio.fixture(scope="function")
 async def authenticated_client(fastapi_app: FastAPI) -> AsyncGenerator[AsyncClient]:
     # Import after pytest_configure patches load_root_settings (suite isolation).
-    from src.auth import UserClaims
-    from src.dependencies import current_user
+    from src.auth import Accept, Auth, UserClaims, UserJWT
 
-    async def fake_current_user() -> UserClaims:
-        return UserClaims(uid="123", email="test@test.com")
+    async def fake_current_user() -> Auth:
+        return Auth(UserClaims(uid="123", email="test@test.com"))
 
-    fastapi_app.dependency_overrides[current_user] = fake_current_user
+    fastapi_app.dependency_overrides[Accept(UserJWT())] = fake_current_user
 
     async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as client:
         yield client
 
-    fastapi_app.dependency_overrides.pop(current_user)
+    fastapi_app.dependency_overrides.pop(Accept(UserJWT()))
 
 
 @pytest.fixture(scope="function")

@@ -4,20 +4,19 @@ from typing import Annotated
 
 from fastapi import Depends
 
-from src.auth import Accept, Auth, ServiceJWT, UserJWT
+from src.auth import Accept, Auth, ServiceJWT, UserDep, UserJWT
 
 User = UserJWT()
 Bot = ServiceJWT("printers/bot", act_sub="uid")
 
-BotAuthDep = Annotated[Auth, Depends(Accept(User, Bot))]
-UserAuthDep = Annotated[Auth, Depends(Accept(User))]
+UserOrBotDep = Annotated[Auth, Depends(Accept(User, Bot))]
 
 
-def get_current_user_id(auth: BotAuthDep) -> str:
+def get_current_user_id(auth: UserOrBotDep) -> str:
     return auth.user.uid
 
 
-def get_debug_user_id(auth: UserAuthDep) -> str:
+def get_debug_user_id(auth: UserDep) -> str:
     return auth.user.uid
 
 

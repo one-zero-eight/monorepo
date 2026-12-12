@@ -8,13 +8,8 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from sqlalchemy.exc import IntegrityError
 from starlette.responses import JSONResponse
 
-from src.schedule.dependencies import (
-    CatalogAuthDep,
-    EventGroupRepoDep,
-    ScheduleAssistantDep,
-    UserPublicAuthDep,
-    VerifyParserDep,
-)
+from src.auth import PublicDep
+from src.schedule.dependencies import EventGroupRepoDep, ParserDep, PublicOrAiOrParserDep, ScheduleAssistantDep
 from src.schedule.exceptions import (
     EventGroupNotFoundException,
     EventGroupWithMissingPath,
@@ -41,7 +36,7 @@ router = APIRouter(prefix="/event-groups", tags=["Event Groups"], route_class=Au
     },
     status_code=201,
 )
-async def create_event_group(event_group: CreateEventGroup, _: VerifyParserDep, event_groups: EventGroupRepoDep):
+async def create_event_group(event_group: CreateEventGroup, _: ParserDep, event_groups: EventGroupRepoDep):
     try:
         event_group_view = await event_groups.create(event_group)
         return JSONResponse(status_code=201, content=event_group_view.model_dump(mode="json"))
@@ -59,7 +54,7 @@ async def create_event_group(event_group: CreateEventGroup, _: VerifyParserDep, 
     status_code=201,
 )
 async def batch_create_event_groups(
-    _: VerifyParserDep,
+    _: ParserDep,
     event_group_repo: EventGroupRepoDep,
     event_groups: Annotated[list[CreateEventGroup], Body(embed=True)],
 ) -> ListEventGroupsResponse:
@@ -77,7 +72,7 @@ async def batch_create_event_groups(
     },
 )
 async def update_event_group(
-    event_group_id: int, update_scheme: UpdateEventGroup, _: VerifyParserDep, event_groups: EventGroupRepoDep
+    event_group_id: int, update_scheme: UpdateEventGroup, _: ParserDep, event_groups: EventGroupRepoDep
 ) -> ViewEventGroup:
     event_group = await event_groups.read(event_group_id)
 
@@ -98,7 +93,7 @@ async def update_event_group(
         **EventGroupNotFoundException.responses,
     },
 )
-async def find_event_group_by_path(path: str, event_groups: EventGroupRepoDep, _: UserPublicAuthDep) -> ViewEventGroup:
+async def find_event_group_by_path(path: str, event_groups: EventGroupRepoDep, _: PublicDep) -> ViewEventGroup:
     """
     Get event group info by path
     """
@@ -118,7 +113,7 @@ async def find_event_group_by_path(path: str, event_groups: EventGroupRepoDep, _
     },
 )
 async def find_event_group_by_alias(
-    alias: str, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep, _: UserPublicAuthDep
+    alias: str, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep, _: PublicDep
 ) -> ViewEventGroup:
     """
     Get event group info by alias
@@ -145,7 +140,7 @@ async def find_event_group_by_alias(
         **EventGroupNotFoundException.responses,
     },
 )
-async def delete_event_group_by_alias(alias: str, _: VerifyParserDep, event_groups: EventGroupRepoDep) -> None:
+async def delete_event_group_by_alias(alias: str, _: ParserDep, event_groups: EventGroupRepoDep) -> None:
     """
     Delete event group by alias
     """
@@ -163,7 +158,7 @@ async def delete_event_group_by_alias(alias: str, _: VerifyParserDep, event_grou
     "/by-tag-alias",
     responses={200: {"description": "Event groups deleted successfully"}},
 )
-async def delete_event_group_by_tag_alias(tag_alias: str, _: VerifyParserDep, event_groups: EventGroupRepoDep) -> int:
+async def delete_event_group_by_tag_alias(tag_alias: str, _: ParserDep, event_groups: EventGroupRepoDep) -> int:
     """
     Delete event groups by its tag alias
     """
@@ -180,7 +175,7 @@ async def delete_event_group_by_tag_alias(tag_alias: str, _: VerifyParserDep, ev
         **EventGroupNotFoundException.responses,
     },
 )
-async def get_event_group(event_group_id: int, event_groups: EventGroupRepoDep, _: UserPublicAuthDep) -> ViewEventGroup:
+async def get_event_group(event_group_id: int, event_groups: EventGroupRepoDep, _: PublicDep) -> ViewEventGroup:
     """
     Get event group info by id
     """
@@ -200,7 +195,7 @@ async def get_event_group(event_group_id: int, event_groups: EventGroupRepoDep, 
     },
 )
 async def list_event_groups(
-    event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep, _: CatalogAuthDep
+    event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep, _: PublicOrAiOrParserDep
 ) -> ListEventGroupsResponse:
     """
     Get a list of all event groups
@@ -234,9 +229,7 @@ async def list_event_groups(
     status_code=201,
     tags=["ICS"],
 )
-async def set_event_group_ics(
-    event_group_id: int, ics_file: UploadFile, _: VerifyParserDep, event_groups: EventGroupRepoDep
-):
+async def set_event_group_ics(event_group_id: int, ics_file: UploadFile, _: ParserDep, event_groups: EventGroupRepoDep):
     """
     Load .ics file to event group by event group id and save file to predefined path
     """

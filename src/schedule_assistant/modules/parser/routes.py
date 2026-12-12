@@ -5,9 +5,9 @@ from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, ValidationError
 
+from src.auth import UserDep
 from src.schedule_assistant.core_courses.config import CoreCoursesConfig
 from src.schedule_assistant.core_courses.location_parser import Item, parse_location_string
-from src.schedule_assistant.dependencies import UserDep
 from src.schedule_assistant.electives.config import ElectivesParserConfig
 from src.schedule_assistant.modules.parser.core_courses_adapter import (
     get_grouped_core_courses_lessons,

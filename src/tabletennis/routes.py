@@ -11,7 +11,7 @@ from pydantic import EmailStr
 from pymongo.asynchronous.client_session import AsyncClientSession
 
 from src.accounts_runtime import AccountsDep
-from src.dependencies import INH_TOKEN_AUTH
+from src.auth import UserDep
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
 
@@ -459,7 +459,7 @@ async def _get_tour(tour_id: str) -> Tournament:
 
 
 @router.get("/isadmin")
-async def is_admin(auth: INH_TOKEN_AUTH) -> dict[str, bool]:
+async def is_admin(auth: UserDep) -> dict[str, bool]:
     admin = await is_tabletennis_admin(auth)
     return {"is_admin": admin}
 
@@ -486,12 +486,12 @@ async def get_email(auth: TABLETENNIS_ADMIN_AUTH, accounts: AccountsDep, innohas
 
 
 @router.get("/get-player")
-async def get_player(auth: INH_TOKEN_AUTH, admin_ids: AdminIdsDep) -> dict[str, Any]:
+async def get_player(auth: UserDep, admin_ids: AdminIdsDep) -> dict[str, Any]:
     """
     Returns the current player's data with name from InNoHassle Accounts
     and calculated activity status.
     """
-    player = await Player.find_one(Player.innohassle_id == auth.uid)
+    player = await Player.find_one(Player.innohassle_id == auth.user.uid)
     if not player:
         raise HTTPException(status_code=404, detail="Player not found")
 
@@ -499,7 +499,7 @@ async def get_player(auth: INH_TOKEN_AUTH, admin_ids: AdminIdsDep) -> dict[str, 
 
 
 @router.get("/players")
-async def list_players(auth: INH_TOKEN_AUTH, admin_ids: AdminIdsDep) -> dict[str, Any]:
+async def list_players(auth: UserDep, admin_ids: AdminIdsDep) -> dict[str, Any]:
     """
     Returns a list of all registered players with their names from InNoHassle Accounts
     and their calculated activity status.
@@ -511,7 +511,7 @@ async def list_players(auth: INH_TOKEN_AUTH, admin_ids: AdminIdsDep) -> dict[str
 
 
 @router.get("/active-tours")
-async def get_active_tours(auth: INH_TOKEN_AUTH) -> list[dict[str, Any]]:
+async def get_active_tours(auth: UserDep) -> list[dict[str, Any]]:
     """
     Returns a list of all currently active tournaments with details for the frontend:
     metadata, participants (innohassle_ids), and separated game IDs.
@@ -544,7 +544,7 @@ async def get_active_tours(auth: INH_TOKEN_AUTH) -> list[dict[str, Any]]:
 
 
 @router.get("/get-tours")
-async def get_tours(auth: INH_TOKEN_AUTH) -> list[dict[str, Any]]:
+async def get_tours(auth: UserDep) -> list[dict[str, Any]]:
     """
     Returns a list of all tournaments (both active and archived)
     with metadata, participants, and game IDs separated by type.
@@ -579,7 +579,7 @@ async def get_tours(auth: INH_TOKEN_AUTH) -> list[dict[str, Any]]:
 
 
 @router.get("/get-games")
-async def get_games(auth: INH_TOKEN_AUTH) -> list[dict[str, Any]]:
+async def get_games(auth: UserDep) -> list[dict[str, Any]]:
     """
     Returns a list of all played/registered games from the standalone Game collection.
     """
@@ -637,7 +637,7 @@ async def _games_summary(games: list[Game]) -> list[dict[str, Any]]:
 
 
 @router.get("/get-games-by-id")
-async def get_games_by_id(auth: INH_TOKEN_AUTH, ids: Annotated[list[str], Query()]) -> dict[str, Any]:
+async def get_games_by_id(auth: UserDep, ids: Annotated[list[str], Query()]) -> dict[str, Any]:
     """
     Returns detailed info for a list of games by their game_id: scores, finished status,
     both players' current nicknames and ratings, and the tournament they belong to.
@@ -653,14 +653,14 @@ async def get_games_by_id(auth: INH_TOKEN_AUTH, ids: Annotated[list[str], Query(
 
 
 @router.get("/my-games")
-async def get_my_games(auth: INH_TOKEN_AUTH) -> dict[str, Any]:
+async def get_my_games(auth: UserDep) -> dict[str, Any]:
     """Returns every game of the current player, in the same format as /get-games-by-id."""
-    games = await Game.find({"$or": [{"player1_id": auth.uid}, {"player2_id": auth.uid}]}).to_list()
+    games = await Game.find({"$or": [{"player1_id": auth.user.uid}, {"player2_id": auth.user.uid}]}).to_list()
     return {"games": await _games_summary(games)}
 
 
 @router.get("/ping")
-def ping(auth: INH_TOKEN_AUTH):
+def ping(auth: UserDep):
     """
     To check that all is good.
     """
@@ -668,27 +668,27 @@ def ping(auth: INH_TOKEN_AUTH):
 
 
 @router.post("/reg")
-async def register_player(auth: INH_TOKEN_AUTH) -> Player:
+async def register_player(auth: UserDep) -> Player:
     """
     Registers the calling user (via token) as a player.
     Idempotent: if already registered, just returns the existing player.
     No custom nickname input - the display name always comes from InNoHassle Accounts,
     with an auto-generated placeholder as a fallback if the account has no name yet.
     """
-    player = await Player.find_one(Player.innohassle_id == auth.uid)
+    player = await Player.find_one(Player.innohassle_id == auth.user.uid)
     if player:
         return player
 
-    logger.info(f"Try to make new player, id: {auth.uid}")
+    logger.info(f"Try to make new player, id: {auth.user.uid}")
 
-    if auth.name:
-        name_to_display = auth.name
+    if auth.user.name:
+        name_to_display = auth.user.name
     else:
-        name_to_display = auth.email.split("@")[0] if auth.email else f"user_{str(uuid.uuid4())[:4]}"
+        name_to_display = auth.user.email.split("@")[0] if auth.user.email else f"user_{str(uuid.uuid4())[:4]}"
 
     ancient_date = dtm.datetime(2000, 1, 1, tzinfo=dtm.UTC)
     new_player = Player(
-        innohassle_id=auth.uid,
+        innohassle_id=auth.user.uid,
         nickname=name_to_display,
         rating=RTTF_MIN_START_RATING,
         ratings={dtm.datetime.now(tz=dtm.UTC): RTTF_MIN_START_RATING},

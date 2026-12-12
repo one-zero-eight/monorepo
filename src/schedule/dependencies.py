@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.auth import Accept, Auth, NoToken, ServiceJWT, UserJWT
+from src.auth import Accept, Auth, NoToken, ServiceJWT, UserDep, UserJWT
 from src.schedule.exceptions import ForbiddenException, IncorrectCredentialsException
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
 from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
@@ -56,12 +56,10 @@ User = UserJWT()
 AiTools = ServiceJWT("schedule/ai-tools", act_sub="uid")
 Parser = ServiceJWT("schedule/import-schedule", act_sub="all")
 
-UserDep = Annotated[Auth, Depends(Accept(User))]
 UserOrAiDep = Annotated[Auth, Depends(Accept(User, AiTools))]
-PublicIcsAuthDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))]
-UserPublicAuthDep = Annotated[Auth | None, Depends(Accept(User, NoToken()))]
-CatalogAuthDep = Annotated[Auth | None, Depends(Accept(User, AiTools, Parser, NoToken()))]
-VerifyParserDep = Annotated[Auth, Depends(Accept(Parser))]
+PublicOrAiDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))]
+PublicOrAiOrParserDep = Annotated[Auth | None, Depends(Accept(User, AiTools, Parser, NoToken()))]
+ParserDep = Annotated[Auth, Depends(Accept(Parser))]
 
 
 def require_parser_or_admin(auth: Annotated[Auth, Depends(Accept(Parser, User))]) -> Auth:

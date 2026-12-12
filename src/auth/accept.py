@@ -1,5 +1,6 @@
 import json
 from dataclasses import dataclass
+from functools import cache
 from typing import Annotated, ClassVar, Literal
 
 from fastapi import Depends, HTTPException, Request
@@ -45,8 +46,15 @@ class Auth:
     def caller(self) -> str | None:
         return self.claims.sub if isinstance(self.claims, ServiceClaims) else None
 
-    def has_scope(self, scope: str) -> bool:
-        return isinstance(self.claims, ServiceClaims) and scope in self.claims.scopes
+    @property
+    def via_ai(self) -> bool:
+        return isinstance(self.claims, ServiceClaims) and any(
+            scope.endswith("/ai-tools") for scope in self.claims.scopes
+        )
+
+    @property
+    def via_bot(self) -> bool:
+        return isinstance(self.claims, ServiceClaims) and any(scope.endswith("/bot") for scope in self.claims.scopes)
 
     def require_owner(self, uid: str) -> None:
         if isinstance(self.claims, ServiceClaims) and self.claims.act_sub not in ("all", uid):
@@ -146,6 +154,7 @@ class Alternatives:
         return Auth(claims) if claims else None
 
 
+@cache
 def Accept(*options: Option):  # noqa: N802 - matches FastAPI dependency declarations
     # fastapi-derive-responses inspects function source and cannot inspect callable instances.
     return Alternatives(*options).verify

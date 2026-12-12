@@ -22,7 +22,7 @@ from src.common_fastapi import (
 )
 from src.logging_ import logger
 from src.music_room_bot.config import settings
-from src.music_room_bot.dependencies import NotifyS2SDep
+from src.music_room_bot.dependencies import S2SDep
 
 router = APIRouter(tags=["Notifications"], route_class=AutoDeriveResponsesAPIRoute)
 
@@ -35,7 +35,7 @@ class BookingInfo(BaseModel):
 
 
 @router.post("/s2s/booking/notify")
-async def notify_user_about_booking(booking: BookingInfo, _: NotifyS2SDep, request: Request) -> None:
+async def notify_user_about_booking(booking: BookingInfo, _: S2SDep, request: Request) -> None:
     """Remind the user about the booking starting soon; outdated notifications are skipped."""
     bot: Bot = request.app.state.bot
     time_till_booking = booking.time_start.replace(tzinfo=MOSCOW_TZ) - moscow_now()

@@ -7,7 +7,7 @@ from pydantic import EmailStr
 from starlette.responses import Response
 
 from src.events.calendars import published_calendar
-from src.events.dependencies import EventsS2SDep
+from src.events.dependencies import S2SDep
 
 router = APIRouter(prefix="/s2s", tags=["Events S2S"])
 CALENDAR_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -16,10 +16,10 @@ CALENDAR_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 
 @router.get("/events.ics", response_class=Response, responses=CALENDAR_RESPONSES)
-async def get_events_ics(_: EventsS2SDep) -> Response:
+async def get_events_ics(_: S2SDep) -> Response:
     return Response(content=await published_calendar(), media_type="text/calendar")
 
 
 @router.get("/users/{email}/events.ics", response_class=Response, responses=CALENDAR_RESPONSES)
-async def get_user_events_ics(email: EmailStr, _: EventsS2SDep) -> Response:
+async def get_user_events_ics(email: EmailStr, _: S2SDep) -> Response:
     return Response(content=await published_calendar(email), media_type="text/calendar")

@@ -3,8 +3,9 @@
 from fastapi import APIRouter, Response
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
+from src.auth import PublicDep
 from src.music_room.calendars import booking_calendar
-from src.music_room.dependencies import BookingRepoDep, PublicAuthDep, UserActorDep
+from src.music_room.dependencies import BookingRepoDep, UserActorDep
 from src.music_room.exceptions import ForbiddenException
 
 router = APIRouter(tags=["Root"], route_class=AutoDeriveResponsesAPIRoute)
@@ -21,7 +22,7 @@ router = APIRouter(tags=["Root"], route_class=AutoDeriveResponsesAPIRoute)
     response_class=Response,
     tags=["ICS"],
 )
-async def get_music_room_ics(booking_repo: BookingRepoDep, _: PublicAuthDep) -> Response:
+async def get_music_room_ics(booking_repo: BookingRepoDep, _: PublicDep) -> Response:
     return await booking_calendar(booking_repo)
 
 

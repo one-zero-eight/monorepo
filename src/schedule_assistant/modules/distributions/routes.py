@@ -5,12 +5,8 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import Response as FastAPIResponse
 
-from src.schedule_assistant.dependencies import (
-    DistributionUploadRepoDep,
-    ModeratorDep,
-    ScheduleConfigRepoDep,
-    UserDep,
-)
+from src.auth import UserDep
+from src.schedule_assistant.dependencies import DistributionUploadRepoDep, ModeratorDep, ScheduleConfigRepoDep
 from src.schedule_assistant.modules.distributions.mapping import (
     section_target_groups,
     sort_labels_by_suggested_mapping,

@@ -8,8 +8,9 @@ from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
+from src.auth import PublicDep
 from src.logging_ import logger
-from src.maps.dependencies import PublicAuthDep, PublicOrAiDep
+from src.maps.dependencies import PublicOrAiDep
 
 from . import maps_repo
 from .config import settings
@@ -32,6 +33,6 @@ def search_areas(query: Annotated[str, Query(min_length=1)], _: PublicOrAiDep) -
 
 
 @router.get("/pdf")
-def export_pdf(_: PublicAuthDep) -> FileResponse:
+def export_pdf(_: PublicDep) -> FileResponse:
     pdf_path = generate_all_maps_pdf(settings.static_directory, maps_repo.get_all_scenes())
     return FileResponse(pdf_path, filename="maps.pdf", media_type="application/pdf")

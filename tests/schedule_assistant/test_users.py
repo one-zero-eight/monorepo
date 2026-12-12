@@ -1,8 +1,7 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from src.auth import UserClaims
-from src.dependencies import current_user
+from src.auth import Accept, Auth, UserClaims, UserJWT
 
 
 @pytest.mark.asyncio
@@ -18,15 +17,15 @@ async def test_me_returns_moderator_false(fastapi_app, monkeypatch: pytest.Monke
         ["moderator@innopolis.university"],
     )
 
-    async def fake_current_user() -> UserClaims:
-        return UserClaims(uid="123", email="user@innopolis.university")
+    async def fake_current_user() -> Auth:
+        return Auth(UserClaims(uid="123", email="user@innopolis.university"))
 
-    fastapi_app.dependency_overrides[current_user] = fake_current_user
+    fastapi_app.dependency_overrides[Accept(UserJWT())] = fake_current_user
     try:
         async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as client:
             response = await client.get("/me")
     finally:
-        fastapi_app.dependency_overrides.pop(current_user)
+        fastapi_app.dependency_overrides.pop(Accept(UserJWT()))
 
     assert response.status_code == 200
     assert response.json() == {
@@ -42,15 +41,15 @@ async def test_me_returns_moderator_true(fastapi_app, monkeypatch: pytest.Monkey
         ["moderator@innopolis.university"],
     )
 
-    async def fake_current_user() -> UserClaims:
-        return UserClaims(uid="123", email="moderator@innopolis.university")
+    async def fake_current_user() -> Auth:
+        return Auth(UserClaims(uid="123", email="moderator@innopolis.university"))
 
-    fastapi_app.dependency_overrides[current_user] = fake_current_user
+    fastapi_app.dependency_overrides[Accept(UserJWT())] = fake_current_user
     try:
         async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as client:
             response = await client.get("/me")
     finally:
-        fastapi_app.dependency_overrides.pop(current_user)
+        fastapi_app.dependency_overrides.pop(Accept(UserJWT()))
 
     assert response.status_code == 200
     assert response.json() == {

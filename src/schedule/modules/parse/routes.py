@@ -5,7 +5,7 @@ import icalendar
 from fastapi import APIRouter
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
-from src.schedule.dependencies import EventGroupRepoDep, VerifyParserDep
+from src.schedule.dependencies import EventGroupRepoDep, ParserDep
 from src.schedule.exceptions import IncorrectCredentialsException
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
 from src.schedule.modules.event_groups.schemas import CreateEventGroup
@@ -46,9 +46,7 @@ async def save_ics(
     "/bootcamp",
     responses={**IncorrectCredentialsException.responses},
 )
-async def parse_bootcamp_schedule(
-    _: VerifyParserDep, config: BootcampParserConfig, event_groups: EventGroupRepoDep
-) -> None:
+async def parse_bootcamp_schedule(_: ParserDep, config: BootcampParserConfig, event_groups: EventGroupRepoDep) -> None:
     bootcamp_tag = CreateTag(alias="bootcamp2026", name="Bootcamp", type="category")
     academic_tag = CreateTag(alias="academic", name="Academic", type="bootcamp2026")
     buddy_tag = CreateTag(alias="buddy", name="Buddy", type="bootcamp2026")

@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserJWT
+from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserDep, UserJWT
 from src.music_room.exceptions import ForbiddenException
 from src.music_room.modules.bookings.repository import SqlBookingRepository
 from src.music_room.modules.users.repository import SqlUserRepository
@@ -37,13 +37,11 @@ Bot = ServiceJWT("music-room/bot", act_sub="uid")
 AiTools = ServiceJWT("music-room/ai-tools", act_sub="uid")
 S2S = ServiceJWT("music-room/s2s", act_sub="all")
 
-BotAuthDep = Annotated[Auth, Depends(Accept(User, Bot))]
-UserAuthDep = Annotated[Auth, Depends(Accept(User))]
-UserBotAiAuthDep = Annotated[Auth, Depends(Accept(User, Bot, AiTools))]
-PublicAuthDep = Annotated[Auth | None, Depends(Accept(User, NoToken()))]
-PublicBotAuthDep = Annotated[Auth | None, Depends(Accept(User, Bot, NoToken()))]
-PublicBotAiAuthDep = Annotated[Auth | None, Depends(Accept(User, Bot, AiTools, NoToken()))]
-MusicS2SDep = Annotated[Auth, Depends(Accept(S2S))]
+UserOrBotDep = Annotated[Auth, Depends(Accept(User, Bot))]
+UserOrBotOrAiDep = Annotated[Auth, Depends(Accept(User, Bot, AiTools))]
+PublicOrBotDep = Annotated[Auth | None, Depends(Accept(User, Bot, NoToken()))]
+PublicOrBotOrAiDep = Annotated[Auth | None, Depends(Accept(User, Bot, AiTools, NoToken()))]
+S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 
 
 @dataclass(frozen=True)
@@ -69,19 +67,19 @@ async def resolve_actor(auth: Auth, users: SqlUserRepository) -> MusicActor:
     return MusicActor(
         auth.user,
         email_id if email_id is not None else telegram_user_id,
-        own_bookings_only=auth.has_scope(AiTools.scope),
+        own_bookings_only=auth.via_ai,
     )
 
 
-async def get_bot_actor(auth: BotAuthDep, users: UserRepoDep) -> MusicActor:
+async def get_bot_actor(auth: UserOrBotDep, users: UserRepoDep) -> MusicActor:
     return await resolve_actor(auth, users)
 
 
-async def get_actor(auth: UserBotAiAuthDep, users: UserRepoDep) -> MusicActor:
+async def get_actor(auth: UserOrBotOrAiDep, users: UserRepoDep) -> MusicActor:
     return await resolve_actor(auth, users)
 
 
-async def get_user_actor(auth: UserAuthDep, users: UserRepoDep) -> MusicActor:
+async def get_user_actor(auth: UserDep, users: UserRepoDep) -> MusicActor:
     return await resolve_actor(auth, users)
 
 

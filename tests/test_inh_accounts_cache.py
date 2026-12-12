@@ -6,9 +6,10 @@ import httpx
 import pytest
 import pytest_asyncio
 import respx
+from fastapi import HTTPException
 from pydantic import ValidationError
 
-from src import dependencies
+from src.auth import Auth, require_admin
 from src.inh_accounts_sdk import InNoHassleAccounts, UserClaims
 
 API_URL = "https://accounts-cache.test"
@@ -281,7 +282,7 @@ async def test_permission_checks_use_signed_roles_without_accounts_requests(admi
     auth = UserClaims(uid="u-1", email="u-1@innopolis.university", roles=["innohassle_admin"] if admin else [])
     with respx.mock(assert_all_mocked=True):
         if admin:
-            assert await dependencies.ensure_innohassle_admin(auth) == auth
+            assert require_admin(Auth(auth)) == Auth(auth)
         else:
-            with pytest.raises(dependencies.NotAdminException):
-                await dependencies.ensure_innohassle_admin(auth)
+            with pytest.raises(HTTPException):
+                require_admin(Auth(auth))

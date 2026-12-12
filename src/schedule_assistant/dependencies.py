@@ -2,17 +2,15 @@ __all__ = [
     "AiReadableScheduleConfigRepoDep",
     "DistributionUploadRepoDep",
     "ModeratorDep",
-    "OptionalUserDep",
     "OwnerScheduleDep",
     "PreferenceInviteRepoDep",
     "PublicScheduleConfigRepoDep",
     "ReadableScheduleConfigRepoDep",
     "RunningScheduleConfigReposDep",
-    "S2sAuthDep",
+    "S2SDep",
     "ScheduleConfigRepoDep",
     "SessionDep",
     "TermRepoDep",
-    "UserDep",
     "UserOrAiDep",
     "VisibleScheduleConfigReposDep",
     "get_distribution_upload_repository",
@@ -29,8 +27,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session, sessionmaker
 
-from src.auth import Accept, Auth, NoToken, ServiceClaims, ServiceJWT, UserClaims, UserJWT
-from src.dependencies import INH_TOKEN_AUTH, OPTIONAL_INH_TOKEN_AUTH
+from src.auth import Accept, Auth, NoToken, ServiceClaims, ServiceJWT, UserClaims, UserDep, UserJWT
 from src.schedule_assistant.config import settings
 from src.schedule_assistant.modules.distributions.repository import DistributionUploadRepository
 from src.schedule_assistant.modules.instructor_preferences.repository import PreferenceInviteRepository
@@ -109,13 +106,13 @@ AiTools = ServiceJWT("schedule-assistant/ai-tools", act_sub="uid")
 S2S = ServiceJWT("schedule-assistant/s2s", act_sub="all")
 DevS2S = ServiceJWT("schedule-assistant/s2s", act_sub="uid")
 
-S2sAuthDep = Annotated[Auth, Depends(Accept(S2S))]
-BoundS2sAuthDep = Annotated[Auth, Depends(Accept(S2S, DevS2S))]
+S2SDep = Annotated[Auth, Depends(Accept(S2S))]
+S2SOrDevDep = Annotated[Auth, Depends(Accept(S2S, DevS2S))]
 UserOrAiDep = Annotated[Auth, Depends(Accept(User, AiTools))]
-PublicTimetableAuthDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))]
+PublicOrAiDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))]
 
 
-def require_schedule_owner(email: str, auth: BoundS2sAuthDep) -> Auth:
+def require_schedule_owner(email: str, auth: S2SOrDevDep) -> Auth:
     if (
         isinstance(auth.claims, ServiceClaims)
         and auth.claims.act_sub != "all"
@@ -126,7 +123,6 @@ def require_schedule_owner(email: str, auth: BoundS2sAuthDep) -> Auth:
 
 
 OwnerScheduleDep = Annotated[Auth, Depends(require_schedule_owner)]
-UserDep = INH_TOKEN_AUTH
 
 
 def is_moderator_email(email: str) -> bool:
@@ -135,20 +131,17 @@ def is_moderator_email(email: str) -> bool:
 
 
 async def verify_moderator_dep(
-    user: UserDep,
+    auth: UserDep,
 ) -> UserClaims:
-    if not is_moderator_email(user.email):
+    if not is_moderator_email(auth.user.email):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User is not a moderator",
         )
-    return user
+    return auth.user
 
 
 ModeratorDep = Annotated[UserClaims, Depends(verify_moderator_dep)]
-
-
-OptionalUserDep = OPTIONAL_INH_TOKEN_AUTH
 
 
 def readable_config(config_repo: ScheduleConfigRepository, user: UserClaims | None) -> ScheduleConfigRepository:
@@ -158,7 +151,7 @@ def readable_config(config_repo: ScheduleConfigRepository, user: UserClaims | No
 
 
 def get_public_schedule_config_repository(
-    config_repo: ScheduleConfigRepoDep, auth: PublicTimetableAuthDep
+    config_repo: ScheduleConfigRepoDep, auth: PublicOrAiDep
 ) -> ScheduleConfigRepository:
     return readable_config(config_repo, auth.user if auth and auth.caller is None else None)
 
@@ -167,10 +160,10 @@ PublicScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_pu
 
 
 def get_readable_schedule_config_repository(
-    config_repo: ScheduleConfigRepoDep, user: UserDep
+    config_repo: ScheduleConfigRepoDep, auth: UserDep
 ) -> ScheduleConfigRepository:
     """User-only reads retain moderator previews and existing per-term permissions."""
-    return readable_config(config_repo, user)
+    return readable_config(config_repo, auth.user)
 
 
 ReadableScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_readable_schedule_config_repository)]

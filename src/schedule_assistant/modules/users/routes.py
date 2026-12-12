@@ -1,11 +1,7 @@
 from fastapi import APIRouter
 
-from src.schedule_assistant.dependencies import (
-    AiReadableScheduleConfigRepoDep,
-    UserDep,
-    UserOrAiDep,
-    is_moderator_email,
-)
+from src.auth import UserDep
+from src.schedule_assistant.dependencies import AiReadableScheduleConfigRepoDep, UserOrAiDep, is_moderator_email
 from src.schedule_assistant.modules.schedule import service as schedule_service
 from src.schedule_assistant.schema_base import ScheduleAssistantSchema
 
@@ -28,8 +24,8 @@ async def get_my_student_groups(auth: UserOrAiDep, config_repo: AiReadableSchedu
 
 
 @router.get("/me")
-async def get_me(user: UserDep) -> MeResponse:
+async def get_me(auth: UserDep) -> MeResponse:
     return MeResponse(
-        email=user.email,
-        is_moderator=is_moderator_email(user.email),
+        email=auth.user.email,
+        is_moderator=is_moderator_email(auth.user.email),
     )

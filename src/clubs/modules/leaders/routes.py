@@ -6,7 +6,8 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from starlette import status
 
 from src.accounts_runtime import AccountsDep
-from src.clubs.dependencies import PublicAuthDep, PublicOrAiDep
+from src.auth import PublicDep
+from src.clubs.dependencies import PublicOrAiDep
 from src.clubs.modules.clubs import clubs_repo
 from src.clubs.modules.leaders import leaders_repo
 
@@ -39,7 +40,7 @@ async def get_all_leaders(_: PublicOrAiDep, accounts: AccountsDep) -> dict[str, 
     },
 )
 async def get_club_leader_by_id(
-    id: PydanticObjectId, _: PublicAuthDep, accounts: AccountsDep
+    id: PydanticObjectId, _: PublicDep, accounts: AccountsDep
 ) -> leaders_repo.Leader | None:
     """Get club leader info."""
     club = await clubs_repo.read(id)
@@ -59,7 +60,7 @@ async def get_club_leader_by_id(
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def get_club_leader_by_slug(slug: str, _: PublicAuthDep, accounts: AccountsDep) -> leaders_repo.Leader | None:
+async def get_club_leader_by_slug(slug: str, _: PublicDep, accounts: AccountsDep) -> leaders_repo.Leader | None:
     """Get club leader info."""
     club = await clubs_repo.read_by_slug(slug)
     if not club:

@@ -9,24 +9,15 @@ from src.accounts_runtime import AccountsDep
 from src.auth import Accept, Auth, ServiceJWT, TvClaims, TvJWT, UserClaims, UserJWT
 from src.auth.accept import IncorrectCredentialsException
 from src.auth.scopes import ACCOUNTS_ID_PATTERN
-from src.dependencies import INH_TOKEN_AUTH
 from src.room_booking.config_schema import Room
 from src.room_booking.modules.rooms.repository import room_repository
 
-VerifiedDep = INH_TOKEN_AUTH
 User = UserJWT()
 AiTools = ServiceJWT("room-booking/ai-tools", act_sub="uid")
 S2S = ServiceJWT("room-booking/s2s", act_sub="all")
 
-UserOrAiAuthDep = Annotated[Auth, Depends(Accept(User, AiTools))]
+UserOrAiDep = Annotated[Auth, Depends(Accept(User, AiTools))]
 S2SDep = Annotated[Auth, Depends(Accept(S2S))]
-
-
-def current_user(auth: UserOrAiAuthDep) -> UserClaims:
-    return auth.user
-
-
-UserOrAiDep = Annotated[UserClaims, Depends(current_user)]
 
 
 async def s2s_actor(
@@ -49,10 +40,10 @@ class BookingViewer:
     room: Room | None
 
 
-RoomTvOrUserAuthDep = Annotated[Auth, Depends(Accept(User, TvJWT()))]
+UserOrTvDep = Annotated[Auth, Depends(Accept(User, TvJWT()))]
 
 
-def room_tv_or_user(auth: RoomTvOrUserAuthDep) -> BookingViewer:
+def room_tv_or_user(auth: UserOrTvDep) -> BookingViewer:
     if not isinstance(auth.claims, TvClaims):
         return BookingViewer(user=auth.user, room=None)
     room = room_repository.get_by_id(auth.claims.room_id)
@@ -61,4 +52,4 @@ def room_tv_or_user(auth: RoomTvOrUserAuthDep) -> BookingViewer:
     return BookingViewer(user=None, room=room)
 
 
-VerifiedOrRoomTvDep = Annotated[BookingViewer, Depends(room_tv_or_user)]
+BookingViewerDep = Annotated[BookingViewer, Depends(room_tv_or_user)]

@@ -4,7 +4,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from src.dependencies import INH_ADMIN_AUTH, INH_TOKEN_AUTH, OPTIONAL_INH_TOKEN_AUTH
+from src.auth import AdminDep, PublicDep, UserDep
 from src.inh_accounts_sdk import InNoHassleAccounts
 
 
@@ -16,16 +16,16 @@ async def test_user_admin_optional_contracts(make_internal_token, internal_signi
     app.state.inh_accounts = accounts
 
     @app.get("/user")
-    async def user(auth: INH_TOKEN_AUTH):
-        return auth.uid
+    async def user(auth: UserDep):
+        return auth.user.uid
 
     @app.get("/admin")
-    async def admin(auth: INH_ADMIN_AUTH):
-        return auth.uid
+    async def admin(auth: AdminDep):
+        return auth.user.uid
 
     @app.get("/optional")
-    async def optional(auth: OPTIONAL_INH_TOKEN_AUTH):
-        return auth.uid if auth else None
+    async def optional(auth: PublicDep):
+        return auth.user.uid if auth else None
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         assert (await client.get("/optional")).json() is None

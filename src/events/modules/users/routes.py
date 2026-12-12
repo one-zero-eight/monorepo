@@ -35,4 +35,4 @@ async def get_me(roles: AiRolesDep) -> MeOut:
 )
 async def get_my_enrolled_events_ics(auth: UserOrAiDep) -> Response:
     """ICS feed of published events the current user is enrolled in."""
-    return Response(content=await published_calendar(auth.email), media_type="text/calendar")
+    return Response(content=await published_calendar(auth.user.email), media_type="text/calendar")

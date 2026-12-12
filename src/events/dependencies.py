@@ -2,8 +2,7 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException
 
-from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserJWT
-from src.dependencies import INH_TOKEN_AUTH
+from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserDep, UserJWT
 from src.events.clubs_client import clubs_client
 from src.events.config import settings
 from src.events.schemas import EventViewer, UserRoles
@@ -12,17 +11,9 @@ User = UserJWT()
 AiTools = ServiceJWT("events/ai-tools", act_sub="uid")
 S2S = ServiceJWT("events/s2s", act_sub="all")
 
-PublicAuthDep = Annotated[Auth | None, Depends(Accept(User, NoToken()))]
-UserOrAiAuthDep = Annotated[Auth, Depends(Accept(User, AiTools))]
-OptionalAiAuthDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))]
-EventsS2SDep = Annotated[Auth, Depends(Accept(S2S))]
-
-
-def current_actor(auth: UserOrAiAuthDep) -> UserClaims:
-    return auth.user
-
-
-UserOrAiDep = Annotated[UserClaims, Depends(current_actor)]
+UserOrAiDep = Annotated[Auth, Depends(Accept(User, AiTools))]
+PublicOrAiDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))]
+S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 
 
 def _email_in_list(email: str, emails: list[str]) -> bool:
@@ -30,7 +21,7 @@ def _email_in_list(email: str, emails: list[str]) -> bool:
     return any(entry.casefold() == normalized for entry in emails)
 
 
-def event_viewer(auth: OptionalAiAuthDep) -> EventViewer | None:
+def event_viewer(auth: PublicOrAiDep) -> EventViewer | None:
     if auth is None:
         return None
     return EventViewer(innohassle_id=auth.user.uid, email=auth.user.email, can_view_private_fields=auth.caller is None)
@@ -59,15 +50,15 @@ async def resolve_user_roles(auth: UserClaims, *, delegated: bool = False) -> Us
     )
 
 
-async def get_user_roles(auth: INH_TOKEN_AUTH) -> UserRoles:
-    return await resolve_user_roles(auth)
+async def get_user_roles(auth: UserDep) -> UserRoles:
+    return await resolve_user_roles(auth.user)
 
 
-async def get_ai_roles(auth: UserOrAiAuthDep) -> UserRoles:
+async def get_ai_roles(auth: UserOrAiDep) -> UserRoles:
     return await resolve_user_roles(auth.user, delegated=auth.caller is not None)
 
 
-async def get_optional_ai_roles(auth: OptionalAiAuthDep) -> UserRoles | None:
+async def get_optional_ai_roles(auth: PublicOrAiDep) -> UserRoles | None:
     return await resolve_user_roles(auth.user, delegated=auth.caller is not None) if auth is not None else None
 
 
@@ -79,10 +70,10 @@ ROLES = Annotated[UserRoles, Depends(get_user_roles)]
 "Roles of the current user: club leader / event manager / moderator (roles sum up)"
 
 
-async def ensure_moderator(auth: INH_TOKEN_AUTH) -> UserClaims:
-    if not _email_in_list(auth.email, settings.moderator_emails):
+async def ensure_moderator(auth: UserDep) -> UserClaims:
+    if not _email_in_list(auth.user.email, settings.moderator_emails):
         raise HTTPException(status_code=403, detail="Only moderators can perform this action")
-    return auth
+    return auth.user
 
 
 MODERATOR_AUTH = Annotated[UserClaims, Depends(ensure_moderator)]

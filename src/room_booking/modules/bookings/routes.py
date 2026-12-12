@@ -9,8 +9,9 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, EmailStr
 
 from src.accounts_runtime import AccountsDep
+from src.auth import UserDep
 from src.logging_ import logger
-from src.room_booking.dependencies import UserOrAiAuthDep, VerifiedDep, VerifiedOrRoomTvDep
+from src.room_booking.dependencies import BookingViewerDep, UserOrAiDep
 from src.room_booking.modules.bookings import operations
 from src.room_booking.modules.bookings.exchange_repository import exchange_booking_repository
 from src.room_booking.modules.bookings.schemas import (
@@ -39,7 +40,7 @@ router = APIRouter(
     responses={400: {"description": "Start must be before end"}, 404: {"description": "Room not found"}},
 )
 async def bookings(
-    auth: UserOrAiAuthDep,
+    auth: UserOrAiDep,
     room_id: Annotated[str | None, Query(title="ID for getting single room bookings")] = None,
     room_ids: Annotated[list[str] | None, Query(title="IDs for multiple rooms bookings")] = None,
     start: Annotated[
@@ -70,7 +71,7 @@ async def bookings(
 
 @router.get("/bookings/my")
 async def my_bookings(
-    auth: UserOrAiAuthDep,
+    auth: UserOrAiDep,
     start: Annotated[
         dtm.datetime | None, Query(description="Start date, if not provided, will be set to 7 days before current date")
     ] = None,
@@ -98,7 +99,7 @@ async def my_bookings(
         },
     },
 )
-async def create_booking(auth: UserOrAiAuthDep, request: CreateBookingRequest) -> Booking:
+async def create_booking(auth: UserOrAiDep, request: CreateBookingRequest) -> Booking:
     result = await operations.create_booking(auth.user, request)
     if auth.caller is None:
         return result
@@ -122,7 +123,7 @@ async def get_attendee_details(
     outlook_booking_id: str,
     user_email: EmailStr,
     accounts: AccountsDep,
-    auth: VerifiedOrRoomTvDep,
+    auth: BookingViewerDep,
 ) -> AttendeeDetails:
     identification = auth.user.email if auth.user is not None else auth.room.resource_email if auth.room else None
     logger.info(f"{identification=} trying to get attendee details for {user_email} in booking {outlook_booking_id}")
@@ -152,7 +153,7 @@ async def get_attendee_details(
     responses={404: {"description": "Booking not found OR Room attendee not found in booking attendees"}},
 )
 async def get_booking_by_entry_id(
-    auth: VerifiedOrRoomTvDep,
+    auth: BookingViewerDep,
     outlook_entry_id: str,
     room_id: str,
 ) -> Booking:
@@ -182,7 +183,7 @@ async def get_booking_by_entry_id(
     },
 )
 async def delete_booking_by_entry_id(
-    user: VerifiedDep,
+    auth: UserDep,
     outlook_entry_id: str,
     room_id: str,
 ) -> None:
@@ -197,9 +198,9 @@ async def delete_booking_by_entry_id(
     if calendar_item is None:
         raise HTTPException(404, "Booking not found")
 
-    operations.require_booking_participant(user.email, get_emails_to_attendees_index(calendar_item).keys())
+    operations.require_booking_participant(auth.user.email, get_emails_to_attendees_index(calendar_item).keys())
 
-    canceled = await exchange_booking_repository.cancel_booking(calendar_item, email=user.email)
+    canceled = await exchange_booking_repository.cancel_booking(calendar_item, email=auth.user.email)
     if not canceled:
         raise HTTPException(404, "Booking not found")
 
@@ -208,7 +209,7 @@ async def delete_booking_by_entry_id(
     "/bookings/{outlook_booking_id:path}",
     responses={404: {"description": "Booking not found OR Room attendee not found in booking attendees"}},
 )
-async def get_booking(outlook_booking_id: str, auth: UserOrAiAuthDep) -> Booking:
+async def get_booking(outlook_booking_id: str, auth: UserOrAiDep) -> Booking:
     item = await exchange_booking_repository.get_booking(outlook_booking_id)
     if item is None:
         raise HTTPException(404, "Booking not found")
@@ -228,8 +229,8 @@ async def get_booking(outlook_booking_id: str, auth: UserOrAiAuthDep) -> Booking
         404: {"description": "Booking not found OR Room attendee not found in booking attendees"},
     },
 )
-async def update_booking(outlook_booking_id: str, user: VerifiedDep, request: PatchBookingRequest) -> Booking:
-    return await operations.update_booking(outlook_booking_id, user, request)
+async def update_booking(outlook_booking_id: str, auth: UserDep, request: PatchBookingRequest) -> Booking:
+    return await operations.update_booking(outlook_booking_id, auth.user, request)
 
 
 @router.delete(
@@ -241,5 +242,5 @@ async def update_booking(outlook_booking_id: str, user: VerifiedDep, request: Pa
         404: {"description": "Booking not found"},
     },
 )
-async def delete_booking(auth: UserOrAiAuthDep, outlook_booking_id: str) -> None:
+async def delete_booking(auth: UserOrAiDep, outlook_booking_id: str) -> None:
     await operations.cancel_booking(auth.user, outlook_booking_id, own_only=auth.caller is not None)

@@ -8,8 +8,8 @@ import respx
 from fastapi import FastAPI
 
 from src.accounts_runtime import AccountsDep, accounts_lifespan, request_accounts
+from src.auth import UserDep
 from src.common_config import AccountsSettings, ServiceSettingsBase
-from src.dependencies import INH_TOKEN_AUTH
 
 API_URL = "https://runtime-accounts.test/accounts/v0"
 
@@ -97,9 +97,9 @@ async def test_accounts_dependency_override_is_shared_by_auth_and_route(internal
     app.dependency_overrides[request_accounts] = override
 
     @app.get("/me")
-    async def me(user: INH_TOKEN_AUTH, accounts: AccountsDep):
+    async def me(auth: UserDep, accounts: AccountsDep):
         assert accounts is sdk
-        return user.uid
+        return auth.user.uid
 
     uid = "507f1f77bcf86cd799439011"
     token = make_internal_token("clubs", uid=uid)
