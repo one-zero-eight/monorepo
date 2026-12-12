@@ -535,7 +535,12 @@ class ExchangeBookingRepository:
                     continue
 
                 user_attendee = next(
-                    (attendee for attendee in booking.attendees if attendee.email == attendee_email), None
+                    (
+                        attendee
+                        for attendee in booking.attendees
+                        if attendee.email.casefold() == attendee_email.casefold()
+                    ),
+                    None,
                 )
 
                 if user_attendee is None or user_attendee.status == "Decline":

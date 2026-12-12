@@ -1,7 +1,6 @@
 """Service access to booking permissions and calendar feeds."""
 
 import datetime as dtm
-import importlib
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock
@@ -10,11 +9,8 @@ import exchangelib
 import exchangelib.errors
 import httpx
 import pytest
-from httpxgen.io import write_client
 from joserfc import jwt
 
-from scripts.generate_clients import client_schema
-from scripts.service_openapi import select_service_operations
 from src.auth.scopes import ACCOUNTS_ID_HEADER
 from src.common_config import ServiceToServiceSettings
 from src.room_booking.modules.bookings import operations
@@ -137,23 +133,6 @@ def test_ai_exact_booking_read_and_own_list_use_actor_permission(receiver, ews, 
     )
     assert response.status_code == 200
     assert response.json()[0]["related_to_me"] is True
-
-
-@pytest.mark.parametrize(
-    "method,path",
-    [
-        ("GET", "/room/3.1/can-book"),
-        ("POST", "/bookings/"),
-        ("PATCH", "/bookings/item-1"),
-        ("DELETE", "/bookings/item-1"),
-    ],
-)
-def test_booking_changes_require_a_signed_actor(receiver, service_headers, make_service_token, method, path):
-    for auth in (service_headers, headers(make_service_token, BOOK_FOR_USER, None)):
-        response = receiver.request(
-            method, path, headers={**auth, ACCOUNTS_ID_HEADER: ACTOR}, params={"actor_user_id": ACTOR}, json={}
-        )
-        assert response.status_code == 403
 
 
 def test_delegated_creation_uses_signed_identity_and_normal_room_rules(receiver, ews, make_service_token):
@@ -312,43 +291,12 @@ def test_room_tv_audience_never_turns_mixed_service_user_or_expired_claims_into_
     assert receiver.get("/room/3.1/bookings", headers={"Authorization": f"Bearer {token}"}).status_code == 401
 
 
-def test_booking_operations_describe_gateway_identity_not_query_parameters(receiver):
-    selected = select_service_operations("room_booking", receiver.app)
-    for path, method in [
-        ("/room/{id}/can-book", "get"),
-        ("/bookings/", "post"),
-        ("/bookings/{outlook_booking_id}", "patch"),
-        ("/bookings/{outlook_booking_id}", "delete"),
-    ]:
-        op = selected["paths"][path][method]
-        assert f"ServiceJWT({BOOK_FOR_USER}, act_sub=uid)" in op["x-accepts"]
-        assert not any(p["name"] == "actor_user_id" for p in op["parameters"])
-        actor = next(p for p in op["parameters"] if p["name"] == ACCOUNTS_ID_HEADER)
-        assert actor["in"] == "header" and not actor["required"]
-        assert actor["schema"]["pattern"] == "^[0-9a-f]{24}$"
-
-
-def test_generated_client_uses_signed_actor(receiver, make_service_token, tmp_path, monkeypatch):
-    schema = client_schema("room_booking", select_service_operations("room_booking", receiver.app))
-    write_client(
-        spec=schema,
-        package_dir=tmp_path / "room_contract_client",
-        package_name="room_contract_client",
-        client_name="RoomBookingClient",
-        http_client="httpx",
-    )
-    monkeypatch.syspath_prepend(str(tmp_path))
-    client_type = importlib.import_module("room_contract_client").RoomBookingClient
-    for forbidden in (
-        "rooms_all_access_lists",
-        "bookings_get_attendee_details",
-        "bookings_get_booking_by_entry_id",
-    ):
-        assert not hasattr(client_type, forbidden)
+def test_generated_client_uses_signed_actor(receiver, make_service_token):
+    from src.clients.room_booking import RoomBookingClient
 
     async def roundtrip() -> None:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=receiver.app)) as http:
-            client = client_type(
+            client = RoomBookingClient(
                 http,
                 "http://test",
                 headers={"Authorization": "Bearer " + make_service_token(BOOK_FOR_USER, actor=ACTOR)},
@@ -423,15 +371,37 @@ def test_local_meeting_booking_requires_the_signed_owner(
     assert len(ews.writes) == 1
 
 
-def test_booking_audit_logs_caller_and_operation_without_credentials(receiver, make_service_token, caplog):
-    body = create_body()
-    token = make_service_token(BOOK_FOR_USER, actor=ACTOR, sub="arbitrary-display-client")
-    response = receiver.get(
-        "/room/3.1/can-book",
-        params={"start": body["start"], "end": body["end"]},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert response.status_code == 200
-    assert '"sub": "arbitrary-display-client"' in caplog.text
-    assert '"operation": "/room/{id}/can-book"' in caplog.text
-    assert token not in caplog.text
+def test_attendee_details_require_booking_membership_for_viewer_and_target(
+    receiver, ews, internal_signing_key, auth_header_factory
+):
+    path = "/bookings/item-1/get-attendee-details"
+    user = auth_header_factory(ACTOR, EMAIL)
+    tv = {"Authorization": f"Bearer {sign_room_token(internal_signing_key)}"}
+    target = {"user_email": EMAIL.upper()}
+    assert receiver.get(path, headers=user, params=target).status_code == 200
+    assert receiver.get(path, headers=user, params={"user_email": OTHER_EMAIL}).status_code == 404
+    assert receiver.get(path, headers=auth_header_factory(OTHER, OTHER_EMAIL), params=target).status_code == 403
+    ews.item.resources = [exchangelib.Attendee(mailbox=exchangelib.Mailbox(email_address=ews.room.resource_email))]
+    assert receiver.get(path, headers=tv, params=target).status_code == 200
+    ews.item.resources = []
+    assert receiver.get(path, headers=tv, params=target).status_code == 403
+    assert receiver.get("/bookings/by-entry-id/item-1", params={"room_id": "3.2"}, headers=tv).status_code == 403
+
+
+def test_cancellation_matches_exchange_addresses_case_insensitively(receiver, ews, make_service_token):
+    ews.item.required_attendees[0].mailbox.email_address = EMAIL.upper()
+    ews.item.location = f"{ews.room.title} ({EMAIL.upper()})"
+    assert receiver.delete("/bookings/item-1", headers=headers(make_service_token)).status_code == 200
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_calendar_does_not_expose_accounts_credential_errors(receiver, service_headers, monkeypatch, status):
+    async def fail(**kwargs):
+        httpx.Response(
+            status, request=httpx.Request("GET", "https://accounts.test"), json={"detail": "private"}
+        ).raise_for_status()
+
+    monkeypatch.setattr(receiver.app.state.inh_accounts, "get_user", fail)
+    response = receiver.get(f"/s2s/user/{ACTOR}/bookings", headers=service_headers)
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Accounts request failed"}

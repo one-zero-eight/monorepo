@@ -90,7 +90,7 @@ async def create_booking(user: UserClaims, request: CreateBookingRequest) -> Boo
 
 
 def require_booking_participant(email: str, attendee_emails: Collection[str]) -> None:
-    if email not in attendee_emails:
+    if email.casefold() not in map(str.casefold, attendee_emails):
         raise HTTPException(403, "You are not the participant of the booking")
 
 
@@ -141,7 +141,9 @@ async def cancel_booking(user: UserClaims, outlook_booking_id: str, *, own_only:
 
     require_booking_participant(user.email, get_emails_to_attendees_index(booking).keys())
 
-    if own_only and (not isinstance(booking.location, str) or not booking.location.endswith(f" ({user.email})")):
+    if own_only and (
+        not isinstance(booking.location, str) or not booking.location.casefold().endswith(f" ({user.email.casefold()})")
+    ):
         raise HTTPException(403, "AI may only cancel bookings created by its actor")
     canceled = await exchange_booking_repository.cancel_booking(booking, email=user.email)
     if not canceled:
@@ -158,8 +160,8 @@ async def get_user_bookings(
 
     try:
         innohassle_user = await accounts.get_user(innohassle_id=user_id)
-    except httpx.HTTPStatusError as e:
-        raise HTTPException(e.response.status_code, e.response.json())
+    except httpx.HTTPError as error:
+        raise HTTPException(502, "Accounts request failed") from error
 
     if innohassle_user is None or innohassle_user.id != user_id:
         raise HTTPException(404, "User not found")

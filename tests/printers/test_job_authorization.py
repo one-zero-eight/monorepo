@@ -46,6 +46,10 @@ def test_print_job_owner_is_server_assigned_and_survives_repository_restart(
     restarted_repository = PrintingRepository()
     restarted_repository.server = cups_server
     monkeypatch.setattr(routes, "printing_repository", restarted_repository)
+    debug = "/print/debug/getJobAttributes"
+    assert printers_client.post(debug, params={"job_id": job_id}, headers=foreign_headers).status_code == 404
+    own = printers_client.post(debug, params={"job_id": job_id}, headers=owner_headers)
+    assert own.json()["job-billing"] == owner_id
     foreign_cancel = printers_client.post("/print/cancel", params={"job_id": job_id}, headers=foreign_headers)
     assert foreign_cancel.status_code == 404
     assert foreign_cancel.json()["detail"] == "No such job"

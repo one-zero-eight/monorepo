@@ -232,6 +232,15 @@ class PrintingRepository:
     def owns_job(self, innohassle_user_id: str, job_id: int) -> bool:
         return self.jobs.get(job_id) == innohassle_user_id
 
+    def get_job_attributes(self, innohassle_user_id: str, job_id: int) -> dict | None:
+        try:
+            attributes = self.server.getJobAttributes(job_id)
+        except cups.IPPError as error:
+            if error.args[0] == cups.IPP_NOT_FOUND:
+                return None
+            raise
+        return attributes if attributes.get("job-billing") == innohassle_user_id else None
+
     def get_job_status(self, job_id: int) -> JobAttributes:
         attributes = self.server.getJobAttributes(
             job_id,

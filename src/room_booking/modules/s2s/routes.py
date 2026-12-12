@@ -14,7 +14,7 @@ from src.room_booking.modules.bookings.schemas import Booking
 router = APIRouter(prefix="/s2s", tags=["Room Booking S2S"])
 
 
-@router.get("/user/{user_id}/bookings")
+@router.get("/user/{user_id}/bookings", responses={502: {"description": "Accounts request failed"}})
 async def get_user_bookings(
     accounts: AccountsDep,
     _: S2SDep,

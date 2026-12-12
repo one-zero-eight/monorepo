@@ -10,7 +10,6 @@ from pydantic import BaseModel, EmailStr
 
 from src.accounts_runtime import AccountsDep
 from src.auth import UserDep
-from src.logging_ import logger
 from src.room_booking.dependencies import (
     S2S,
     BookingEditorDep,
@@ -71,7 +70,7 @@ async def bookings(
     """
 
     result = await operations.list_bookings(room_id, room_ids, start, end, include_red)
-    return set_related_to_me(result, None if S2S.matches(auth.claims) else auth.user.email)
+    return set_related_to_me(result, None if auth.matched == S2S else auth.user.email)
 
 
 @router.get("/bookings/my")
@@ -116,7 +115,11 @@ class AttendeeDetails(BaseModel):
 
 @router.get(
     "/bookings/{outlook_booking_id:path}/get-attendee-details",
-    responses={400: {"description": "Invalid email"}, 404: {"description": "Booking not found OR details not found"}},
+    responses={
+        400: {"description": "Invalid email"},
+        403: {"description": "Not a participant"},
+        404: {"description": "Booking not found OR details not found"},
+    },
 )
 async def get_attendee_details(
     outlook_booking_id: str,
@@ -125,15 +128,17 @@ async def get_attendee_details(
     auth: UserOrTvDep,
 ) -> AttendeeDetails:
     room = tv_room(auth)
-    identification = room.resource_email if room else auth.user.email
-    logger.info(f"{identification=} trying to get attendee details for {user_email} in booking {outlook_booking_id}")
-    if not (user_email.endswith(("@innopolis.university", "@innopolis.ru"))):
-        logger.warning(
-            f"{identification=} trying to get attendee details for {user_email} in booking {outlook_booking_id} but email is not from Innopolis University"
-        )
+    if not user_email.endswith(("@innopolis.university", "@innopolis.ru")):
         raise HTTPException(400, "Invalid email")
+    booking = await exchange_booking_repository.get_booking(item_id=outlook_booking_id)
+    if booking is None:
+        raise HTTPException(404, "Booking not found")
+    attendees = get_emails_to_attendees_index(booking).keys()
+    operations.require_booking_participant(room.resource_email if room else auth.user.email, attendees)
+    if user_email.casefold() not in map(str.casefold, attendees):
+        raise HTTPException(404, "Attendee not found")
 
-    searched_user = await accounts.get_user(email=user_email)
+    searched_user = await accounts.get_user(email=user_email.casefold())
 
     if searched_user is None:
         raise HTTPException(404, "Details not found")
@@ -158,6 +163,8 @@ async def get_booking_by_entry_id(
     room_id: str,
 ) -> Booking:
     display = tv_room(auth)
+    if display is not None and display.id != room_id:
+        raise HTTPException(403, "TV can only access its own room")
     room = room_repository.get_by_id(room_id=room_id)
     if room is None:
         raise HTTPException(404, "Room not found")

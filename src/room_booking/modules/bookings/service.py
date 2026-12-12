@@ -148,6 +148,8 @@ def set_related_to_me(bookings: list[Booking] | Booking, user_email: str | None)
         return [set_related_to_me(booking, user_email) for booking in bookings]
     attendees = bookings.attendees
     related = (
-        None if attendees is None or user_email is None else any(attendee.email == user_email for attendee in attendees)
+        None
+        if attendees is None or user_email is None
+        else any(attendee.email.casefold() == user_email.casefold() for attendee in attendees)
     )
     return bookings.model_copy(update={"related_to_me": related})

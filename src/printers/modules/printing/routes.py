@@ -177,8 +177,10 @@ async def create_job(
 
 @router.post("/debug/getJobAttributes")
 async def get_job_attributes(
-    _: UserDep,
+    auth: UserDep,
     job_id: int,
 ) -> dict[str, Any]:
-    cups_server = printing_repository.server
-    return cups_server.getJobAttributes(job_id)
+    attributes = printing_repository.get_job_attributes(auth.user.uid, job_id)
+    if attributes is None:
+        raise HTTPException(404, "No such job")
+    return attributes
