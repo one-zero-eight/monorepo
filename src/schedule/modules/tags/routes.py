@@ -6,8 +6,8 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import BaseModel
 
 from src.auth import PublicDep
+from src.auth.openapi import UNAUTHORIZED
 from src.schedule.dependencies import ParserDep, TagRepoDep
-from src.schedule.exceptions import IncorrectCredentialsException
 from src.schedule.modules.tags.schemas import CreateTag, ViewTag
 
 router = APIRouter(prefix="/tags", tags=["Tags"], route_class=AutoDeriveResponsesAPIRoute)
@@ -35,7 +35,7 @@ async def list_tags(tag_repo: TagRepoDep, _: PublicDep) -> ListTagsResponse:
     "/batch-create-or-read",
     responses={
         200: {"description": "List of created or existing tags", "model": ListTagsResponse},
-        **IncorrectCredentialsException.responses,
+        401: UNAUTHORIZED,
     },
 )
 async def batch_create_tags(
@@ -54,7 +54,7 @@ async def batch_create_tags(
     "/by-alias",
     responses={
         200: {"description": "Tag deleted successfully"},
-        **IncorrectCredentialsException.responses,
+        401: UNAUTHORIZED,
     },
 )
 async def delete_tag(tag_alias: str, _: ParserDep, tag_repo: TagRepoDep) -> None:
@@ -69,7 +69,7 @@ async def delete_tag(tag_alias: str, _: ParserDep, tag_repo: TagRepoDep) -> None
     "/by-type",
     responses={
         200: {"description": "Tag deleted successfully"},
-        **IncorrectCredentialsException.responses,
+        401: UNAUTHORIZED,
     },
 )
 async def delete_tag_by_type(tag_type: str, _: ParserDep, tag_repo: TagRepoDep) -> None:

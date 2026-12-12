@@ -7,7 +7,6 @@ from fastapi import Depends, HTTPException, Query
 
 from src.accounts_runtime import AccountsDep
 from src.auth import Accept, Auth, ServiceJWT, TvClaims, TvJWT, UserClaims, UserJWT
-from src.auth.accept import IncorrectCredentialsException
 from src.auth.scopes import ACCOUNTS_ID_PATTERN
 from src.room_booking.config_schema import Room
 from src.room_booking.modules.rooms.repository import room_repository
@@ -48,7 +47,7 @@ def room_tv_or_user(auth: UserOrTvDep) -> BookingViewer:
         return BookingViewer(user=auth.user, room=None)
     room = room_repository.get_by_id(auth.claims.room_id)
     if room is None:
-        raise IncorrectCredentialsException()
+        raise HTTPException(401, "Unable to verify credentials")
     return BookingViewer(user=None, room=room)
 
 

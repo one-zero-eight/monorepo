@@ -3,14 +3,13 @@
 import datetime as dtm
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from sqlalchemy.exc import NoResultFound
 
 from src.common_datetime import moscow_today
 from src.music_room.dependencies import ActorDep, BotActorDep, UserRepoDep, check_lookup, require_role
-from src.music_room.exceptions import ForbiddenException
 from src.music_room.modules.users.schemas import FillUserProfile, SyncTelegramAliasRequest, UserStatus, ViewUser
 from src.music_room.modules.users.service import DOCX_MEDIA_TYPE, export_users
 
@@ -83,7 +82,7 @@ async def sync_telegram_alias(
     user_repo: UserRepoDep, data: SyncTelegramAliasRequest, verified: BotActorDep
 ) -> int | None:
     if data.telegram_id != verified.user.telegram_id:
-        raise ForbiddenException()
+        raise HTTPException(403, "Not enough permissions")
     return await user_repo.sync_telegram_alias(data.telegram_id, data.username)
 
 
@@ -133,10 +132,10 @@ async def set_is_using_music_room(
         or (email is not None and email != verification.user.email)
         or (alias is not None and (own is None or alias != own.alias))
     ):
-        raise ForbiddenException()
+        raise HTTPException(403, "Not enough permissions")
     user_id = await user_repo.get_user_id(telegram_id=telegram_id, email=email, alias=alias)
     if user_id != verification.user_id:
-        raise ForbiddenException()
+        raise HTTPException(403, "Not enough permissions")
     try:
         await user_repo.set_is_using_music_room(user_id=user_id, value=is_using_music_room)
         return JSONResponse(content={"status": "success"})

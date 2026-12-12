@@ -7,6 +7,9 @@ from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
 from src.auth.accept import Alternatives, NoToken, ServiceJWT, UserJWT
 from src.auth.scopes import ACCOUNTS_ID_HEADER, ACCOUNTS_ID_PATTERN, TELEGRAM_ID_HEADER
 
+UNAUTHORIZED = {"description": "Unable to verify credentials OR Credentials not provided"}
+FORBIDDEN = {"description": "Access denied, not enough permissions"}
+
 
 def route_auth(route: RouteContext) -> Alternatives | None:
     pending = [route.dependant]

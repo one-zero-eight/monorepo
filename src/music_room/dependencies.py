@@ -2,11 +2,10 @@ from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserDep, UserJWT
-from src.music_room.exceptions import ForbiddenException
 from src.music_room.modules.bookings.repository import SqlBookingRepository
 from src.music_room.modules.users.repository import SqlUserRepository
 from src.music_room.modules.users.schemas import UserStatus
@@ -53,7 +52,7 @@ class MusicActor:
     @property
     def user_id(self) -> int:
         if self.local_user_id is None:
-            raise ForbiddenException()
+            raise HTTPException(403, "Not enough permissions")
         return self.local_user_id
 
 
@@ -63,7 +62,7 @@ async def resolve_actor(auth: Auth, users: SqlUserRepository) -> MusicActor:
     email_id = await users.get_user_id(email=email)
     telegram_user_id = await users.get_user_id(telegram_id=telegram_id) if telegram_id is not None else None
     if email_id is not None and telegram_user_id is not None and email_id != telegram_user_id:
-        raise ForbiddenException()
+        raise HTTPException(403, "Not enough permissions")
     return MusicActor(
         auth.user,
         email_id if email_id is not None else telegram_user_id,
@@ -90,7 +89,7 @@ UserActorDep = Annotated[MusicActor, Depends(get_user_actor)]
 
 async def require_role(actor: MusicActor, users: SqlUserRepository, roles: frozenset[UserStatus]) -> None:
     if await users.get_status(actor.user_id) not in roles:
-        raise ForbiddenException()
+        raise HTTPException(403, "Not enough permissions")
 
 
 async def check_lookup(

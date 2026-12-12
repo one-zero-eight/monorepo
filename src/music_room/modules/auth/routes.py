@@ -1,10 +1,10 @@
 """Register the signed-in user using the Telegram account linked in Accounts."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
 from src.music_room.dependencies import BotActorDep, UserRepoDep
-from src.music_room.exceptions import ForbiddenException, UserDidNotConnectTelegram, UserExists
+from src.music_room.exceptions import UserDidNotConnectTelegram, UserExists
 from src.music_room.modules.users.schemas import CreateUser, UserStatus, ViewUser
 
 router = APIRouter(tags=["Auth"], route_class=AutoDeriveResponsesAPIRoute)
@@ -36,5 +36,5 @@ async def is_user_exists(
         or (email is not None and email != verification.user.email)
         or (telegram_id is not None and telegram_id != verification.user.telegram_id)
     ):
-        raise ForbiddenException()
+        raise HTTPException(403, "Not enough permissions")
     return await user_repo.get_user_id(email=email, telegram_id=telegram_id) is not None

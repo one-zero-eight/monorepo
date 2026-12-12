@@ -1,11 +1,10 @@
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserDep, UserJWT
-from src.schedule.exceptions import ForbiddenException, IncorrectCredentialsException
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
 from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from src.schedule.modules.tags.repository import SqlTagRepository
@@ -64,14 +63,14 @@ ParserDep = Annotated[Auth, Depends(Accept(Parser))]
 
 def require_parser_or_admin(auth: Annotated[Auth, Depends(Accept(Parser, User))]) -> Auth:
     if auth.caller is None and "innohassle_admin" not in auth.user.roles:
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
     return auth
 
 
 async def resolve_local_user(auth: Auth, users: SqlUserRepository) -> int:
     user_id = await users.fetch_user_id_or_create(auth.user)
     if user_id is None:
-        raise IncorrectCredentialsException()
+        raise HTTPException(401, "Unable to verify credentials")
     return user_id
 
 

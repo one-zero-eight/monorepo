@@ -3,6 +3,7 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 
+from src.auth.openapi import UNAUTHORIZED
 from src.schedule.dependencies import (
     AiCurrentUserIdDep,
     CurrentUserIdDep,
@@ -11,7 +12,7 @@ from src.schedule.dependencies import (
     UserOrAiDep,
     UserRepoDep,
 )
-from src.schedule.exceptions import EventGroupNotFoundException, IncorrectCredentialsException, ObjectNotFound
+from src.schedule.exceptions import EventGroupNotFoundException, ObjectNotFound
 from src.schedule.modules.predefined.repository import predefined_repository
 from src.schedule.modules.users.linked import LinkedCalendarCreate, LinkedCalendarUpdate, LinkedCalendarView
 from src.schedule.modules.users.schemas import TargetForExport, ViewUser, ViewUserScheduleKey
@@ -20,7 +21,7 @@ router = APIRouter(
     prefix="/users",
     tags=["Users"],
     responses={
-        **IncorrectCredentialsException.responses,
+        401: UNAUTHORIZED,
     },
     route_class=AutoDeriveResponsesAPIRoute,
 )

@@ -5,25 +5,6 @@ ACCOUNTS_ID_HEADER = "X-Innohassle-User-Id"
 TELEGRAM_ID_HEADER = "X-Telegram-User-Id"
 
 
-class Service(StrEnum):
-    SCHEDULE = "schedule"
-    SCHEDULE_ASSISTANT = "schedule-assistant"
-    ROOM_BOOKING = "room-booking"
-    EVENTS = "events"
-    CLUBS = "clubs"
-    MAPS = "maps"
-    MUSIC_ROOM = "music-room"
-    MUSIC_ROOM_BOT = "music-room-bot"
-    PRINTERS = "printers"
-    WHEN2MEET = "when2meet"
-
-
-class ServiceProfile(StrEnum):
-    S2S = "s2s"
-    BOT = "bot"
-    AI_TOOLS = "ai-tools"
-
-
 class ServiceScope(StrEnum):
     SCHEDULE_IMPORT = "schedule/import-schedule"
     SCHEDULE_AI_TOOLS = "schedule/ai-tools"

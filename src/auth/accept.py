@@ -1,7 +1,7 @@
 import json
 from dataclasses import dataclass
 from functools import cache
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -17,17 +17,6 @@ bearer_scheme = HTTPBearer(
     description="Gateway API key or local JWT from POST /accounts/v0/dev/internal-token",
 )
 BearerDep = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)]
-
-
-class IncorrectCredentialsException(HTTPException):
-    def __init__(self, no_credentials: bool = False):
-        super().__init__(
-            status_code=401,
-            detail="Credentials not provided" if no_credentials else "Unable to verify credentials",
-            headers={"WWW-Authenticate": "Bearer"} if no_credentials else None,
-        )
-
-    responses: ClassVar = {401: {"description": "Unable to verify credentials OR Credentials not provided"}}
 
 
 @dataclass(frozen=True)
@@ -149,7 +138,11 @@ class Alternatives:
         )
         if matched is None:
             if claims is None:
-                raise IncorrectCredentialsException(no_credentials=not headers)
+                raise HTTPException(
+                    401,
+                    "Unable to verify credentials" if headers else "Credentials not provided",
+                    headers=None if headers else {"WWW-Authenticate": "Bearer"},
+                )
             raise HTTPException(403, "Expected one of: " + ", ".join(map(str, self.options)))
         return Auth(claims) if claims else None
 

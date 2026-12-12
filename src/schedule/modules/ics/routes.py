@@ -11,6 +11,7 @@ from starlette.responses import FileResponse, Response, StreamingResponse
 
 from src.accounts_runtime import AccountsDep
 from src.auth import PublicDep
+from src.auth.openapi import FORBIDDEN
 from src.logging_ import logger
 from src.schedule.dependencies import (
     AiCurrentUserIdDep,
@@ -21,7 +22,7 @@ from src.schedule.dependencies import (
     UserRepoDep,
     resolve_local_user,
 )
-from src.schedule.exceptions import EventGroupNotFoundException, ForbiddenException, ObjectNotFound
+from src.schedule.exceptions import EventGroupNotFoundException, ObjectNotFound
 from src.schedule.modules.event_groups.schemas import CalendarExportType
 from src.schedule.modules.ics.utils import (
     generate_ics_from_url,
@@ -78,7 +79,7 @@ async def get_current_user_schedule(
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        **ForbiddenException.responses,
+        403: FORBIDDEN,
     },
     tags=["Users"],
 )
@@ -101,7 +102,7 @@ async def get_user_schedule(
 
     resource_path = f"/users/{user_id}/all.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
 
     ical_generator = await get_personal_event_groups_ics(user, event_groups, assistant)
 
@@ -144,7 +145,7 @@ async def get_music_room_current_user_schedule(user_id: CurrentUserIdDep, users:
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        **ForbiddenException.responses,
+        403: FORBIDDEN,
     },
     tags=["Users"],
 )
@@ -161,7 +162,7 @@ async def get_music_room_user_schedule(
 
     resource_path = f"/users/{user_id}/music-room.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
 
     ical_generator = await get_personal_music_room_ics(user)
 
@@ -201,7 +202,7 @@ async def get_sport_current_user_schedule(
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        **ForbiddenException.responses,
+        403: FORBIDDEN,
     },
     tags=["Users"],
 )
@@ -218,7 +219,7 @@ async def get_sport_user_schedule(
 
     resource_path = f"/users/{user_id}/sport.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
 
     ical_bytes = await get_personal_sport_ics(user, accounts)
     return Response(content=ical_bytes, media_type="text/calendar")
@@ -270,7 +271,7 @@ async def get_events_user_schedule(user_id: int, access_key: str, users: UserRep
 
     resource_path = f"/users/{user_id}/events.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
 
     ical_bytes = await get_personal_events_ics(user)
     return Response(content=ical_bytes, media_type="text/calendar")
@@ -284,7 +285,7 @@ async def get_events_user_schedule(user_id: int, access_key: str, users: UserRep
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        **ForbiddenException.responses,
+        403: FORBIDDEN,
     },
     tags=["Users"],
 )
@@ -313,7 +314,7 @@ async def get_moodle_user_schedule(user_id: CurrentUserIdDep, users: UserRepoDep
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        **ForbiddenException.responses,
+        403: FORBIDDEN,
     },
     tags=["Users"],
 )
@@ -328,7 +329,7 @@ async def get_moodle_current_user_schedule(user_id: int, access_key: str, users:
 
     resource_path = f"/users/{user_id}/moodle.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
 
     if user.moodle_userid is None or user.moodle_calendar_authtoken is None:
         raise HTTPException(status_code=404, detail="Moodle for user is not configured")
@@ -462,7 +463,7 @@ async def get_event_group_ics_by_alias(
     if auth is not None and auth.caller is not None:
         actor_id = await resolve_local_user(auth, users)
         if user_id != actor_id or export_type not in {CalendarExportType.GROUP, CalendarExportType.WEB}:
-            raise ForbiddenException()
+            raise HTTPException(403, "Access denied, not enough permissions")
         if export_type == CalendarExportType.WEB:
             user = await users.read(actor_id)
             if user is None or event_group_alias not in await selected_event_group_aliases(
@@ -542,7 +543,7 @@ async def get_current_user_room_bookings(user_id: CurrentUserIdDep, users: UserR
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        **ForbiddenException.responses,
+        403: FORBIDDEN,
     },
 )
 async def get_user_room_bookings(user_id: int, access_key: str, users: UserRepoDep, _: PublicDep) -> Response:
@@ -556,7 +557,7 @@ async def get_user_room_bookings(user_id: int, access_key: str, users: UserRepoD
 
     resource_path = f"/users/{user_id}/room-bookings.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
 
     ical_bytes = await get_personal_room_bookings(user)
     return Response(content=ical_bytes, media_type="text/calendar")

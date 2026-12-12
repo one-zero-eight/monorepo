@@ -8,6 +8,7 @@ and their transitively reachable components survive.
 import re
 from collections.abc import Iterator
 from copy import deepcopy
+from enum import StrEnum
 from typing import Any
 from urllib.parse import unquote
 
@@ -15,10 +16,28 @@ from src.auth.scopes import (
     ACCOUNTS_ID_HEADER,
     ACCOUNTS_ID_PATTERN,
     TELEGRAM_ID_HEADER,
-    Service,
-    ServiceProfile,
     ServiceScope,
 )
+
+
+class Service(StrEnum):
+    SCHEDULE = "schedule"
+    SCHEDULE_ASSISTANT = "schedule-assistant"
+    ROOM_BOOKING = "room-booking"
+    EVENTS = "events"
+    CLUBS = "clubs"
+    MAPS = "maps"
+    MUSIC_ROOM = "music-room"
+    MUSIC_ROOM_BOT = "music-room-bot"
+    PRINTERS = "printers"
+    WHEN2MEET = "when2meet"
+
+
+class ServiceProfile(StrEnum):
+    S2S = "s2s"
+    BOT = "bot"
+    AI_TOOLS = "ai-tools"
+
 
 HTTP_METHODS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
 # Named object maps are not themselves reference/schema objects. JSON payload

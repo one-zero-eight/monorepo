@@ -5,7 +5,7 @@ __all__ = ["router"]
 import datetime as dtm
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
 from src.common_datetime import moscow_today
@@ -19,7 +19,6 @@ from src.music_room.dependencies import (
 )
 from src.music_room.exceptions import (
     CollisionInBookings,
-    ForbiddenException,
     IncorrectOffset,
     NoSuchBooking,
     NotEnoughDailyHoursToBook,
@@ -76,7 +75,7 @@ async def delete_booking(
     if booking.user_id != verified.user_id and (
         verified.own_bookings_only or await user_repo.get_status(verified.user_id) != UserStatus.LORD
     ):
-        raise ForbiddenException()
+        raise HTTPException(403, "Not enough permissions")
 
     return await booking_repo.delete_booking(booking_id)
 
@@ -104,7 +103,7 @@ async def form_schedule(
         actor = await resolve_actor(auth, user_repo)
         # Historical renderer highlights by Telegram ID, not local database ID.
         if from_user_id is not None and from_user_id != actor.user.telegram_id:
-            raise ForbiddenException()
+            raise HTTPException(403, "Not enough permissions")
         from_user_id = actor.user.telegram_id
     image_bytes = await booking_repo.form_schedule(start_of_week, from_user_id)
     return Response(content=image_bytes, media_type="image/png")
