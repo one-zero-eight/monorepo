@@ -1,13 +1,11 @@
+from dataclasses import dataclass
 from typing import Annotated
 
-from beanie import PydanticObjectId
 from fastapi import Depends, HTTPException
 
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserDep, UserJWT
-from src.clubs.modules.clubs import clubs_repo
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, UserRole
-from src.logging_ import logger
 
 User = UserJWT()
 AiTools = ServiceJWT("clubs/ai-tools", act_sub="uid")
@@ -19,38 +17,36 @@ S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 S2SOrOwnerDep = Annotated[Auth, Depends(Accept(S2S, OwnerBoundS2S))]
 
 
-def catalog_viewer_id(auth: Auth | None) -> str | None:
+@dataclass(frozen=True)
+class ClubAccess:
+    user_id: str | None
+    is_admin: bool
+
+    def can_manage(self, club: Club) -> bool:
+        return self.is_admin or (self.user_id is not None and self.user_id == club.leader_innohassle_id)
+
+
+async def club_access(auth: Auth | None) -> ClubAccess:
     # Only a direct user session can preview changes as a leader or administrator.
-    return auth.user.uid if auth and not auth.via_ai else None
+    if auth is None or auth.via_ai:
+        return ClubAccess(None, False)
+    user = await users_repo.read_by_innohassle_id(auth.user.uid)
+    return ClubAccess(auth.user.uid, user is not None and user.role == UserRole.ADMIN)
 
 
 async def ensure_clubs_admin(auth: UserDep) -> Auth:
-    clubs_user = await users_repo.read_by_innohassle_id(auth.user.uid)
-    if not clubs_user or clubs_user.role != UserRole.ADMIN:
-        logger.warning(
-            f"User {auth.user.uid} ({auth.user.email}) is not an admin in clubs service, but tried to access admin-only endpoint"
-        )
-        raise HTTPException(status_code=403, detail="You are not an admin in clubs service")
+    if not (await club_access(auth)).is_admin:
+        raise HTTPException(403, "You are not an admin in clubs service")
     return auth
 
 
-async def ensure_club_leader_or_admin(id: PydanticObjectId, auth: UserDep) -> Club:
-    club = await clubs_repo.read(id)
-    if not club:
-        raise HTTPException(status_code=404, detail="Club not found")
-
-    clubs_user = await users_repo.read_by_innohassle_id(auth.user.uid)
-    if clubs_user and clubs_user.role == UserRole.ADMIN:
-        return club
-
-    if club.leader_innohassle_id == auth.user.uid:
-        return club
-
-    logger.warning(
-        f"User {auth.user.uid} ({auth.user.email}) is not a leader or admin for club {id}, but tried to upload description image"
-    )
-    raise HTTPException(status_code=403, detail="Only club leader or admin can upload description images")
+async def require_club_access(club: Club | None, auth: Auth, detail: str) -> tuple[Club, bool]:
+    if club is None:
+        raise HTTPException(404, "Club not found")
+    access = await club_access(auth)
+    if not access.can_manage(club):
+        raise HTTPException(403, detail)
+    return club, access.is_admin
 
 
 ClubsAdminDep = Annotated[Auth, Depends(ensure_clubs_admin)]
-ClubLeaderOrAdminDep = Annotated[Club, Depends(ensure_club_leader_or_admin)]
