@@ -1,6 +1,7 @@
 """Actual SDK/HTTP-client lifecycle; only the external Accounts boundary is simulated."""
 
 import asyncio
+import logging
 
 import httpx
 import pytest
@@ -9,15 +10,9 @@ from fastapi import FastAPI
 
 from src.accounts_runtime import AccountsDep, accounts_client, accounts_lifespan, request_accounts
 from src.auth import UserDep
-from src.common_config import AccountsSettings, Environment
-from src.config_root_schema import Settings
+from src.common_config import Environment
 
 API_URL = "https://runtime-accounts.test/accounts/v0"
-
-
-@pytest.fixture
-def runtime_settings():
-    return Settings(environment=Environment.TESTING)
 
 
 @pytest.fixture
@@ -36,9 +31,7 @@ def http_clients(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancelled", [False, True])
-async def test_failed_or_cancelled_key_loading_closes_http_and_never_registers(
-    runtime_settings, http_clients, cancelled
-):
+async def test_failed_or_cancelled_key_loading_closes_http_and_never_registers(http_clients, cancelled):
     app = FastAPI()
     # A cancelled request never completes RESPX's response/call record.
     with respx.mock(assert_all_mocked=True, assert_all_called=not cancelled) as boundary:
@@ -52,27 +45,42 @@ async def test_failed_or_cancelled_key_loading_closes_http_and_never_registers(
         else:
             route.respond(503)
         with pytest.raises(asyncio.CancelledError if cancelled else httpx.HTTPStatusError):
-            async with accounts_lifespan(app, "failed-runtime", AccountsSettings(api_url=API_URL), runtime_settings):
+            async with accounts_lifespan(
+                app, service_name="failed-runtime", environment=Environment.TESTING, api_url=API_URL
+            ):
                 pytest.fail("Lifespan started without verification keys")
     assert len(http_clients) == 1 and http_clients[0].is_closed
     assert not hasattr(app.state, "inh_accounts")
 
 
 @pytest.mark.asyncio
-async def test_lifespans_isolate_two_apps_of_the_same_service(runtime_settings, http_clients, internal_signing_key):
+async def test_lifespan_uses_default_accounts_url_and_explicit_credentials(mock_inh_accounts_http):
+    logger = logging.getLogger(__name__)
+    async with accounts_lifespan(
+        FastAPI(), service_name="clubs", environment=Environment.PRODUCTION, api_key="test-key", logger=logger
+    ) as client:
+        assert client.service_name == "clubs"
+        assert client.api_url == "https://api.innohassle.ru/accounts/v0"
+        assert client.api_key_value() == "test-key"
+        assert client.logger is logger
+        assert mock_inh_accounts_http.calls.last.request.url == f"{client.api_url}/.well-known/internal-jwks.json"
+
+
+@pytest.mark.asyncio
+async def test_lifespans_isolate_two_apps_of_the_same_service(http_clients, internal_signing_key):
     first, second = FastAPI(), FastAPI()
     with respx.mock(assert_all_mocked=True) as boundary:
         boundary.get(API_URL + "/.well-known/dev-jwks.json").respond(
             200, json={"keys": [internal_signing_key.as_dict(private=False)]}
         )
         async with accounts_lifespan(
-            first, "clubs", AccountsSettings(api_url=API_URL), runtime_settings
+            first, service_name="clubs", environment=Environment.TESTING, api_url=API_URL
         ) as first_client:
             assert first.state.inh_accounts is first_client
 
             async def fail_during_startup():
                 async with accounts_lifespan(
-                    second, "clubs", AccountsSettings(api_url=API_URL), runtime_settings
+                    second, service_name="clubs", environment=Environment.TESTING, api_url=API_URL
                 ) as second_client:
                     assert second.state.inh_accounts is second_client and second_client is not first_client
                     raise RuntimeError("later resource failed")
@@ -116,8 +124,12 @@ async def test_accounts_dependency_override_is_shared_by_auth_and_route(internal
 
 
 @pytest.mark.asyncio
-async def test_outgoing_bot_client_needs_no_verification_keys(runtime_settings):
+async def test_outgoing_bot_client_needs_no_verification_keys():
     with respx.mock(assert_all_mocked=True, assert_all_called=False):
-        async with accounts_client("printers-bot", AccountsSettings(api_url=API_URL), runtime_settings) as client:
+        async with accounts_client(
+            service_name="printers-bot", environment=Environment.TESTING, api_url=API_URL, api_key="test-key"
+        ) as client:
+            assert client.service_name == "printers-bot"
             assert client.api_url == API_URL
-            assert client.environment == runtime_settings.environment
+            assert client.environment == Environment.TESTING
+            assert client.api_key_value() == "test-key"

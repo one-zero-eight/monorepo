@@ -45,7 +45,18 @@ async def lifespan(app: FastAPI):
     from src.room_booking.modules.bookings.ews_traffic import capture_ews_traffic
     from src.room_booking.modules.bookings.exchange_repository import exchange_booking_repository
 
-    async with accounts_lifespan(app, "room-booking", settings.accounts, root_settings), AsyncExitStack() as stack:
+    async with (
+        accounts_lifespan(
+            app,
+            service_name="room-booking",
+            environment=root_settings.environment,
+            api_url=settings.accounts.api_url,
+            api_key=settings.accounts.api_key,
+            local_signing_key=root_settings.local_signing_key,
+            logger=logger,
+        ),
+        AsyncExitStack() as stack,
+    ):
         if settings.exchange.traffic_dir is not None:
             directory = stack.enter_context(capture_ews_traffic(Path(settings.exchange.traffic_dir), "room-booking"))
             logger.warning(f"EWS traffic capture is on: every Outlook request and response is saved to {directory}")

@@ -29,7 +29,15 @@ async def lifespan(app: FastAPI):
     from src.schedule_assistant.storage import clear_engine_cache, get_engine, get_session_factory
 
     async with (
-        accounts_lifespan(app, "schedule-assistant", settings.accounts, root_settings) as accounts,
+        accounts_lifespan(
+            app,
+            service_name="schedule-assistant",
+            environment=root_settings.environment,
+            api_url=settings.accounts.api_url,
+            api_key=settings.accounts.api_key,
+            local_signing_key=root_settings.local_signing_key,
+            logger=logger,
+        ) as accounts,
         optional_service_client(
             accounts,
             settings.room_booking_integration,

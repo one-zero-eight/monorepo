@@ -118,8 +118,8 @@ async def test_default_gateway_is_the_same_in_every_environment(environment):
     from src.accounts_runtime import accounts_client
     from src.auth.service_to_service import ServiceToServiceAuth
 
-    root = Settings(environment=environment)
-    async with accounts_client("events", common_config.AccountsSettings(), root) as accounts:
+    assert common_config.AccountsSettings().api_url == "https://api.innohassle.ru/accounts/v0"
+    async with accounts_client(service_name="events", environment=environment) as accounts:
         assert accounts.api_url == "https://api.innohassle.ru/accounts/v0"
         auth = ServiceToServiceAuth(accounts, common_config.ServiceToServiceSettings(), audience="music-room")
         assert auth.api_url == "https://api.innohassle.ru/music-room/v0"
@@ -131,10 +131,9 @@ async def test_disabled_local_target_is_not_initialized_in_production():
     from src.auth.service_to_service import optional_service_client
     from src.clients.events import EventsClient
 
-    root = Settings(environment=common_config.Environment.PRODUCTION)
     target = common_config.OptionalServiceToServiceSettings(enabled=False, api_url="http://127.0.0.1:8021")
     async with (
-        accounts_client("schedule", common_config.AccountsSettings(), root) as accounts,
+        accounts_client(service_name="schedule", environment=common_config.Environment.PRODUCTION) as accounts,
         optional_service_client(accounts, target, "events", EventsClient) as client,
     ):
         assert client is None

@@ -23,7 +23,15 @@ async def lifespan(app: FastAPI):
     from src.board_games.mongo import document_models
     from src.common_minio import setup_minio
 
-    async with accounts_lifespan(app, "board-games", settings.accounts, root_settings):
+    async with accounts_lifespan(
+        app,
+        service_name="board-games",
+        environment=root_settings.environment,
+        api_url=settings.accounts.api_url,
+        api_key=settings.accounts.api_key,
+        local_signing_key=root_settings.local_signing_key,
+        logger=logger,
+    ):
         beanie_store = await setup_beanie(settings.mongo.uri, "board_games", document_models)
         minio_store = setup_minio(settings.minio)
 

@@ -58,7 +58,15 @@ async def lifespan(app: FastAPI):
     from src.music_room_bot.api_client import MusicRoomApi
 
     async with (
-        accounts_lifespan(app, "music-room-bot", settings.accounts, root_settings) as accounts,
+        accounts_lifespan(
+            app,
+            service_name="music-room-bot",
+            environment=root_settings.environment,
+            api_url=settings.accounts.api_url,
+            api_key=settings.accounts.api_key,
+            local_signing_key=root_settings.local_signing_key,
+            logger=logger,
+        ) as accounts,
         service_client(accounts, settings.music_room_integration, "music-room", MusicRoomApi) as api_client,
     ):
         app.state.api_client = api_client

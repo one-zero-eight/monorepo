@@ -21,7 +21,15 @@ from src.timer.routes import router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with accounts_lifespan(app, "timer", settings.accounts, root_settings):
+    async with accounts_lifespan(
+        app,
+        service_name="timer",
+        environment=root_settings.environment,
+        api_url=settings.accounts.api_url,
+        api_key=settings.accounts.api_key,
+        local_signing_key=root_settings.local_signing_key,
+        logger=logger,
+    ):
         storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
         try:
             async with storage.engine.connect() as connection:

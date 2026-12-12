@@ -15,18 +15,18 @@ class Environment(StrEnum):
 
 
 DEFAULT_GATEWAY = "https://api.innohassle.ru"
+DEFAULT_ACCOUNTS_API_URL = f"{DEFAULT_GATEWAY}/accounts/v0"
 
 
-class ApiSettings(BaseSchema):
-    api_url: str | None = Field(default=None, min_length=1)
-    "Override the gateway URL, for example to run the target service locally."
-
-
-class AccountsSettings(ApiSettings):
+class AccountsSettings(BaseSchema):
+    api_url: str = Field(default=DEFAULT_ACCOUNTS_API_URL, min_length=1)
+    "Accounts endpoint for this process."
     api_key: SecretStr | None = None
 
 
-class ServiceToServiceSettings(ApiSettings):
+class ServiceToServiceSettings(BaseSchema):
+    api_url: str | None = Field(default=None, min_length=1)
+    "Override the gateway URL, for example to run the target service locally."
     local_token: SecretStr | None = None
     "Internal JWT for a local service in development"
 

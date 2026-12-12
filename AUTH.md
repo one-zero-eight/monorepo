@@ -16,16 +16,25 @@ from fastapi import FastAPI
 
 from src.accounts_runtime import accounts_lifespan
 from src.events.config import root_settings, settings
+from src.logging_ import logger
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with accounts_lifespan(app, "events", settings.accounts, root_settings):
+    async with accounts_lifespan(
+        app,
+        service_name="events",
+        environment=root_settings.environment,
+        api_url=settings.accounts.api_url,
+        api_key=settings.accounts.api_key,
+        local_signing_key=root_settings.local_signing_key,
+        logger=logger,
+    ):
         yield
 ```
 
 Inject `accounts: AccountsDep` from `src.accounts_runtime` for other-user lookups. A bot without an HTTP API
-uses `accounts_client("printers-bot", settings.accounts, root_settings)` instead. Pass clients to constructors.
+uses `accounts_client` with the same keyword arguments and no `app`, skipping verification key loading.
 
 Import `UserDep`, `AdminDep` or `PublicDep` from `src.auth`. `AdminDep` requires `innohassle_admin`.
 Use `PublicDep` only when a response depends on the viewer. Public resources and access-key URLs that ignore the viewer do not need `Accept`. Declare combinations in the service's `dependencies.py`:

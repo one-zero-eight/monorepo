@@ -21,14 +21,11 @@ $defs:
     additionalProperties: false
     properties:
       api_url:
-        anyOf:
-        - minLength: 1
-          type: string
-        - type: 'null'
-        default: null
-        description: Override the gateway URL, for example to run the target service
-          locally.
+        default: https://api.innohassle.ru/accounts/v0
+        description: Accounts endpoint for this process.
+        minLength: 1
         title: Api Url
+        type: string
       api_key:
         anyOf:
         - format: password

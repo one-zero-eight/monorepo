@@ -27,7 +27,15 @@ async def lifespan(app: FastAPI):
 
     integration = settings.room_booking_integration
     async with (
-        accounts_lifespan(app, "when2meet", settings.accounts, root_settings) as accounts,
+        accounts_lifespan(
+            app,
+            service_name="when2meet",
+            environment=root_settings.environment,
+            api_url=settings.accounts.api_url,
+            api_key=settings.accounts.api_key,
+            local_signing_key=root_settings.local_signing_key,
+            logger=logger,
+        ) as accounts,
         optional_service_client(accounts, integration, "room-booking", room_booking_clients) as client,
     ):
         beanie_store = await setup_beanie(settings.mongo.uri, settings.service_name, document_models)

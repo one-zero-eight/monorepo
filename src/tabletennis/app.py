@@ -23,7 +23,15 @@ async def lifespan(app: FastAPI):
     from src.common_beanie import setup_beanie
     from src.tabletennis.mongo import document_models
 
-    async with accounts_lifespan(app, "tabletennis", settings.accounts, root_settings):
+    async with accounts_lifespan(
+        app,
+        service_name="tabletennis",
+        environment=root_settings.environment,
+        api_url=settings.accounts.api_url,
+        api_key=settings.accounts.api_key,
+        local_signing_key=root_settings.local_signing_key,
+        logger=logger,
+    ):
         beanie_store = await setup_beanie(settings.mongo.uri, "tabletennis", document_models)
         app.state.beanie_store = beanie_store
 

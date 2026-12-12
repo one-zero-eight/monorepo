@@ -21,7 +21,15 @@ from .config import root_settings, settings
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    async with accounts_lifespan(app, "maps", settings.accounts, root_settings):
+    async with accounts_lifespan(
+        app,
+        service_name="maps",
+        environment=root_settings.environment,
+        api_url=settings.accounts.api_url,
+        api_key=settings.accounts.api_key,
+        local_signing_key=root_settings.local_signing_key,
+        logger=logger,
+    ):
         yield
 
 

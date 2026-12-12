@@ -28,7 +28,15 @@ async def lifespan(app: FastAPI):
     from src.events.mongo import document_models
 
     async with (
-        accounts_lifespan(app, "events", settings.accounts, root_settings) as accounts,
+        accounts_lifespan(
+            app,
+            service_name="events",
+            environment=root_settings.environment,
+            api_url=settings.accounts.api_url,
+            api_key=settings.accounts.api_key,
+            local_signing_key=root_settings.local_signing_key,
+            logger=logger,
+        ) as accounts,
         service_client(accounts, settings.clubs_integration, "clubs", ClubsClient) as clubs,
     ):
         beanie_store = await setup_beanie(settings.mongo.uri, "events", document_models)

@@ -22,6 +22,7 @@ from pydantic import BaseModel, SecretStr
 from src.auth.claims import Claims, UserClaims, parse_claims
 from src.auth.errors import VerificationKeysUnavailableError
 from src.auth.scopes import ADMIN_ROLE
+from src.common_config import DEFAULT_ACCOUNTS_API_URL
 
 _USER_CACHE_TTL_SECONDS = 300
 _USER_CACHE_MAXSIZE = 1024
@@ -104,7 +105,7 @@ class InNoHassleAccounts:
         *,
         service_name: str,
         environment: str,
-        api_url: str = "https://api.innohassle.ru/accounts/v0",
+        api_url: str = DEFAULT_ACCOUNTS_API_URL,
         api_key: str | SecretStr | None = None,
         local_signing_key: str | SecretStr | None = None,
         logger: logging.Logger | None = None,

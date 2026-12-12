@@ -40,7 +40,15 @@ def setup_predefined_data_from_file() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     async with (
-        accounts_lifespan(app, "schedule", settings.accounts, root_settings) as accounts,
+        accounts_lifespan(
+            app,
+            service_name="schedule",
+            environment=root_settings.environment,
+            api_url=settings.accounts.api_url,
+            api_key=settings.accounts.api_key,
+            local_signing_key=root_settings.local_signing_key,
+            logger=logger,
+        ) as accounts,
         optional_service_client(
             accounts, settings.events_integration, "events", partial(events.EventsClient, timeout=60)
         ) as events_api,

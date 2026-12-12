@@ -26,7 +26,15 @@ from src.printers.temp_files import temp_directory
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    async with accounts_lifespan(app, "printers", settings.accounts, root_settings):
+    async with accounts_lifespan(
+        app,
+        service_name="printers",
+        environment=root_settings.environment,
+        api_url=settings.accounts.api_url,
+        api_key=settings.accounts.api_key,
+        local_signing_key=root_settings.local_signing_key,
+        logger=logger,
+    ):
         beanie_store = await setup_beanie(settings.mongo.uri, "printers", document_models)
         app.state.beanie_store = beanie_store
         try:

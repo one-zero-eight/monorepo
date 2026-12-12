@@ -24,7 +24,15 @@ _OMNIDESK_TIMEOUT_S = 30.0
 @asynccontextmanager
 async def lifespan(app: FastAPI):
 
-    async with accounts_lifespan(app, "student-affairs", settings.accounts, root_settings):
+    async with accounts_lifespan(
+        app,
+        service_name="student-affairs",
+        environment=root_settings.environment,
+        api_url=settings.accounts.api_url,
+        api_key=settings.accounts.api_key,
+        local_signing_key=root_settings.local_signing_key,
+        logger=logger,
+    ):
         app.state.httpx_client = httpx.AsyncClient(timeout=_OMNIDESK_TIMEOUT_S)
         try:
             yield
