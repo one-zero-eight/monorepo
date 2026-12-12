@@ -5,11 +5,11 @@ from fastapi import APIRouter
 from fastapi.responses import Response as FastAPIResponse
 
 from src.schedule_assistant.dependencies import (
+    OwnerScheduleDep,
     ReadableScheduleConfigRepoDep,
     RunningScheduleConfigReposDep,
-    ServiceEmailAccessDep,
-    ServiceTokenDep,
-    VerifyTokenDep,
+    S2sAuthDep,
+    UserDep,
     VisibleScheduleConfigReposDep,
 )
 from src.schedule_assistant.modules.schedule import service
@@ -23,49 +23,44 @@ from src.schedule_assistant.modules.schedule.schemas import (
 from src.schedule_assistant.modules.schedule_config.schemas import CoursesConfig, StudentsGroups
 
 router = APIRouter(prefix="/terms/{term_id}/schedule", tags=["Schedule"])
-integration_router = APIRouter(prefix="/integration", tags=["Schedule Integration"])
+s2s_router = APIRouter(prefix="/s2s", tags=["Schedule Integration"])
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 ICS_MEDIA_TYPE = "text/calendar; charset=utf-8"
 
 
-def _user_email(user_and_token: VerifyTokenDep) -> str:
-    user, _token = user_and_token
-    return user.email
-
-
 @router.get("/my-groups")
-async def get_my_groups(
-    user_and_token: VerifyTokenDep, config_repo: ReadableScheduleConfigRepoDep
-) -> list[StudentsGroups]:
-    return service.get_my_groups(config_repo, _user_email(user_and_token))
+async def get_my_groups(user: UserDep, config_repo: ReadableScheduleConfigRepoDep) -> list[StudentsGroups]:
+    return service.get_my_groups(config_repo, user.email)
 
 
-@integration_router.get("/event-groups")
+@s2s_router.get("/event-groups")
 async def list_event_groups(
-    _: ServiceTokenDep, config_repos: VisibleScheduleConfigReposDep
+    _: S2sAuthDep, config_repos: VisibleScheduleConfigReposDep
 ) -> ListVirtualEventGroupsResponse:
     """Event groups of every visible term (preliminary or published), one per alias."""
     return ListVirtualEventGroupsResponse(event_groups=service.list_virtual_event_groups(config_repos))
 
 
-@integration_router.get("/users/{email}/predefined")
+@s2s_router.get("/users/{email}/predefined")
 async def get_predefined_aliases(
-    email: str, _: ServiceEmailAccessDep, config_repos: RunningScheduleConfigReposDep
+    email: str, auth: OwnerScheduleDep, config_repos: RunningScheduleConfigReposDep
 ) -> PredefinedAliasesResponse:
     """Aliases of `email` in visible terms that have not ended yet (running or upcoming)."""
+    auth.audit_target("schedule-assistant.predefined", {"email": email})
     return PredefinedAliasesResponse(event_groups=service.get_predefined_aliases(config_repos, email))
 
 
-@integration_router.get("/users/{email}/groups")
+@s2s_router.get("/users/{email}/groups")
 async def get_user_groups(
-    email: str, _: ServiceEmailAccessDep, config_repos: RunningScheduleConfigReposDep
+    email: str, auth: OwnerScheduleDep, config_repos: RunningScheduleConfigReposDep
 ) -> UserGroupsResponse:
     """
     Groups of `email` (case-insensitive) in visible terms that have not ended yet, sorted by code: student groups of
     every section whose membership list contains it, and groups the instructor with this email teaches. Membership
     lists are never returned.
     """
+    auth.audit_target("schedule-assistant.groups", {"email": email})
     return UserGroupsResponse(
         student_groups=_user_groups(service.get_my_groups(config_repo, email) for config_repo in config_repos),
         taught_groups=_user_groups(service.get_taught_groups(config_repo, email) for config_repo in config_repos),
@@ -78,27 +73,27 @@ def _user_groups(groups_by_term: Iterable[list[StudentsGroups]]) -> list[UserGro
     return [by_code[code] for code in sorted(by_code)]
 
 
-@integration_router.post(
+@s2s_router.post(
     "/event-groups/schedule.ics",
     response_class=FastAPIResponse,
     responses={200: {"content": {"text/calendar": {"schema": {"type": "string"}}}}},
 )
 async def get_event_groups_ics(
     request: BatchAliasesIcsRequest,
-    _: ServiceTokenDep,
+    _: S2sAuthDep,
     config_repos: VisibleScheduleConfigReposDep,
 ) -> FastAPIResponse:
     """Meetings of the requested aliases from every visible term."""
     return FastAPIResponse(content=service.get_aliases_ics(config_repos, request.aliases), media_type=ICS_MEDIA_TYPE)
 
 
-@integration_router.get(
+@s2s_router.get(
     "/event-groups/{alias}/schedule.ics",
     response_class=FastAPIResponse,
     responses={200: {"content": {"text/calendar": {"schema": {"type": "string"}}}}},
 )
 async def get_event_group_ics(
-    alias: str, _: ServiceTokenDep, config_repos: VisibleScheduleConfigReposDep
+    alias: str, _: S2sAuthDep, config_repos: VisibleScheduleConfigReposDep
 ) -> FastAPIResponse:
     """Meetings of the alias from every visible term."""
     return FastAPIResponse(content=service.get_group_ics(config_repos, alias), media_type=ICS_MEDIA_TYPE)

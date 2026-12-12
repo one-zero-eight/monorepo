@@ -240,19 +240,25 @@ def test_student_groups_require_valid_authentication(schedule_assistant_client) 
 
 @pytest.mark.asyncio
 async def test_student_groups_use_verified_email_not_query(
-    authenticated_client: AsyncClient, schedule_data_repo
+    fastapi_test_client: AsyncClient, schedule_data_repo, inh_accounts_key_set, auth_header_factory
 ) -> None:
     seed_timetable(schedule_data_repo)
-    response = await authenticated_client.get(f"{TERM}/me/student-groups", params={"email": "other@innopolis.ru"})
+    response = await fastapi_test_client.get(
+        f"{TERM}/me/student-groups",
+        params={"email": "other@innopolis.ru"},
+        headers=auth_header_factory("123", "test@test.com"),
+    )
     assert response.status_code == 200
     assert response.json() == ["G1", "G2"]
 
 
 @pytest.mark.asyncio
 async def test_student_groups_without_membership_are_empty(
-    authenticated_client: AsyncClient, schedule_data_repo
+    fastapi_test_client: AsyncClient, schedule_data_repo, inh_accounts_key_set, auth_header_factory
 ) -> None:
-    response = await authenticated_client.get(f"{TERM}/me/student-groups")
+    response = await fastapi_test_client.get(
+        f"{TERM}/me/student-groups", headers=auth_header_factory("123", "test@test.com")
+    )
     assert response.status_code == 200
     assert response.json() == []
 

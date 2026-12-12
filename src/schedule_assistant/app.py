@@ -12,8 +12,8 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
 from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, tune_fastapi
-from src.inh_accounts_sdk import inh_accounts
 from src.logging_ import logger
 from src.schedule_assistant import docs
 from src.schedule_assistant.config import settings
@@ -25,19 +25,19 @@ async def lifespan(app: FastAPI):
     from src.schedule_assistant.modules.bookings.jobs import resume_jobs, stop_background_jobs
     from src.schedule_assistant.storage import clear_engine_cache, get_engine, get_session_factory
 
-    await inh_accounts.update_key_set()
-    engine = get_engine()
-    app.state.engine = engine
-    app.state.sessionmaker = get_session_factory()
-    resume_jobs()
-    try:
-        yield
-    finally:
-        await stop_background_jobs()
-        await booking_client.aclose()
-        engine.dispose()
-        clear_engine_cache()
-        await inh_accounts.aclose()
+    async with accounts_lifespan(app, "schedule-assistant", settings):
+        engine = get_engine()
+        app.state.engine = engine
+        app.state.sessionmaker = get_session_factory()
+        try:
+            booking_client.api()
+            resume_jobs()
+            yield
+        finally:
+            await stop_background_jobs()
+            await booking_client.aclose()
+            engine.dispose()
+            clear_engine_cache()
 
 
 app = FastAPI(
@@ -131,7 +131,7 @@ popule_openapi_tags(app, parser_routes)
 app.include_router(public_timetable_routes.router)
 popule_openapi_tags(app, public_timetable_routes)
 app.include_router(schedule_routes.router)
-app.include_router(schedule_routes.integration_router)
+app.include_router(schedule_routes.s2s_router)
 popule_openapi_tags(app, schedule_routes)
 app.include_router(schedule_config_routes.router)
 popule_openapi_tags(app, schedule_config_routes)

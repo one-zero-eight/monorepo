@@ -24,7 +24,7 @@ async def start_book_job(
     moderator: ModeratorDep, request: BookJobRequest, config_repo: ScheduleConfigRepoDep
 ) -> BookingJob:
     """Book the selected slots in the background. Only one job runs at a time."""
-    return await service.start_book_job(config_repo, request, moderator[0].email)
+    return await service.start_book_job(config_repo, request, moderator.email)
 
 
 @term_router.post("/jobs/cancel")
@@ -32,7 +32,7 @@ async def start_cancel_job(
     moderator: ModeratorDep, request: CancelJobRequest, config_repo: ScheduleConfigRepoDep
 ) -> BookingJob:
     """Cancel extra Auto bookings (whole series) in the background. Only one job runs at a time."""
-    return await service.start_cancel_job(config_repo, request, moderator[0].email)
+    return await service.start_cancel_job(config_repo, request, moderator.email)
 
 
 @term_router.post("/jobs/update")
@@ -40,7 +40,7 @@ async def start_update_job(
     moderator: ModeratorDep, request: UpdateJobRequest, config_repo: ScheduleConfigRepoDep
 ) -> BookingJob:
     """Apply reviewed changes to existing Outlook meetings; never cancel or recreate their organizer bookings."""
-    return await service.start_update_job(config_repo, request, moderator[0].email)
+    return await service.start_update_job(config_repo, request, moderator.email)
 
 
 @router.get("/jobs/current")

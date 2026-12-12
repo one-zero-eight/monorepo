@@ -8,7 +8,7 @@ from src.schedule_assistant.dependencies import (
     ModeratorDep,
     ReadableScheduleConfigRepoDep,
     ScheduleConfigRepoDep,
-    VerifyTokenDep,
+    UserDep,
     is_moderator_email,
 )
 from src.schedule_assistant.modules.schedule_config.instructor_meetings import count_meetings_by_instructor
@@ -65,9 +65,8 @@ def _set_revision_etag(response: Response, revision: int) -> None:
     response.headers["ETag"] = f'"{revision}"'
 
 
-def _assembled_for_user(config_repo: ScheduleConfigRepository, user_and_token: VerifyTokenDep) -> ScheduleConfig:
+def _assembled_for_user(config_repo: ScheduleConfigRepository, user: UserDep) -> ScheduleConfig:
     config = config_repo.get_assembled()
-    user, _token = user_and_token
     if is_moderator_email(user.email):
         return config
     filtered = filter_scheduled_instructors(InstructorConfig(instructors=config.instructors), config.courses)
@@ -76,10 +75,10 @@ def _assembled_for_user(config_repo: ScheduleConfigRepository, user_and_token: V
 
 @router.get("/")
 async def get_schedule_config(
-    config_repo: ReadableScheduleConfigRepoDep, response: Response, user_and_token: VerifyTokenDep
+    config_repo: ReadableScheduleConfigRepoDep, response: Response, user: UserDep
 ) -> ScheduleConfig:
     _set_revision_etag(response, config_repo.get_revision())
-    return _assembled_for_user(config_repo, user_and_token)
+    return _assembled_for_user(config_repo, user)
 
 
 @router.put("/")
