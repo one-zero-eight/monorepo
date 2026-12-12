@@ -106,7 +106,7 @@ def test_hide_rejects_group_outside_favorites_and_predefined(
 
 
 def test_set_moodle(schedule_client: TestClient, user_headers: dict[str, str]):
-    schedule_client.get("/users/me", headers=user_headers)
+    assert schedule_client.get("/users/me", headers=user_headers).json()["has_moodle_token"] is False
     set_response = schedule_client.post(
         "/users/me/set-moodle",
         params={"moodle_userid": 42, "moodle_calendar_authtoken": "secret-token"},
@@ -117,7 +117,8 @@ def test_set_moodle(schedule_client: TestClient, user_headers: dict[str, str]):
     me_response = schedule_client.get("/users/me", headers=user_headers)
     body = me_response.json()
     assert body["moodle_userid"] == 42
-    assert body["moodle_calendar_authtoken"] == "secret-token"
+    assert body["has_moodle_token"] is True
+    assert "moodle_calendar_authtoken" not in body
 
 
 def test_hide_ai_calendar(schedule_client: TestClient, user_headers: dict[str, str]):

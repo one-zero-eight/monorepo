@@ -433,3 +433,71 @@ def test_unknown_event_group_returns_404_when_assistant_does_not_have_it(
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Event group not found"
+
+
+def test_linked_feed_key_is_bound_to_owner_and_alias(schedule_client, user_headers, auth_header_factory, monkeypatch):
+    from src.schedule.modules.ics import routes
+
+    calls = []
+
+    async def calendar(url):
+        calls.append(url)
+        yield EVENT_ICS.encode()
+
+    monkeypatch.setattr(routes, "generate_ics_from_url", calendar)
+    user_id = schedule_client.get("/users/me", headers=user_headers).json()["id"]
+    path = f"/users/{user_id}/linked/one.ics"
+    for alias in ("one", "two"):
+        response = schedule_client.post(
+            "/users/me/linked",
+            json={"alias": alias, "name": alias, "url": f"https://calendar.test/{alias}"},
+            headers=user_headers,
+        )
+        assert response.status_code == 200
+
+    def key_for(headers):
+        response = schedule_client.post(
+            "/users/me/get-schedule-access-key", params={"resource_path": path}, headers=headers
+        )
+        return response.json()["access_key"]["access_key"]
+
+    other = auth_header_factory("507f1f77bcf86cd799439012", "other@innopolis.university")
+    key = key_for(user_headers)
+    assert schedule_client.get(path).status_code == 422
+    assert schedule_client.get(path, params={"access_key": key_for(other)}).status_code == 403
+    assert schedule_client.get(path.replace("one.ics", "two.ics"), params={"access_key": key}).status_code == 403
+    assert not calls
+    assert (
+        schedule_client.get(path, params={"access_key": key}, headers={"Authorization": "Bearer expired"}).content
+        == EVENT_ICS.encode()
+    )
+    assert calls == ["https://calendar.test/one"]
+
+
+def test_moodle_token_stays_server_side_for_both_feeds(schedule_client, user_headers, monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+
+    from src.schedule.modules.ics import utils
+
+    async def calendar(url):
+        query = parse_qs(urlparse(url).query)
+        assert query["userid"] == ["42"]
+        assert query["authtoken"] == ["test+token"]
+        yield b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
+
+    monkeypatch.setattr(utils, "generate_ics_from_url", calendar)
+    assert schedule_client.get("/users/me/moodle.ics", headers=user_headers).status_code == 404
+    result = schedule_client.post(
+        "/users/me/set-moodle",
+        headers=user_headers,
+        params={"moodle_userid": 42, "moodle_calendar_authtoken": "test+token"},
+    )
+    assert result.status_code == 200
+    me = schedule_client.get("/users/me", headers=user_headers).json()
+    path = f"/users/{me['id']}/moodle.ics"
+    key = schedule_client.post(
+        "/users/me/get-schedule-access-key", params={"resource_path": path}, headers=user_headers
+    ).json()["access_key"]["access_key"]
+    own = schedule_client.get("/users/me/moodle.ics", headers=user_headers)
+    assert own.status_code == 200 and "test+token" not in own.text
+    assert schedule_client.get(path, params={"access_key": key}).content == own.content

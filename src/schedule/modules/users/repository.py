@@ -293,6 +293,13 @@ class SqlUserRepository:
         )
         await session.execute(q)
 
+    async def get_moodle_credentials(self, user_id: int) -> tuple[int, str] | None:
+        query = select(User.moodle_userid, User.moodle_calendar_authtoken).where(User.id == user_id)
+        row = (await self.session.execute(query)).one_or_none()
+        if row is None or row.moodle_userid is None or row.moodle_calendar_authtoken is None:
+            return None
+        return row.moodle_userid, row.moodle_calendar_authtoken
+
     async def set_user_moodle_data(self, user_id: int, moodle_userid: int, moodle_calendar_authtoken: str) -> None:
         session = self.session
         q = (

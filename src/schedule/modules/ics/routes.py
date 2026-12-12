@@ -16,6 +16,7 @@ from src.schedule.dependencies import (
     EventGroupRepoDep,
     EventsDep,
     LocalUserDep,
+    LocalUserIdDep,
     LocalUserOrAiDep,
     MusicRoomDep,
     RoomBookingDep,
@@ -36,6 +37,7 @@ from src.schedule.modules.ics.utils import (
     get_personal_sport_ics,
 )
 from src.schedule.modules.users.linked import LinkedCalendarView
+from src.schedule.modules.users.repository import SqlUserRepository
 from src.schedule.utils import locate_ics_by_path
 
 router = APIRouter(prefix="", tags=["ICS"], route_class=AutoDeriveResponsesAPIRoute)
@@ -268,17 +270,8 @@ async def get_events_user_schedule(user_id: int, access_key: str, users: UserRep
     },
     tags=["Users"],
 )
-async def get_moodle_user_schedule(user: LocalUserDep) -> Response:
-    """
-    Get schedule in ICS format for the current user
-    """
-
-    if user.moodle_userid is None or user.moodle_calendar_authtoken is None:
-        raise HTTPException(status_code=404, detail="Moodle for user is not configured")
-
-    ical_bytes = await get_moodle_ics(user)
-
-    return Response(content=ical_bytes, media_type="text/calendar")
+async def get_moodle_user_schedule(user_id: LocalUserIdDep, users: UserRepoDep) -> Response:
+    return await _moodle_calendar(user_id, users)
 
 
 @router.get(
@@ -297,20 +290,17 @@ async def get_moodle_current_user_schedule(user_id: int, access_key: str, users:
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/moodle.ics` resource
     """
 
-    user = await users.read(user_id)
-    if user is None:
-        raise ObjectNotFound()
-
     resource_path = f"/users/{user_id}/moodle.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
         raise HTTPException(403, "Access denied, not enough permissions")
+    return await _moodle_calendar(user_id, users)
 
-    if user.moodle_userid is None or user.moodle_calendar_authtoken is None:
-        raise HTTPException(status_code=404, detail="Moodle for user is not configured")
 
-    ical_bytes = await get_moodle_ics(user)
-
-    return Response(content=ical_bytes, media_type="text/calendar")
+async def _moodle_calendar(user_id: int, users: SqlUserRepository) -> Response:
+    credentials = await users.get_moodle_credentials(user_id)
+    if credentials is None:
+        raise HTTPException(404, "Moodle for user is not configured")
+    return Response(content=await get_moodle_ics(*credentials), media_type="text/calendar")
 
 
 @router.get(
@@ -345,10 +335,11 @@ async def check_calendar_url(_: UserDep, calendar_url: HttpUrl) -> Response:
     },
     tags=["Users"],
 )
-async def get_user_linked_schedule(user_id: int, linked_alias: str, users: UserRepoDep) -> Response:
-    """
-    Get schedule in ICS format for the user
-    """
+async def get_user_linked_schedule(user_id: int, linked_alias: str, access_key: str, users: UserRepoDep) -> Response:
+    """Export a linked calendar using a key scoped to this user and calendar alias."""
+    resource_path = f"/users/{user_id}/linked/{linked_alias}.ics"
+    if not await users.check_user_schedule_key(user_id, access_key, resource_path):
+        raise HTTPException(403, "Access denied, not enough permissions")
 
     user = await users.read(user_id)
 

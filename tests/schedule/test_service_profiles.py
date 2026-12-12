@@ -93,7 +93,9 @@ def test_ai_reads_the_same_profile_and_predefined_groups_as_the_user(
     assert me.json()["innohassle_id"] == ACTOR_ID
     assert me.json()["favorite_event_groups"] == ["favorite"]
     assert me.json() == schedule_client.get("/users/me", headers=actor_headers).json()
-    assert me.json()["moodle_calendar_authtoken"] == "test-moodle-key"
+    assert "moodle_calendar_authtoken" not in me.json()
+    assert "test-moodle-key" not in me.text
+    assert me.json()["has_moodle_token"] is True
     assert me.json()["linked_calendars"]["private"]["url"] == "https://calendar.test/?key=test-only"
     for headers in (ai_headers, actor_headers):
         assert schedule_client.get("/users/me/predefined", headers=headers).json() == {

@@ -92,7 +92,6 @@ LocalUserIdDep = Annotated[int, Depends(get_local_user_id)]
 
 
 async def get_local_user(user_id: LocalUserIdDep, users: UserRepoDep) -> ViewUser:
-    """:raises HTTPException: 409 Schedule profile conflicts with another Accounts identity"""
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()

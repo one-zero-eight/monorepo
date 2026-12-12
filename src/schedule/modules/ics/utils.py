@@ -113,10 +113,9 @@ async def generate_ics_from_url(
             logger.info(f"Response: {response.status_code}, {response.headers}")
             response.raise_for_status()
         except httpx.HTTPStatusError as e:
-            # reraise as HTTPException
             raise HTTPException(
                 status_code=400,
-                detail=f"Error fetching calendar from {url}, {e.response.status_code}: {e.response.text}",
+                detail=f"Error fetching calendar: upstream returned {e.response.status_code}",
             ) from e
 
         _size = response.headers.get("Content-Length")
@@ -429,7 +428,7 @@ def fix_moodle_events(calendar: icalendar.Calendar) -> icalendar.Calendar:
     return fixed_calendar
 
 
-async def get_moodle_ics(user: ViewUser) -> bytes:
+async def get_moodle_ics(moodle_userid: int, token: str) -> bytes:
     """
     Get schedule in ICS format for the user from user link to moodle calendar;
     """
@@ -440,13 +439,10 @@ async def get_moodle_ics(user: ViewUser) -> bytes:
         calendar = icalendar.Calendar.from_ical(content)
         return calendar
 
-    token = user.moodle_calendar_authtoken
-    if token is None:
-        raise HTTPException(status_code=404, detail="Moodle calendar token is not configured")
     encoded_token = quote(token)
     user_moodle_calendar_url = (
         f"https://moodle.innopolis.university/calendar/export_execute.php?"
-        f"userid={user.moodle_userid}&authtoken={encoded_token}&preset_what=all&preset_time=custom"
+        f"userid={moodle_userid}&authtoken={encoded_token}&preset_what=all&preset_time=custom"
     )
     moodle_calendar = await read_moodle_schedule(user_moodle_calendar_url)
     calendar = fix_moodle_events(moodle_calendar)
