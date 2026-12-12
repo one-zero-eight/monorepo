@@ -254,7 +254,7 @@ def load_root_settings() -> Settings:
             db_url=SecretStr(
                 f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/{music_room_test_database_name()}"
             ),
-            music_room_bot_integration=ServiceToServiceSettings(
+            music_room_bot_integration=OptionalServiceToServiceSettings(
                 api_url="https://music-room-bot.test", local_token=local_s2s_token("music-room-bot")
             ),
         ),

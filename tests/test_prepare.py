@@ -93,3 +93,14 @@ def test_key_instructions_skip_disabled_integrations(monkeypatch, capsys):
     assert "room-booking/s2s" not in output and "music-room/s2s" not in output
     assert "events/s2s" in output and "schedule-assistant/s2s" in output
     assert "accounts/read-users" in output and "accounts/issue-sport-token" in output
+
+
+def test_example_requests_keys_only_for_enabled_integrations(monkeypatch, capsys):
+    monkeypatch.setattr(prepare, "SETTINGS_FILE", prepare.SETTINGS_TEMPLATE)
+    prepare.print_accounts_key_requirements()
+    output = capsys.readouterr().out
+    assert "schedule_service.accounts.api_key" not in output
+    assert "schedule_assistant_service.accounts.api_key" not in output
+    assert "music_room_service.accounts.api_key" not in output
+    assert "accounts/issue-sport-token" not in output
+    assert "clubs/s2s" in output and "music-room/bot" in output and "printers/bot" in output

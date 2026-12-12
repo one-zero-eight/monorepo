@@ -204,9 +204,12 @@ our [contribution guide](https://github.com/one-zero-eight/.github/blob/main/CON
 
 ### Local authentication
 
-Start with `environment: development` in `settings.yaml`. To use a local service in Swagger,
-call `POST /dev/internal-token?aud=clubs` in [Accounts Swagger](https://api.innohassle.ru/accounts/v0/docs)
-while signed in. Paste the returned JWT into **Authorize** in the local Clubs Swagger. No API key is needed.
+The example uses local Accounts at `http://127.0.0.1:8002` and disables optional integrations.
+To use official Accounts, omit `accounts.api_url` for the process you are running.
+
+For example, to test local Clubs with official Accounts, sign in and call
+`POST /dev/internal-token?aud=clubs` in [Accounts Swagger](https://api.innohassle.ru/accounts/v0/docs).
+Paste the returned JWT into **Authorize** in the local Clubs Swagger. No API key is needed.
 
 ```yaml
 environment: development

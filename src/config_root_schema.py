@@ -1,5 +1,4 @@
 import os
-from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -81,15 +80,10 @@ class Settings(BaseSchema):
             yaml.dump(schema, f, sort_keys=False)
 
 
-@lru_cache(maxsize=1)
-def _load_root_settings_cached(path: Path) -> Settings:
-    return Settings.from_yaml(path)
-
-
 def load_root_settings(path: Path | None = None) -> Settings:
     if path is None:
         path = Path(os.getenv("SETTINGS_PATH", "settings.yaml"))
-    return _load_root_settings_cached(path.expanduser().resolve())
+    return Settings.from_yaml(path.expanduser().resolve())
 
 
 def require_not_none[T](value: T | None, message: str = "Expected non-None value") -> T:

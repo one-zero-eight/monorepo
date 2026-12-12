@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, FastAPI, Request
 
-from src.common_config import AccountsSettings
+from src.common_config import DEFAULT_GATEWAY, AccountsSettings
 from src.logging_ import logger
 
 if TYPE_CHECKING:
@@ -30,7 +30,7 @@ async def accounts_client(
     client = InNoHassleAccounts(
         service_name=service,
         environment=root.environment,
-        api_url=accounts.resolve_api_url("accounts", root.environment),
+        api_url=accounts.api_url or f"{DEFAULT_GATEWAY}/accounts/v0",
         api_key=accounts.api_key,
         local_signing_key=root.local_signing_key,
         logger=logger,

@@ -671,7 +671,7 @@ $defs:
         type: string
         writeOnly: true
       music_room_bot_integration:
-        $ref: '#/$defs/ServiceToServiceSettings'
+        $ref: '#/$defs/OptionalServiceToServiceSettings'
     title: MusicRoomServiceSettings
     type: object
   OmnideskSettings:
@@ -1012,7 +1012,7 @@ $defs:
         type: string
         writeOnly: true
       room_booking_integration:
-        $ref: '#/$defs/ServiceToServiceSettings'
+        $ref: '#/$defs/OptionalServiceToServiceSettings'
         description: Room Booking API integration settings
     title: ScheduleAssistantSettings
     type: object
@@ -1095,6 +1095,10 @@ $defs:
     additionalProperties: false
     description: Innopolis Sport integration settings.
     properties:
+      enabled:
+        default: true
+        title: Enabled
+        type: boolean
       api_url:
         default: https://sport.innopolis.university/api/v3
         description: URL of the Sport v3 API

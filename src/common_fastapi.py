@@ -5,6 +5,7 @@ __all__ = [
     "generate_unique_operation_id",
     "popule_openapi_tags",
     "register_client_errors",
+    "require_integration",
     "tune_fastapi",
 ]
 
@@ -97,6 +98,12 @@ def tune_fastapi(
     )
 
 
+def require_integration[T](client: T | None, name: str) -> T:
+    if client is None:
+        raise HTTPException(503, f"{name} integration is disabled")
+    return client
+
+
 def register_client_errors(app: FastAPI, error_type: type[Exception], service: str) -> None:
     """Map unhandled upstream failures to 502 without exposing response bodies."""
 
@@ -104,7 +111,7 @@ def register_client_errors(app: FastAPI, error_type: type[Exception], service: s
     async def upstream_error(request: Request, error: Exception):
         status_code = getattr(error, "status_code", None)
         detail = f"{service} request failed"
-        if status_code is not None:
+        if status_code is not None and not 200 <= status_code < 300:
             detail += f" with status {status_code}"
         request.app.state.logger.warning(detail)
         return await http_exception_handler(request, HTTPException(502, detail))

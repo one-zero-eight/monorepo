@@ -6,9 +6,11 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserJWT
+from src.auth.scopes import ADMIN_ROLE
 from src.clients.events import EventsClient
 from src.clients.music_room import MusicRoomClient
 from src.clients.room_booking import RoomBookingClient
+from src.common_fastapi import require_integration
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
 from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from src.schedule.modules.tags.repository import SqlTagRepository
@@ -39,25 +41,19 @@ ScheduleAssistantDep = Annotated[ScheduleAssistantClient, Depends(get_schedule_a
 
 
 async def get_events(request: Request) -> EventsClient:
-    if request.app.state.events is None:
-        raise HTTPException(404, "Events are not configured")
-    return request.app.state.events
+    return require_integration(request.app.state.events, "Events")
 
 
 async def get_music_room(request: Request) -> MusicRoomClient:
-    if request.app.state.music_room is None:
-        raise HTTPException(404, "Music room is not configured")
-    return request.app.state.music_room
+    return require_integration(request.app.state.music_room, "Music Room")
 
 
 async def get_room_booking(request: Request) -> RoomBookingClient:
-    if request.app.state.room_booking is None:
-        raise HTTPException(404, "Room booking service is not configured")
-    return request.app.state.room_booking
+    return require_integration(request.app.state.room_booking, "Room Booking")
 
 
 async def get_sport_http(request: Request) -> httpx.AsyncClient:
-    return request.app.state.sport_http
+    return require_integration(request.app.state.sport_http, "Sport")
 
 
 EventsDep = Annotated[EventsClient, Depends(get_events)]
@@ -93,7 +89,7 @@ ParserDep = Annotated[Auth, Depends(Accept(Parser))]
 
 
 def require_parser_or_admin(auth: Annotated[Auth, Depends(Accept(Parser, User))]) -> Auth:
-    if auth.caller is None and "innohassle_admin" not in auth.user.roles:
+    if auth.caller is None and ADMIN_ROLE not in auth.user.roles:
         raise HTTPException(403, "Access denied, not enough permissions")
     return auth
 

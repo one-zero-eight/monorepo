@@ -112,43 +112,59 @@ def test_settings_save_schema(tmp_path):
     assert "properties" in saved
 
 
-@pytest.mark.parametrize(
-    "environment,gateway",
-    [
-        ("production", "http://gateway:8080"),
-        ("development", "https://api.innohassle.ru"),
-    ],
-)
-def test_api_urls_follow_the_environment_without_mutating_config(environment, gateway):
-    root = Settings.model_validate(
-        {"environment": environment, "events_service": {}, "schedule_service": {"events_integration": {}}}
-    )
-    events = root.events_service
-    schedule = root.schedule_service
-    assert events is not None and schedule is not None
-    assert events.accounts.resolve_api_url("accounts", root.environment) == f"{gateway}/accounts/v0"
-    assert events.clubs_integration.resolve_api_url("clubs", root.environment) == f"{gateway}/clubs/v0"
-    assert schedule.events_integration.resolve_api_url("events", root.environment) == f"{gateway}/events/v0"
-    assert schedule.music_room_integration.enabled
-    assert schedule.music_room_integration.resolve_api_url("music-room", root.environment) == f"{gateway}/music-room/v0"
-    assert events.clubs_integration.api_url is None
+@pytest.mark.parametrize("environment", list(common_config.Environment))
+@pytest.mark.asyncio
+async def test_default_gateway_is_the_same_in_every_environment(environment):
+    from src.accounts_runtime import accounts_client
+    from src.auth.service_to_service import ServiceToServiceAuth
+
+    root = Settings(environment=environment)
+    async with accounts_client("events", common_config.AccountsSettings(), root) as accounts:
+        assert accounts.api_url == "https://api.innohassle.ru/accounts/v0"
+        auth = ServiceToServiceAuth(accounts, common_config.ServiceToServiceSettings(), audience="music-room")
+        assert auth.api_url == "https://api.innohassle.ru/music-room/v0"
+        target = common_config.ServiceToServiceSettings(api_url="http://gateway:8080/clubs/v0")
+        assert ServiceToServiceAuth(accounts, target, audience="clubs").api_url == target.api_url
 
 
-def test_example_separates_service_credentials_from_integration_urls():
+@pytest.mark.asyncio
+async def test_disabled_local_target_is_not_initialized_in_production():
+    from src.accounts_runtime import accounts_client
+    from src.auth.service_to_service import optional_service_client
+    from src.clients.events import EventsClient
+
+    root = Settings(environment=common_config.Environment.PRODUCTION)
+    target = common_config.OptionalServiceToServiceSettings(enabled=False, api_url="http://127.0.0.1:8021")
+    async with (
+        accounts_client("schedule", common_config.AccountsSettings(), root) as accounts,
+        optional_service_client(accounts, target, "events", EventsClient) as client,
+    ):
+        assert client is None
+
+
+def test_example_uses_local_urls_and_disables_optional_integrations():
     path = Path(__file__).parents[1] / "settings.example.yaml"
     root = Settings.from_yaml(path)
-    assert root.events_service is not None and root.clubs_service is not None
-    assert root.when2meet_service is not None and not root.when2meet_service.room_booking_integration.enabled
-    assert root.schedule_service is not None
-    assert root.schedule_service.schedule_assistant_integration.enabled
-    assert not root.schedule_service.events_integration.enabled
-    clubs = root.events_service.clubs_integration
-    assert clubs.resolve_api_url("clubs", root.environment) == "http://127.0.0.1:8014"
+    assert root.events_service is not None
+    assert root.events_service.clubs_integration.api_url == "http://127.0.0.1:8014"
     assert root.events_service.accounts.api_key is None
-    raw = yaml.safe_load(path.read_text())
-    for name, service in raw.items():
+    assert root.when2meet_service is not None and not root.when2meet_service.room_booking_integration.enabled
+    assert root.schedule_assistant_service is not None
+    assert not root.schedule_assistant_service.room_booking_integration.enabled
+    assert root.music_room_service is not None and not root.music_room_service.music_room_bot_integration.enabled
+    assert root.schedule_service is not None
+    schedule = root.schedule_service
+    assert not schedule.schedule_assistant_integration.enabled
+    assert not schedule.sport_integration.enabled
+    assert not schedule.events_integration.enabled
+    assert not schedule.room_booking_integration.enabled
+    assert not schedule.music_room_integration.enabled
+    for name, service in yaml.safe_load(path.read_text()).items():
         if name.endswith("_service"):
-            assert "accounts" in service
+            assert service["accounts"]["api_url"] == "http://127.0.0.1:8002"
+            for key, integration in service.items():
+                if key.endswith("_integration"):
+                    assert integration["api_url"].startswith("http://127.0.0.1")
 
 
 @pytest.mark.parametrize(

@@ -1,11 +1,11 @@
 from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 
 import httpx
 
 from src.auth.claims import ServiceClaims, UserClaims
 from src.auth.scopes import ACCOUNTS_ID_HEADER, TELEGRAM_ID_HEADER
-from src.common_config import ServiceToServiceSettings
+from src.common_config import DEFAULT_GATEWAY, OptionalServiceToServiceSettings, ServiceToServiceSettings
 from src.inh_accounts_sdk import OFFICIAL_ACCOUNTS_HOSTS, InNoHassleAccounts
 
 
@@ -16,7 +16,7 @@ class ServiceToServiceAuth(httpx.Auth):
         self.accounts = accounts
         self.target = target
         self.audience = audience
-        self.api_url = target.resolve_api_url(audience, accounts.environment)
+        self.api_url = target.api_url or f"{DEFAULT_GATEWAY}/{audience}/v0"
         self.origin = httpx.URL(self.api_url)
         self.uses_gateway = self.origin.host in OFFICIAL_ACCOUNTS_HOSTS or self.origin.host == "gateway"
         if accounts.environment == "production" and not self.uses_gateway:
@@ -63,3 +63,14 @@ async def service_client[T](
     auth = ServiceToServiceAuth(accounts, integration, audience=audience)
     async with httpx.AsyncClient(auth=auth, transport=transport) as http:
         yield factory(http, auth.api_url)
+
+
+def optional_service_client[T](
+    accounts: InNoHassleAccounts,
+    integration: OptionalServiceToServiceSettings,
+    audience: str,
+    factory: Callable[[httpx.AsyncClient, str], T],
+) -> AbstractAsyncContextManager[T | None]:
+    if not integration.enabled:
+        return nullcontext()
+    return service_client(accounts, integration, audience, factory)

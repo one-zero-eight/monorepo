@@ -11,7 +11,6 @@ from starlette.responses import FileResponse, Response, StreamingResponse
 
 from src.accounts_runtime import AccountsDep
 from src.auth import PublicDep, UserDep
-from src.auth.openapi import FORBIDDEN
 from src.logging_ import logger
 from src.schedule.dependencies import (
     EventGroupRepoDep,
@@ -81,7 +80,6 @@ async def get_current_user_schedule(
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        403: FORBIDDEN,
     },
     tags=["Users"],
 )
@@ -150,7 +148,6 @@ async def get_music_room_current_user_schedule(
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        403: FORBIDDEN,
     },
     tags=["Users"],
 )
@@ -208,7 +205,6 @@ async def get_sport_current_user_schedule(
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        403: FORBIDDEN,
     },
     tags=["Users"],
 )
@@ -294,7 +290,6 @@ async def get_events_user_schedule(
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        403: FORBIDDEN,
     },
     tags=["Users"],
 )
@@ -324,7 +319,6 @@ async def get_moodle_user_schedule(auth: UserDep, users: UserRepoDep) -> Respons
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        403: FORBIDDEN,
     },
     tags=["Users"],
 )
@@ -409,7 +403,7 @@ async def get_user_linked_schedule(user_id: int, linked_alias: str, users: UserR
             "description": "ICS file with schedule of the music room",
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
-        404: {"description": "Music room is not configured"},
+        503: {"description": "Music Room integration is disabled"},
     },
     response_class=Response,
 )
@@ -430,7 +424,7 @@ async def get_music_room_schedule(_: PublicDep, *, music_room: MusicRoomDep) -> 
             "description": "ICS file with all events",
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
-        404: {"description": "Events are not configured"},
+        503: {"description": "Events integration is disabled"},
     },
 )
 async def get_events_schedule(_: PublicDep, only_published: bool = True, *, events: EventsDep) -> Response:
@@ -540,7 +534,6 @@ async def get_current_user_room_bookings(
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        403: FORBIDDEN,
     },
 )
 async def get_user_room_bookings(

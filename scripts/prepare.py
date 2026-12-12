@@ -141,11 +141,12 @@ def print_accounts_key_requirements() -> None:
             continue
         enabled_scopes = []
         for scope in scopes:
-            audience = scope.partition("/")[0].replace("-", "_")
-            integration = configured.get(f"{audience}_integration", {})
+            target = "sport" if scope == "accounts/issue-sport-token" else scope.partition("/")[0].replace("-", "_")
+            integration = configured.get(f"{target}_integration", {})
             if integration.get("enabled", True):
                 enabled_scopes.append(scope)
-        print(f"Configure {service}.accounts.api_key; outgoing scopes: {', '.join(enabled_scopes)}")
+        if enabled_scopes:
+            print(f"Configure {service}.accounts.api_key; outgoing scopes: {', '.join(enabled_scopes)}")
     print("Development: POST /api-keys/me in Accounts Swagger, using your own session (up to one month).")
     print("Production: an administrator issues a separate POST /api-keys key per service; never share credentials.")
 

@@ -5,10 +5,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
 
 from src.auth.accept import Alternatives, NoToken, ServiceJWT, UserJWT
-from src.auth.scopes import ACCOUNTS_ID_HEADER, ACCOUNTS_ID_PATTERN, TELEGRAM_ID_HEADER
-
-UNAUTHORIZED = {"description": "Unable to verify credentials OR Credentials not provided"}
-FORBIDDEN = {"description": "Access denied, not enough permissions"}
+from src.auth.scopes import ACCOUNTS_ID_HEADER, ACCOUNTS_ID_PATTERN, TELEGRAM_ID_HEADER, ServiceProfile, profile
 
 
 def route_auth(route: RouteContext) -> Alternatives | None:
@@ -49,9 +46,9 @@ def apply_service_openapi(
             continue
         services = [o for o in policy.options if isinstance(o, ServiceJWT)]
         headers = []
-        if any(o.act_sub == "uid" and not o.scope.endswith("/s2s") for o in services):
+        if any(o.act_sub == "uid" and profile(o.scope) != ServiceProfile.S2S for o in services):
             headers.append((ACCOUNTS_ID_HEADER, {"type": "string", "pattern": f"^{ACCOUNTS_ID_PATTERN}$"}))
-        if any(o.scope.endswith("/bot") for o in services):
+        if any(profile(o.scope) == ServiceProfile.BOT for o in services):
             headers.append((TELEGRAM_ID_HEADER, {"type": "integer", "minimum": 1, "maximum": 2**63 - 1}))
         for method in route.methods or ():
             operation = schema["paths"][route.path_format][method.lower()]

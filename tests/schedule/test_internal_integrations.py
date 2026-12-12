@@ -77,8 +77,8 @@ def test_room_booking_calendar_uses_current_contract(
 def test_room_booking_not_configured(schedule_client: TestClient, user_headers: dict[str, str], monkeypatch):
     monkeypatch.setattr(schedule_client.app.state, "room_booking", None)
     response = schedule_client.get("/users/me/room-bookings.ics", headers=user_headers)
-    assert response.status_code == 404
-    assert response.json()["detail"] == "Room booking service is not configured"
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Room Booking integration is disabled"
 
 
 def test_events_rejects_unpublished_export(schedule_client: TestClient):
@@ -122,3 +122,10 @@ def test_events_and_assistant_use_separate_endpoints(schedule_client: TestClient
             )
             assert events.calls[index].request.headers["authorization"] == "Bearer local-test-token"
             assert assistant.calls[index].request.headers["authorization"] == "Bearer local-test-token"
+
+
+def test_disabled_assistant_leaves_local_groups_available(schedule_client):
+    assert schedule_client.get("/event-groups/").status_code == 200
+    response = schedule_client.get("/external.ics", params={"user_id": 1, "export_type": "group"})
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Schedule Assistant integration is disabled"

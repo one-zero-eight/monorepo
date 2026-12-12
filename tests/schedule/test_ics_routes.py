@@ -61,8 +61,8 @@ def test_personal_all_ics_with_favorites(
 def test_events_ics_not_configured(schedule_client: TestClient, path: str, monkeypatch):
     monkeypatch.setattr(schedule_client.app.state, "events", None)
     response = schedule_client.get(path)
-    assert response.status_code == 404
-    assert response.json()["detail"] == "Events are not configured"
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Events integration is disabled"
 
 
 @pytest.mark.parametrize("path", ["/events.ics", "/workshops.ics"])
@@ -154,8 +154,8 @@ def test_events_ics_aliases_in_openapi(schedule_client: TestClient):
 def test_music_room_ics_not_configured(schedule_client: TestClient, monkeypatch):
     monkeypatch.setattr(schedule_client.app.state, "music_room", None)
     response = schedule_client.get("/music-room.ics")
-    assert response.status_code == 404
-    assert response.json()["detail"] == "Music room is not configured"
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Music Room integration is disabled"
 
 
 def test_music_room_ics_proxies_api(schedule_client: TestClient):

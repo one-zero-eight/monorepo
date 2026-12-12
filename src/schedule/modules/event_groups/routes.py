@@ -9,7 +9,6 @@ from sqlalchemy.exc import IntegrityError
 from starlette.responses import JSONResponse
 
 from src.auth import PublicDep
-from src.auth.openapi import FORBIDDEN, UNAUTHORIZED
 from src.schedule.dependencies import EventGroupRepoDep, ParserDep, PublicOrAiOrParserDep, ScheduleAssistantDep
 from src.schedule.exceptions import (
     EventGroupNotFoundException,
@@ -31,7 +30,6 @@ router = APIRouter(prefix="/event-groups", tags=["Event Groups"], route_class=Au
     responses={
         201: {"description": "Event group created successfully", "model": ViewEventGroup},
         409: {"description": "Integrity error, unique constraint violation. Return existing event group"},
-        401: UNAUTHORIZED,
     },
     status_code=201,
 )
@@ -48,7 +46,6 @@ async def create_event_group(event_group: CreateEventGroup, _: ParserDep, event_
     "/batch-create-or-read",
     responses={
         201: {"description": "List of created or existing event groups", "model": ListEventGroupsResponse},
-        401: UNAUTHORIZED,
     },
     status_code=201,
 )
@@ -66,8 +63,6 @@ async def batch_create_event_groups(
     responses={
         200: {"description": "Event group updated successfully", "model": ViewEventGroup},
         **EventGroupNotFoundException.responses,
-        403: FORBIDDEN,
-        401: UNAUTHORIZED,
     },
 )
 async def update_event_group(
@@ -221,7 +216,6 @@ async def list_event_groups(
         # 304: {"description": ".ics file already exists and content is the same"},
         **EventGroupWithMissingPath.responses,
         **EventGroupNotFoundException.responses,
-        401: UNAUTHORIZED,
     },
     status_code=201,
     tags=["ICS"],

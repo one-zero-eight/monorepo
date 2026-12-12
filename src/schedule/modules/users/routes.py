@@ -4,7 +4,6 @@ from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 
 from src.auth import UserDep
-from src.auth.openapi import UNAUTHORIZED
 from src.schedule.dependencies import (
     EventGroupRepoDep,
     ScheduleAssistantDep,
@@ -20,9 +19,6 @@ from src.schedule.modules.users.schemas import TargetForExport, ViewUser, ViewUs
 router = APIRouter(
     prefix="/users",
     tags=["Users"],
-    responses={
-        401: UNAUTHORIZED,
-    },
     route_class=AutoDeriveResponsesAPIRoute,
 )
 

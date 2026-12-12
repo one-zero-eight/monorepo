@@ -69,11 +69,10 @@ class MyServiceSettings(ServiceSettingsBase):
 ### `src/my_service/config.py`
 
 ```python
-from src.config_root_schema import load_root_settings, require_not_none
+from src.config import root_settings
+from src.config_root_schema import require_not_none
 from src.my_service.config_schema import MyServiceSettings
 
-root_settings = load_root_settings()
-environment = root_settings.environment
 settings: MyServiceSettings = require_not_none(
     root_settings.my_service_service,
     "My service settings are not configured, please check your settings file",

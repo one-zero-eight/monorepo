@@ -14,7 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
 from src.accounts_runtime import accounts_lifespan
-from src.auth.service_to_service import service_client
+from src.auth.service_to_service import optional_service_client
 from src.clients.room_booking import ClientError, RoomBookingClient
 from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, register_client_errors, tune_fastapi
 from src.logging_ import logger
@@ -30,7 +30,7 @@ async def lifespan(app: FastAPI):
 
     async with (
         accounts_lifespan(app, "schedule-assistant", settings.accounts, root_settings) as accounts,
-        service_client(
+        optional_service_client(
             accounts,
             settings.room_booking_integration,
             "room-booking",
@@ -44,8 +44,9 @@ async def lifespan(app: FastAPI):
         app.state.engine = engine
         app.state.sessionmaker = get_session_factory()
         app.state.booking_client = BookingClient(client)
-        stack.push_async_callback(stop_background_jobs)
-        resume_jobs(app.state.booking_client)
+        if client is not None:
+            stack.push_async_callback(stop_background_jobs)
+            resume_jobs(app.state.booking_client)
         yield
 
 

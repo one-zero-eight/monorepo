@@ -194,5 +194,14 @@ async def test_sport_requires_linked_account(caller_accounts, schedule_client):
     assert error.value.status_code == 404
 
 
+def test_disabled_sport_calendar_does_not_request_a_token(schedule_client, user_headers, monkeypatch):
+    monkeypatch.setattr(schedule_client.app.state, "sport_http", None)
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        response = schedule_client.get("/users/me/sport.ics", headers=user_headers)
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Sport integration is disabled"
+    assert not mock.calls
+
+
 def test_sport_defaults_to_v3():
     assert SportSettings().api_url == "https://sport.innopolis.university/api/v3"

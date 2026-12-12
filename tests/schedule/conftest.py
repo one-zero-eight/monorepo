@@ -84,10 +84,21 @@ def schedule_portal(schedule_client: TestClient):
 
 
 @pytest.fixture
-def schedule_assistant(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> ScheduleAssistantClient:
-    assistant = schedule_client.app.state.schedule_assistant
-    monkeypatch.setattr(assistant, "enabled", True)
-    return assistant
+def schedule_assistant(
+    schedule_client: TestClient, schedule_portal, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[ScheduleAssistantClient]:
+    from src.auth.service_to_service import service_client
+    from src.clients.schedule_assistant import ScheduleAssistantClient as GeneratedClient
+    from src.schedule.config import settings
+
+    state = schedule_client.app.state
+    client = service_client(
+        state.inh_accounts, settings.schedule_assistant_integration, "schedule-assistant", GeneratedClient
+    )
+    with schedule_portal.wrap_async_context_manager(client) as api:
+        assistant = ScheduleAssistantClient(api)
+        monkeypatch.setattr(state, "schedule_assistant", assistant)
+        yield assistant
 
 
 @pytest.fixture(scope="session")

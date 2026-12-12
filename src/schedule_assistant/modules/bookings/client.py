@@ -18,6 +18,7 @@ from src.clients.room_booking import (
     BmpUpdateRequest,
     RoomBookingClient,
 )
+from src.common_fastapi import require_integration
 from src.schedule_assistant.schema_base import ScheduleAssistantSchema
 
 MSK = ZoneInfo("Europe/Moscow")
@@ -140,8 +141,12 @@ def auto_booking_dtos(booking: BmpBooking) -> list[BookingDTO]:
 
 
 class BookingClient:
-    def __init__(self, api: RoomBookingClient) -> None:
-        self.api = api
+    def __init__(self, api: RoomBookingClient | None) -> None:
+        self._api = api
+
+    @property
+    def api(self) -> RoomBookingClient:
+        return require_integration(self._api, "Room Booking")
 
     async def get_all_bookings(
         self, start: dtm.datetime, end: dtm.datetime, *, room_ids: list[str] | None = None

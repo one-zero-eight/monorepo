@@ -1,4 +1,7 @@
+from unittest.mock import Mock
+
 import pytest
+from fastapi import FastAPI, HTTPException
 from httpx import AsyncClient
 
 
@@ -36,3 +39,22 @@ async def test_booking_review_requires_term(
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
     response = await authenticated_client.get("/terms/missing/bookings/review")
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_disabled_room_booking_does_not_resume_jobs(monkeypatch, tmp_path):
+    from pydantic import SecretStr
+
+    from src.schedule_assistant import app
+    from src.schedule_assistant.modules.bookings import jobs
+
+    resume = Mock()
+    monkeypatch.setattr(app.settings, "db_url", SecretStr(f"sqlite:///{tmp_path}/assistant.db"))
+    monkeypatch.setattr(app.settings.room_booking_integration, "enabled", False)
+    monkeypatch.setattr(jobs, "resume_jobs", resume)
+    api = FastAPI()
+    async with app.lifespan(api):
+        with pytest.raises(HTTPException) as error:
+            await api.state.booking_client.get_rooms()
+        assert error.value.status_code == 503
+    resume.assert_not_called()

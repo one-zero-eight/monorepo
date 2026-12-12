@@ -53,6 +53,8 @@ S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 - Share a route when callers need the same result: `Accept(User, Bot, S2S)`. The path is not a permission.
   Reserve `/s2s/` for distinct service behavior. `act_sub="all"` has no user. For owner-bound S2S, check
   `auth.require_owner(target_uid)` or filter results to the owner. Never authorize by the caller's `sub`.
+  Only Clubs ownership and Schedule Assistant personal groups accept owner-bound `DevS2S`: these
+  operations can check a single target against the signed UID or university email.
 - After changing `Accept`, review `x-accepts` in OpenAPI and update [the route table](tests/auth_routes.txt).
   Run `uv run -m pytest tests/test_auth_routes.py` and `uv run -m scripts.generate_clients`.
 
@@ -70,9 +72,13 @@ events_service:
     api_url: http://127.0.0.1:8014
 ```
 
-Name outgoing connections `*_integration`. Schedule and When2Meet use the default URLs unless overridden.
-To turn off an optional integration, set `enabled: false` inside it. The default URLs are
-`https://api.innohassle.ru/<aud>/v0` in development and `http://gateway:8080/<aud>/v0` in production.
+In every environment, Accounts and internal integrations default to `https://api.innohassle.ru/<aud>/v0`.
+Sport uses `https://sport.innopolis.university/api/v3`. An explicit `api_url` overrides the default.
+The example uses local URLs and disables optional integrations. Set `enabled: true` to use one.
+Omitting the block entirely leaves the integration enabled at its default URL.
+Events requires Clubs for permissions and host details. The Music Room and Printers bots require their own APIs.
+Music Room can run without bot reminders; Schedule Assistant can run without booking jobs or Outlook checks.
+
 [ServiceToServiceAuth](src/auth/service_to_service.py) sends the process key only to a gateway. For local services
 it uses the integration's `local_token` or obtains a one-day JWT cached privately in `~/.cache/innohassle/`.
 

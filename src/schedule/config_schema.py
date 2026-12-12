@@ -9,6 +9,7 @@ from src.common_pydantic import BaseSchema
 class SportSettings(BaseSchema):
     """Innopolis Sport integration settings."""
 
+    enabled: bool = True
     api_url: str = "https://sport.innopolis.university/api/v3"
     "URL of the Sport v3 API"
 
