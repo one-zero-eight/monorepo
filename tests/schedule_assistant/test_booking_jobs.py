@@ -81,6 +81,15 @@ async def slot_id(client: AsyncClient) -> str:
 
 
 @pytest.mark.asyncio
+async def test_review_hides_room_booking_errors(authenticated_client, bookings_repo, mock_booking_client):
+    _seed(bookings_repo, courses=_occurrence_courses())
+    mock_booking_client.get_rooms.side_effect = ApiError(403, "private upstream details")
+    response = await authenticated_client.get(f"{TERM}/bookings/review")
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Room Booking request failed with status 403"}
+
+
+@pytest.mark.asyncio
 async def test_book_job_ends_when_outlook_has_the_bookings(
     authenticated_client: AsyncClient,
     bookings_repo: ScheduleConfigRepository,

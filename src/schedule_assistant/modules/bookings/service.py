@@ -2,10 +2,9 @@ import datetime as dtm
 import uuid
 from collections.abc import Iterable
 
-import httpx
-from fastapi import HTTPException, status
+from fastapi import HTTPException
 
-from src.clients.room_booking import ApiError, ResponseValidationError, TransportError
+from src.clients.room_booking import ApiError
 from src.schedule_assistant.modules.bookings import jobs
 from src.schedule_assistant.modules.bookings.client import BookingClient, booking_as_dict
 from src.schedule_assistant.modules.bookings.match import (
@@ -36,8 +35,6 @@ from src.schedule_assistant.modules.schedule_config.schemas import TermConfig
 from src.schedule_assistant.modules.schedule_config.semester_windows import union_semester_window
 from src.schedule_assistant.utcnow import utcnow
 
-ROOM_BOOKING_ERRORS = (httpx.HTTPError, ApiError, TransportError, ResponseValidationError)
-
 
 def _require_term(config: ScheduleConfigRepository) -> TermConfig:
     term = config.get_term()
@@ -67,27 +64,22 @@ def _mark_outside_window(index: ReviewIndex) -> None:
 
 async def _load_review_index(config: ScheduleConfigRepository, *, booking_client: BookingClient) -> ReviewIndex:
     term = _require_term(config)
-    try:
-        rooms = await booking_client.get_rooms()
-        known_room_ids = {room.id for room in config.get_rooms().rooms} | {room.id for room in rooms}
-        slots = build_bookable_slots(config.get_courses(), config.get_sections(), term, known_room_ids)
-        emails_by_instructor = {
-            instructor.id: instructor.email.strip()
-            for instructor in config.get_instructors().instructors
-            if instructor.email
-        }
-        for slot in slots:
-            slot.payload["participant_emails"] = _participant_emails(slot.meeting.instructor, emails_by_instructor)
-        window = _booking_window(term)
-        semester = union_semester_window(term)
-        auto_start = window[0] if window else dtm.datetime.combine(semester.start_date, dtm.time.min, tzinfo=MSK)
-        auto_end = dtm.datetime.combine(semester.end_date, dtm.time.max, tzinfo=MSK)
-        existing_bookings = await booking_client.get_all_bookings(*window) if window else []
-        auto_bookings = await booking_client.get_auto_bookings(auto_start, auto_end)
-    except ROOM_BOOKING_ERRORS as error:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to load bookings from room-booking: {error}"
-        ) from error
+    rooms = await booking_client.get_rooms()
+    known_room_ids = {room.id for room in config.get_rooms().rooms} | {room.id for room in rooms}
+    slots = build_bookable_slots(config.get_courses(), config.get_sections(), term, known_room_ids)
+    emails_by_instructor = {
+        instructor.id: instructor.email.strip()
+        for instructor in config.get_instructors().instructors
+        if instructor.email
+    }
+    for slot in slots:
+        slot.payload["participant_emails"] = _participant_emails(slot.meeting.instructor, emails_by_instructor)
+    window = _booking_window(term)
+    semester = union_semester_window(term)
+    auto_start = window[0] if window else dtm.datetime.combine(semester.start_date, dtm.time.min, tzinfo=MSK)
+    auto_end = dtm.datetime.combine(semester.end_date, dtm.time.max, tzinfo=MSK)
+    existing_bookings = await booking_client.get_all_bookings(*window) if window else []
+    auto_bookings = await booking_client.get_auto_bookings(auto_start, auto_end)
     index = build_review_index(slots, auto_bookings=auto_bookings, existing_bookings=existing_bookings)
     if window is None:
         _mark_outside_window(index)
@@ -219,10 +211,7 @@ async def _check_update_availability(plans: list[UpdatePlan], *, booking_client:
             raise HTTPException(400, "A planned meeting exceeds the Outlook availability window")
         additions = [entry for entry in additions if entry[1] > cutoff]
         rooms = sorted({plans[index].request.room_id for _, _, index in batch})
-        try:
-            busy = await booking_client.get_all_bookings(start, max(end for _, end, _ in batch), room_ids=rooms)
-        except ROOM_BOOKING_ERRORS as error:
-            raise HTTPException(502, f"Could not check the new room availability: {error}") from error
+        busy = await booking_client.get_all_bookings(start, max(end for _, end, _ in batch), room_ids=rooms)
         occupied = [
             (data, iter_booking_occurrences(data))
             for booking in busy
@@ -309,10 +298,10 @@ async def check_job(job_id: str, *, booking_client: BookingClient) -> BookingJob
         job = await jobs.check_job(job_id, booking_client=booking_client)
     except jobs.JobRunningError as error:
         raise HTTPException(409, "The job is still sending; check the rooms after it ends") from error
-    except ROOM_BOOKING_ERRORS as error:
-        if isinstance(error, ApiError) and error.status_code == 503:
+    except ApiError as error:
+        if error.status_code == 503:
             raise HTTPException(503, "Exchange throttles BMP; check the rooms again in a few minutes") from error
-        raise HTTPException(502, f"Could not read the rooms' answers and availability: {error}") from error
+        raise
     if job is None:
         raise HTTPException(status_code=404, detail="Booking job not found")
     return job
