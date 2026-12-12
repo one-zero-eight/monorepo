@@ -234,9 +234,9 @@ async def get_users_reservations(
     current_user: INH_TOKEN_AUTH, how: Annotated[str, Query(pattern="^(current|all)$")] = "current"
 ) -> list[ReservationOut]:
     if how == "current":
-        reservations = await board_games_repo.read_user_current_reservations(current_user.innohassle_id)
+        reservations = await board_games_repo.read_user_current_reservations(current_user.uid)
     else:  # how == "all"
-        reservations = await board_games_repo.read_user_reservations(current_user.innohassle_id)
+        reservations = await board_games_repo.read_user_reservations(current_user.uid)
     return [ReservationOut.from_document(r) for r in reservations]
 
 
@@ -249,7 +249,7 @@ async def make_reservation(
     try:
         reservation = await board_games_repo.create_reservation_for_game(
             id,
-            current_user.innohassle_id,
+            current_user.uid,
             current_user.email,
             body,
         )
@@ -267,7 +267,7 @@ async def edit_user_reservation(
     current_user: INH_TOKEN_AUTH,
 ) -> ReservationOut:
     try:
-        reservation = await board_games_repo.update_user_reservation(id, current_user.innohassle_id, body)
+        reservation = await board_games_repo.update_user_reservation(id, current_user.uid, body)
     except board_games_repo.ReservationNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reservation not found") from exc
     except board_games_repo.ReservationConflictError as exc:
@@ -281,7 +281,7 @@ async def remove_user_reservation(
     current_user: INH_TOKEN_AUTH,
 ) -> None:
     try:
-        await board_games_repo.delete_user_reservation(id, current_user.innohassle_id)
+        await board_games_repo.delete_user_reservation(id, current_user.uid)
     except board_games_repo.ReservationNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reservation not found") from exc
     except board_games_repo.ReservationConflictError as exc:
