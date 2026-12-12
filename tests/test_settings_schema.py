@@ -138,6 +138,10 @@ def test_example_separates_service_credentials_from_integration_urls():
     path = Path(__file__).parents[1] / "settings.example.yaml"
     root = Settings.from_yaml(path)
     assert root.events_service is not None and root.clubs_service is not None
+    assert root.when2meet_service is not None and not root.when2meet_service.room_booking_integration.enabled
+    assert root.schedule_service is not None
+    assert root.schedule_service.schedule_assistant_integration.enabled
+    assert not root.schedule_service.events_integration.enabled
     clubs = root.events_service.clubs_integration
     assert clubs.resolve_api_url("clubs", root.environment) == "http://127.0.0.1:8014"
     assert root.events_service.accounts.api_key is None

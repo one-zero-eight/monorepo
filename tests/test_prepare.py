@@ -75,3 +75,20 @@ def test_key_instructions_do_not_open_browser_or_overwrite_settings(tmp_path, mo
     assert "keep-secret" not in output
     assert "POST /api-keys/me" in output
     assert path.read_text() == original
+
+
+def test_key_instructions_skip_disabled_integrations(monkeypatch, capsys):
+    settings = {
+        "schedule_service": {
+            "music_room_integration": {"enabled": False},
+            "room_booking_integration": {"enabled": False},
+            "events_integration": {},
+        },
+        "when2meet_service": {"room_booking_integration": {"enabled": False}},
+    }
+    monkeypatch.setattr(prepare, "get_settings", lambda: settings)
+    prepare.print_accounts_key_requirements()
+    output = capsys.readouterr().out
+    assert "room-booking/s2s" not in output and "music-room/s2s" not in output
+    assert "events/s2s" in output and "schedule-assistant/s2s" in output
+    assert "accounts/read-users" in output and "accounts/issue-sport-token" in output

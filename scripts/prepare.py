@@ -133,13 +133,19 @@ def fill_auto_generated_secrets() -> None:
 
 
 def print_accounts_key_requirements() -> None:
-    """Explain setup without opening a browser, issuing a key, or sharing a process credential."""
+    """List the permissions needed by the enabled integrations of each process."""
     settings = get_settings()
     for service, scopes in PROCESS_SCOPES.items():
         configured = settings.get(service)
         if configured is None or not needs_user_secret((configured.get("accounts") or {}).get("api_key")):
             continue
-        print(f"Configure {service}.accounts.api_key; outgoing scopes: {', '.join(scopes)}")
+        enabled_scopes = []
+        for scope in scopes:
+            audience = scope.partition("/")[0].replace("-", "_")
+            integration = configured.get(f"{audience}_integration", {})
+            if integration.get("enabled", True):
+                enabled_scopes.append(scope)
+        print(f"Configure {service}.accounts.api_key; outgoing scopes: {', '.join(enabled_scopes)}")
     print("Development: POST /api-keys/me in Accounts Swagger, using your own session (up to one month).")
     print("Production: an administrator issues a separate POST /api-keys key per service; never share credentials.")
 
