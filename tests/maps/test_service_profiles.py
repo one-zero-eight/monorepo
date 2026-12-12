@@ -104,12 +104,11 @@ def test_generated_maps_client_import_and_signed_receiver_roundtrip(maps_client,
 
 
 def test_maps_jwks_lifespan_and_no_credential_audit_logging(make_service_token, caplog):
-    from src.accounts_runtime import get_accounts
     from src.maps.app import app
 
     token = make_service_token("maps/ai-tools", actor=ACTOR)
     with TestClient(app) as client:
-        assert get_accounts("maps").key_set is not None
+        assert app.state.inh_accounts.key_set is not None
         assert (
             client.get("/scenes/", headers={"Authorization": f"Bearer {token}", ACCOUNTS_ID_HEADER: ACTOR}).status_code
             == 200

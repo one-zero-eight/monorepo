@@ -9,6 +9,7 @@ from icalendar import vDDDTypes
 from pydantic import HttpUrl
 from starlette.responses import FileResponse, Response, StreamingResponse
 
+from src.accounts_runtime import AccountsDep
 from src.logging_ import logger
 from src.schedule.config import settings
 from src.schedule.dependencies import (
@@ -172,7 +173,9 @@ async def get_music_room_user_schedule(
     },
     tags=["Users"],
 )
-async def get_sport_current_user_schedule(user_id: AiCurrentUserIdDep, users: UserRepoDep) -> Response:
+async def get_sport_current_user_schedule(
+    user_id: AiCurrentUserIdDep, users: UserRepoDep, accounts: AccountsDep
+) -> Response:
     """
     Get schedule in ICS format for the current user
     """
@@ -181,7 +184,7 @@ async def get_sport_current_user_schedule(user_id: AiCurrentUserIdDep, users: Us
     if user is None:
         raise ObjectNotFound()
 
-    ical_bytes = await get_personal_sport_ics(user)
+    ical_bytes = await get_personal_sport_ics(user, accounts)
     return Response(content=ical_bytes, media_type="text/calendar")
 
 
@@ -197,7 +200,9 @@ async def get_sport_current_user_schedule(user_id: AiCurrentUserIdDep, users: Us
     },
     tags=["Users"],
 )
-async def get_sport_user_schedule(user_id: int, access_key: str, users: UserRepoDep, _: UserPublicAuthDep) -> Response:
+async def get_sport_user_schedule(
+    user_id: int, access_key: str, users: UserRepoDep, _: UserPublicAuthDep, accounts: AccountsDep
+) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/sport.ics` resource
     """
@@ -210,7 +215,7 @@ async def get_sport_user_schedule(user_id: int, access_key: str, users: UserRepo
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
         raise ForbiddenException()
 
-    ical_bytes = await get_personal_sport_ics(user)
+    ical_bytes = await get_personal_sport_ics(user, accounts)
     return Response(content=ical_bytes, media_type="text/calendar")
 
 

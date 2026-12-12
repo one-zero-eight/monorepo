@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import ValidationError
 
-from src.accounts_runtime import get_accounts
+from src.accounts_runtime import AccountsDep
 from src.auth import Auth, UserClaims
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.room_booking import (
@@ -24,6 +24,7 @@ from src.clients.room_booking import (
     TransportError,
 )
 from src.dependencies import INH_TOKEN_AUTH
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
 from src.when2meet.config import settings
 from src.when2meet.dependencies import UserOrAiAuthDep
@@ -61,11 +62,14 @@ class _RoomBookingTransport:
         self._client: httpx.AsyncClient | None = None
         self.api: RoomBookingClient | None = None
 
-    @property
-    def client(self) -> httpx.AsyncClient:
-        if self._client is None:
-            self._client = httpx.AsyncClient()
-        return self._client
+    def start(self, accounts: InNoHassleAccounts, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        target = settings.room_booking
+        if target is None:
+            return
+        self._client = httpx.AsyncClient(
+            auth=ServiceToServiceAuth(accounts, target, audience="room-booking"), transport=transport
+        )
+        self.api = RoomBookingClient(self._client, target.api_url)
 
     async def aclose(self) -> None:
         if self._client is not None:
@@ -88,7 +92,7 @@ def _build_participant_view(participant: Participant, user: UserClaims | None) -
     )
 
 
-async def _event_view(event: Event, auth: Auth | None = None) -> EventView:
+async def _event_view(event: Event, accounts: InNoHassleAccounts, auth: Auth | None = None) -> EventView:
     ai_only = auth is not None and auth.has_scope("when2meet/ai-tools")
     participants = [p for p in event.participants if p.user_id == auth.user.uid] if ai_only else event.participants
     user_ids = list(dict.fromkeys(p.user_id for p in participants))
@@ -98,8 +102,8 @@ async def _event_view(event: Event, auth: Auth | None = None) -> EventView:
         users = {auth.user.uid: auth.user}
     elif user_ids:
         try:
-            accounts = await get_accounts("when2meet").get_users(user_ids)
-            users = {uid: account.user_claims() if account else None for uid, account in accounts.items()}
+            profiles = await accounts.get_users(user_ids)
+            users = {uid: account.user_claims() if account else None for uid, account in profiles.items()}
         except (
             httpx.HTTPError,
             ValidationError,
@@ -160,16 +164,13 @@ def _selected_time_for_room_booking(event: Event) -> tuple[dtm.datetime, dtm.dat
 
 
 def room_booking_client() -> RoomBookingClient:
-    room_booking_settings = settings.room_booking
-    if room_booking_settings is None:
+    if settings.room_booking is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Room Booking integration is not configured",
         )
     if room_booking_transport.api is None:
-        http = room_booking_transport.client
-        http.auth = ServiceToServiceAuth(get_accounts("when2meet"), room_booking_settings, audience="room-booking")
-        room_booking_transport.api = RoomBookingClient(http, room_booking_settings.api_url)
+        raise RuntimeError("Room Booking client has not been started")
     return room_booking_transport.api
 
 
@@ -669,11 +670,11 @@ async def get_my_meetings(
     },
     status_code=status.HTTP_201_CREATED,
 )
-async def create_meeting(event_in: EventCreate, auth: UserOrAiAuthDep) -> EventView:
+async def create_meeting(event_in: EventCreate, auth: UserOrAiAuthDep, accounts: AccountsDep) -> EventView:
     """Create a new meeting with time slots."""
     event = await events_repo.create(event_in, owner_id=auth.user.uid)
     auth.audit_target("when2meet.create", {"meeting_id": str(event.id)})
-    return await _event_view(event, auth)
+    return await _event_view(event, accounts, auth)
 
 
 @router.get(
@@ -702,10 +703,10 @@ async def get_participating_meetings(
         status.HTTP_404_NOT_FOUND: {"description": "Meeting not found"},
     },
 )
-async def get_meeting(meeting_ref: str, auth: UserOrAiAuthDep) -> EventView:
+async def get_meeting(meeting_ref: str, auth: UserOrAiAuthDep, accounts: AccountsDep) -> EventView:
     """Get meeting details and participants' availability."""
     event = await _get_meeting_or_404(meeting_ref)
-    return await _event_view(event, auth)
+    return await _event_view(event, accounts, auth)
 
 
 @router.patch(
@@ -735,9 +736,7 @@ async def get_meeting(meeting_ref: str, auth: UserOrAiAuthDep) -> EventView:
     },
 )
 async def update_meeting(
-    meeting_ref: str,
-    event_update: EventUpdate,
-    auth: INH_TOKEN_AUTH,
+    meeting_ref: str, event_update: EventUpdate, auth: INH_TOKEN_AUTH, accounts: AccountsDep
 ) -> EventView:
     """Update meeting details (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
@@ -773,10 +772,10 @@ async def update_meeting(
             update_booking_time=updates_booking_time,
             actor_user_id=auth.uid,
         )
-        return await _event_view(event)
+        return await _event_view(event, accounts)
 
     event = await events_repo.update_event(event, event_update)
-    return await _event_view(event)
+    return await _event_view(event, accounts)
 
 
 @router.post(
@@ -787,7 +786,7 @@ async def update_meeting(
         status.HTTP_404_NOT_FOUND: {"description": "Meeting not found"},
     },
 )
-async def archive_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH) -> EventView:
+async def archive_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH, accounts: AccountsDep) -> EventView:
     """Archive a meeting manually (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
     _ensure_owner(event, auth.uid, "archive")
@@ -796,7 +795,7 @@ async def archive_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH) -> EventView:
     is_archived, _ = archive_state(event.archive_after, event.manually_archived_at, now)
     if not is_archived:
         event = await events_repo.archive_event(event, now)
-    return await _event_view(event)
+    return await _event_view(event, accounts)
 
 
 @router.delete(
@@ -830,9 +829,7 @@ async def delete_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH) -> None:
     },
 )
 async def update_participant(
-    meeting_ref: str,
-    participant_in: ParticipantUpdate,
-    auth: UserOrAiAuthDep,
+    meeting_ref: str, participant_in: ParticipantUpdate, auth: UserOrAiAuthDep, accounts: AccountsDep
 ) -> EventView:
     """Add or update a participant's availability for a meeting."""
     event = await _get_meeting_or_404(meeting_ref)
@@ -840,7 +837,7 @@ async def update_participant(
 
     event = await events_repo.update_participant(event, participant_in, user_id=auth.user.uid)
     auth.audit_target("when2meet.own-availability", {"meeting_id": str(event.id)})
-    return await _event_view(event, auth)
+    return await _event_view(event, accounts, auth)
 
 
 @router.delete(
@@ -852,11 +849,7 @@ async def update_participant(
         status.HTTP_409_CONFLICT: {"description": "Meeting is archived"},
     },
 )
-async def delete_participant(
-    meeting_ref: str,
-    user_id: str,
-    auth: INH_TOKEN_AUTH,
-) -> EventView:
+async def delete_participant(meeting_ref: str, user_id: str, auth: INH_TOKEN_AUTH, accounts: AccountsDep) -> EventView:
     """Remove a participant from a meeting (owner or the participant themselves)."""
     event = await _get_meeting_or_404(meeting_ref)
     participant = _get_participant_or_404(event, user_id)
@@ -864,7 +857,7 @@ async def delete_participant(
     _ensure_active(event)
 
     event = await events_repo.delete_participant(event, user_id)
-    return await _event_view(event)
+    return await _event_view(event, accounts)
 
 
 @router.post(
@@ -878,9 +871,7 @@ async def delete_participant(
     },
 )
 async def book_room_for_meeting(
-    meeting_ref: str,
-    request_body: BookRoomRequest,
-    auth: INH_TOKEN_AUTH,
+    meeting_ref: str, request_body: BookRoomRequest, auth: INH_TOKEN_AUTH, accounts: AccountsDep
 ) -> EventView:
     """Book a room for the meeting's selected time window (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
@@ -900,7 +891,7 @@ async def book_room_for_meeting(
         request_body.title,
         auth.uid,
     )
-    return await _event_view(event)
+    return await _event_view(event, accounts)
 
 
 @router.patch(
@@ -916,9 +907,7 @@ async def book_room_for_meeting(
     },
 )
 async def change_room_for_meeting(
-    meeting_ref: str,
-    request_body: BookRoomRequest,
-    auth: INH_TOKEN_AUTH,
+    meeting_ref: str, request_body: BookRoomRequest, auth: INH_TOKEN_AUTH, accounts: AccountsDep
 ) -> EventView:
     """Change the booked room for a meeting (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
@@ -935,7 +924,7 @@ async def change_room_for_meeting(
                 request_body.title,
                 auth.uid,
             )
-        return await _event_view(event)
+        return await _event_view(event, accounts)
 
     event = await _change_meeting_room(
         event,
@@ -943,7 +932,7 @@ async def change_room_for_meeting(
         request_body.title,
         auth.uid,
     )
-    return await _event_view(event)
+    return await _event_view(event, accounts)
 
 
 @router.delete(
@@ -956,10 +945,7 @@ async def change_room_for_meeting(
         status.HTTP_409_CONFLICT: {"description": "Meeting is archived or its room booking is being changed"},
     },
 )
-async def cancel_room_for_meeting(
-    meeting_ref: str,
-    auth: INH_TOKEN_AUTH,
-) -> EventView:
+async def cancel_room_for_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH, accounts: AccountsDep) -> EventView:
     """Cancel the booked room for a meeting (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
     _ensure_owner(event, auth.uid, "cancel the booked room for")
@@ -968,7 +954,7 @@ async def cancel_room_for_meeting(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Room is not booked for this meeting")
 
     event = await _cancel_meeting_room(event, auth.uid)
-    return await _event_view(event)
+    return await _event_view(event, accounts)
 
 
 @router.get(

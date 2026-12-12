@@ -9,7 +9,6 @@ from icalendar import Calendar
 from PIL import Image
 from pydantic import SecretStr
 
-from src.accounts_runtime import get_accounts
 from src.clients.music_room import TransportError, UserStatus
 from src.music_room_bot.api_client import MusicRoomApi
 from tests.gateway_boundary import gateway_transport
@@ -19,21 +18,23 @@ from tests.music_room.test_service_profiles import set_role
 
 
 def test_actual_bot_adapter_registration_self_booking_png_usage_alias_and_background_export(
-    music_room_client, make_internal_token, inh_accounts_mock_users, monkeypatch
+    music_room_client, make_internal_token, inh_accounts_mock_users, caller_accounts
 ):
-    monkeypatch.setattr(get_accounts("music-room-bot"), "api_key", SecretStr("inh_svc_music-room-bot-test-only"))
+    caller_accounts.api_key = SecretStr("inh_svc_music-room-bot-test-only")
 
     async def workflow():
         api = MusicRoomApi("https://api.innohassle.ru/music-room/v0")
-        await api.aclose()
-        api._http = httpx.AsyncClient(
-            transport=gateway_transport(
-                music_room_client.app,
-                "music-room",
-                {"inh_svc_music-room-bot-test-only": "music-room/bot music-room/s2s"},
-                inh_accounts_mock_users,
-                make_internal_token,
-            )
+        api.start(
+            caller_accounts,
+            http=httpx.AsyncClient(
+                transport=gateway_transport(
+                    music_room_client.app,
+                    "music-room",
+                    {"inh_svc_music-room-bot-test-only": "music-room/bot music-room/s2s"},
+                    inh_accounts_mock_users,
+                    make_internal_token,
+                )
+            ),
         )
         try:
             assert (await api.start_registration(REGISTERED_TELEGRAM_ID))[0] is True
@@ -81,9 +82,9 @@ def test_actual_bot_adapter_registration_self_booking_png_usage_alias_and_backgr
 
 
 def test_actual_admin_adapter_checks_requester_role_not_target_or_accounts_privilege(
-    music_room_client, registered_user, bot_user_headers, make_internal_token, inh_accounts_mock_users, monkeypatch
+    music_room_client, registered_user, bot_user_headers, make_internal_token, inh_accounts_mock_users, caller_accounts
 ):
-    monkeypatch.setattr(get_accounts("music-room-bot"), "api_key", SecretStr("inh_svc_music-room-bot-test-only"))
+    caller_accounts.api_key = SecretStr("inh_svc_music-room-bot-test-only")
     response = music_room_client.post(
         "/auth/registration", headers=bot_user_headers(2002), params={"telegram_id": 2002}
     )
@@ -92,15 +93,17 @@ def test_actual_admin_adapter_checks_requester_role_not_target_or_accounts_privi
 
     async def workflow():
         api = MusicRoomApi("https://api.innohassle.ru/music-room/v0")
-        await api.aclose()
-        api._http = httpx.AsyncClient(
-            transport=gateway_transport(
-                music_room_client.app,
-                "music-room",
-                {"inh_svc_music-room-bot-test-only": "music-room/bot music-room/s2s"},
-                inh_accounts_mock_users,
-                make_internal_token,
-            )
+        api.start(
+            caller_accounts,
+            http=httpx.AsyncClient(
+                transport=gateway_transport(
+                    music_room_client.app,
+                    "music-room",
+                    {"inh_svc_music-room-bot-test-only": "music-room/bot music-room/s2s"},
+                    inh_accounts_mock_users,
+                    make_internal_token,
+                )
+            ),
         )
         try:
             assert await api.set_user_status(REGISTERED_TELEGRAM_ID, 2002, UserStatus.SENIOR)
@@ -119,7 +122,7 @@ def test_actual_admin_adapter_checks_requester_role_not_target_or_accounts_privi
 
 
 def test_schedule_adapter_actual_process_s2s_general_and_explicit_email_calendars(
-    music_room_client, registered_user, bot_user_headers, make_internal_token, inh_accounts_mock_users, monkeypatch
+    music_room_client, registered_user, bot_user_headers, make_internal_token, monkeypatch, caller_accounts
 ):
     from src.schedule.config import settings
     from src.schedule.config_schema import MusicRoomSettings
@@ -137,10 +140,9 @@ def test_schedule_adapter_actual_process_s2s_general_and_explicit_email_calendar
     )
 
     async def workflow():
-        await utils._internal_integration_clients.aclose()
-        monkeypatch.setattr(
-            utils._internal_integration_clients, "_transport", httpx.ASGITransport(app=music_room_client.app)
-        )
+        integrations = utils.InternalIntegrationClients(transport=httpx.ASGITransport(app=music_room_client.app))
+        monkeypatch.setattr(utils, "_internal_integration_clients", integrations)
+        integrations.start(caller_accounts)
         try:
             user = ViewUser(
                 id=998,
@@ -161,13 +163,13 @@ def test_schedule_adapter_actual_process_s2s_general_and_explicit_email_calendar
             assert public["dtstart"] == personal["dtstart"]
             assert str(personal["summary"]) == "Music room"
         finally:
-            await utils._internal_integration_clients.aclose()
+            await integrations.aclose()
 
     music_room_client.portal.call(workflow)
 
 
 @pytest.mark.asyncio
-async def test_bot_mutation_timeout_is_not_resent():
+async def test_bot_mutation_timeout_is_not_resent(caller_accounts):
     captured = []
 
     def boundary(request):
@@ -175,8 +177,8 @@ async def test_bot_mutation_timeout_is_not_resent():
         raise httpx.ReadTimeout("Unknown mutation outcome", request=request)
 
     api = MusicRoomApi("https://api.innohassle.ru/music-room/v0")
-    await api.aclose()
-    api._http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    api.start(caller_accounts, http=http)
     try:
         with pytest.raises(TransportError, match="Unknown mutation outcome"):
             await api.set_user_status(1001, 1002, UserStatus.SENIOR)

@@ -11,7 +11,6 @@ import respx
 from pydantic import SecretStr
 
 from scripts.service_openapi import select_service_operations
-from src.accounts_runtime import get_accounts
 from src.clients.printers import PrintingOptions, Scanner, ScanningOptions, TransportError
 from src.printers_bot.api_client import PrintersApi
 from tests.auth_contract import service_scopes
@@ -260,8 +259,8 @@ def test_exact_metadata_and_generated_subset_has_no_s2s_ai_or_extra_debug(printe
 
 
 @pytest.mark.asyncio
-async def test_bot_transport_process_credential_actor_concurrency_bodies_and_long_binary_timeouts(monkeypatch):
-    monkeypatch.setattr(get_accounts("printers-bot"), "api_key", SecretStr("inh_svc_test-process-token"))
+async def test_bot_transport_process_credential_actor_concurrency_bodies_and_long_binary_timeouts(caller_accounts):
+    caller_accounts.api_key = SecretStr("inh_svc_test-process-token")
     captured = []
 
     def boundary(request):
@@ -277,8 +276,8 @@ async def test_bot_transport_process_credential_actor_concurrency_bodies_and_lon
         return httpx.Response(200, json=[])
 
     api = PrintersApi("https://api.innohassle.ru")
-    await api.aclose()
-    api._http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    api.start(caller_accounts, http=http)
     try:
         await asyncio.gather(api.get_printers_list(3001), api.get_printers_list(3002))
         await api.prepare_document(3001, "input.pdf", io.BytesIO(b"%PDF-test"))
@@ -289,7 +288,7 @@ async def test_bot_transport_process_credential_actor_concurrency_bodies_and_lon
         )
         assert all(r.headers["Authorization"] == "Bearer inh_svc_test-process-token" for r in captured)
         assert {r.headers["X-Telegram-User-Id"] for r in captured[:2]} == {"3001", "3002"}
-        assert "Authorization" not in api._http.headers and "X-Telegram-User-Id" not in api._http.headers
+        assert "Authorization" not in http.headers and "X-Telegram-User-Id" not in http.headers
         assert captured[2].headers["Content-Type"].startswith("multipart/form-data;")
         assert b'filename="input.pdf"' in captured[2].content
         assert all(r.extensions["timeout"]["read"] == 300 for r in captured[2:4])
@@ -302,7 +301,7 @@ async def test_bot_transport_process_credential_actor_concurrency_bodies_and_lon
 
 
 @pytest.mark.asyncio
-async def test_uncertain_print_mutation_is_not_resent():
+async def test_uncertain_print_mutation_is_not_resent(caller_accounts):
     captured = []
 
     def boundary(request):
@@ -310,8 +309,8 @@ async def test_uncertain_print_mutation_is_not_resent():
         raise httpx.ReadTimeout("Unknown print outcome", request=request)
 
     api = PrintersApi("https://api.innohassle.ru")
-    await api.aclose()
-    api._http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    api.start(caller_accounts, http=http)
     try:
         with pytest.raises(TransportError, match="Unknown print outcome"):
             await api.begin_job(3001, "prepared.pdf", "test", PrintingOptions())

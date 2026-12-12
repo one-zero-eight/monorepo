@@ -13,7 +13,7 @@ from pymongo.errors import DuplicateKeyError
 from starlette import status
 from starlette.responses import RedirectResponse
 
-from src.accounts_runtime import get_accounts
+from src.accounts_runtime import AccountsDep
 from src.clubs.dependencies import CLUB_LEADER_OR_ADMIN, CLUBS_ADMIN_AUTH, PublicAuthDep, PublicOrAiDep
 from src.clubs.modules.clubs import service
 from src.clubs.modules.clubs.schemas import ClubView
@@ -83,7 +83,9 @@ async def get_club_info_by_slug(slug: str, auth: PublicAuthDep) -> ClubView:
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def edit_club_info(id: PydanticObjectId, club_info: clubs_repo.UpdateClub, auth: INH_TOKEN_AUTH) -> Club:
+async def edit_club_info(
+    id: PydanticObjectId, club_info: clubs_repo.UpdateClub, auth: INH_TOKEN_AUTH, accounts: AccountsDep
+) -> Club:
     """Edit a club info."""
     club = await clubs_repo.read(id)
     if not club:
@@ -97,7 +99,7 @@ async def edit_club_info(id: PydanticObjectId, club_info: clubs_repo.UpdateClub,
         raise HTTPException(status_code=403, detail="Only admin or leader can change club info")
 
     if club_info.new_leader_email:
-        new_leader_data = await get_accounts("clubs").get_user(email=club_info.new_leader_email)
+        new_leader_data = await accounts.get_user(email=club_info.new_leader_email)
         if not new_leader_data:
             raise HTTPException(status_code=404, detail="New leader email not found")
         club_info.leader_innohassle_id = new_leader_data.id
@@ -126,7 +128,9 @@ async def edit_club_info(id: PydanticObjectId, club_info: clubs_repo.UpdateClub,
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def edit_club_info_by_slug(slug: str, update_club: clubs_repo.UpdateClub, auth: INH_TOKEN_AUTH) -> Club:
+async def edit_club_info_by_slug(
+    slug: str, update_club: clubs_repo.UpdateClub, auth: INH_TOKEN_AUTH, accounts: AccountsDep
+) -> Club:
     """Edit a club info."""
     club = await clubs_repo.read_by_slug(slug)
     if not club:
@@ -140,7 +144,7 @@ async def edit_club_info_by_slug(slug: str, update_club: clubs_repo.UpdateClub, 
         raise HTTPException(status_code=403, detail="Only admin or leader can change club info")
 
     if update_club.new_leader_email:
-        new_leader_data = await get_accounts("clubs").get_user(email=update_club.new_leader_email)
+        new_leader_data = await accounts.get_user(email=update_club.new_leader_email)
         if not new_leader_data:
             raise HTTPException(status_code=404, detail="New leader email not found")
         update_club.leader_innohassle_id = new_leader_data.id

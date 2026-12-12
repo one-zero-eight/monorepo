@@ -9,6 +9,7 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from PIL import Image
 from starlette.responses import RedirectResponse
 
+from src.accounts_runtime import AccountsDep
 from src.dependencies import INH_TOKEN_AUTH
 from src.events import repo as events_repo
 from src.events.config import settings
@@ -86,7 +87,7 @@ async def create_draft(body: CreateDraft, auth: UserOrAiAuthDep, roles: AiRolesD
 
 
 @router.get("/")
-async def list_drafts(auth: INH_TOKEN_AUTH, roles: ROLES) -> list[DraftListItem]:
+async def list_drafts(auth: INH_TOKEN_AUTH, roles: ROLES, accounts: AccountsDep) -> list[DraftListItem]:
     """List drafts the user created, co-hosts, or was invited to."""
     club_ids = list(owned_club_ids(roles))
     events = await events_repo.list_accessible_drafts(auth.uid, club_ids)
@@ -94,7 +95,7 @@ async def list_drafts(auth: INH_TOKEN_AUTH, roles: ROLES) -> list[DraftListItem]
     for event in events:
         invited_by = None
         if is_pending_invitee(event, roles):
-            invited_by = await resolve_invited_by_name(event.creator_id)
+            invited_by = await resolve_invited_by_name(accounts, event.creator_id)
         items.append(build_draft_list_item(event, invited_by=invited_by))
     return items
 

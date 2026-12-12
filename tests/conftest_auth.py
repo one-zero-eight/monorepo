@@ -1,4 +1,3 @@
-import asyncio
 import datetime as dtm
 import json
 import re
@@ -9,6 +8,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 import pytest
+import pytest_asyncio
 import respx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -290,26 +290,16 @@ def mock_inh_accounts_http(
         respx_mock.get(url__regex=rf"{re.escape(api_url)}/users/by-telegram-id/.+").mock(side_effect=get_by_telegram_id)
         respx_mock.post(f"{api_url}/users/by-id/get-bulk").mock(side_effect=bulk_by_id)
 
-        from src.accounts_runtime import start_accounts
-        from src.config_root_schema import load_root_settings
+        yield respx_mock
 
-        root = load_root_settings()
 
-        async def start_scoped_clients():
-            clients = []
-            for name in type(root).model_fields:
-                service = getattr(root, name)
-                if name.endswith("_service") and service is not None:
-                    clients.append(await start_accounts(None, name.removesuffix("_service").replace("_", "-"), service))
-            return clients
+@pytest_asyncio.fixture
+async def caller_accounts():
+    """An isolated sender for adapter tests that do not start a FastAPI application."""
+    from src.inh_accounts_sdk import InNoHassleAccounts
 
-        clients = asyncio.run(start_scoped_clients())
-        try:
-            yield respx_mock
-        finally:
-
-            async def close_scoped_clients():
-                for client in clients:
-                    await client.aclose()
-
-            asyncio.run(close_scoped_clients())
+    accounts = InNoHassleAccounts(service_name="test-caller", environment="testing", api_key="test-token")
+    try:
+        yield accounts
+    finally:
+        await accounts.aclose()

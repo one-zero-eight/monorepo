@@ -5,7 +5,6 @@ import json
 import pytest
 import respx
 
-from src.accounts_runtime import get_accounts
 from src.logging_ import logger
 from src.schedule.config import settings
 from src.schedule.config_schema import SportSettings
@@ -193,7 +192,8 @@ def test_ai_sport_keeps_external_accounts_and_sport_token_contract(schedule_clie
     monkeypatch.setattr(settings, "sport", SportSettings(api_url=sport_url))
     with respx.mock(assert_all_called=True) as mock:
         exchange = mock.get(
-            f"{get_accounts('schedule').api_url}/tokens/generate-sport-token", params={"innohassle_id": ACTOR_ID}
+            f"{schedule_client.app.state.inh_accounts.api_url}/tokens/generate-sport-token",
+            params={"innohassle_id": ACTOR_ID},
         ).respond(200, json={"access_token": "fixture-sport-token"})
         sport = mock.get(f"{sport_url}/users/me/schedule").respond(200, json=[])
         response = schedule_client.get("/users/me/sport.ics", headers=ai_headers)

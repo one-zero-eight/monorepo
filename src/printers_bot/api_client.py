@@ -4,7 +4,6 @@ import io
 
 import httpx
 
-from src.accounts_runtime import get_accounts
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.printers import (
     ApiError,
@@ -22,6 +21,7 @@ from src.clients.printers import (
     ScanningResult,
     UploadFile,
 )
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.printers_bot.config import settings
 
 TIMEOUT = 10.0
@@ -41,13 +41,16 @@ class PrintersApi:
             self._http = None
             self._client = None
 
+    def start(self, accounts: InNoHassleAccounts, *, http: httpx.AsyncClient | None = None) -> None:
+        target = settings.printers.model_copy(update={"api_url": self._api_url})
+        auth = ServiceToServiceAuth(accounts, target, audience="printers")
+        self._http = http if http is not None else httpx.AsyncClient()
+        self._http.auth = auth
+        self._client = PrintersClient(self._http, self._api_url, timeout=TIMEOUT)
+
     def client(self) -> PrintersClient:
         if self._client is None:
-            if self._http is None:
-                self._http = httpx.AsyncClient()
-            printers_settings = settings.printers.model_copy(update={"api_url": self._api_url})
-            self._http.auth = ServiceToServiceAuth(get_accounts("printers-bot"), printers_settings, audience="printers")
-            self._client = PrintersClient(self._http, self._api_url, timeout=TIMEOUT)
+            raise RuntimeError("PrintersClient has not been started")
         return self._client
 
     async def prepare_document(

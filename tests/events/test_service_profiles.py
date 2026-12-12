@@ -9,7 +9,6 @@ import pytest
 from pydantic import SecretStr
 
 from scripts.service_openapi import select_service_operations
-from src.accounts_runtime import get_accounts
 from src.auth.scopes import ACCOUNTS_ID_HEADER
 from src.events.config import settings
 from tests.auth_contract import service_scopes
@@ -132,19 +131,13 @@ def test_ai_uses_fresh_accounts_email_for_enrollment_and_personal_feed(
     account = deepcopy(inh_accounts_mock_users[ACTOR])
     account["innopolis_info"]["email"] = fresh_email
     monkeypatch.setitem(inh_accounts_mock_users, ACTOR, account)
-    # The SDK intentionally caches Accounts lookups for five minutes. Its public
-    # lifecycle reset isolates the changed fixture, without changing production TTL.
-    events_client.portal.call(get_accounts("events").aclose)
-    try:
-        ai = credentials(make_service_token)
-        assert events_client.post(f"/events/{published}/enroll", headers=ai).status_code == 200
-        fresh = events_client.get(f"/events/{published}", headers=auth_header_factory(ACTOR, fresh_email))
-        assert fresh.json()["enrolled"] is True
-        old = events_client.get(f"/events/{published}", headers=auth_header_factory(ACTOR, EMAIL))
-        assert old.json()["enrolled"] is False
-        assert published in events_client.get("/users/me/events.ics", headers=ai).text
-    finally:
-        events_client.portal.call(get_accounts("events").aclose)
+    ai = credentials(make_service_token)
+    assert events_client.post(f"/events/{published}/enroll", headers=ai).status_code == 200
+    fresh = events_client.get(f"/events/{published}", headers=auth_header_factory(ACTOR, fresh_email))
+    assert fresh.json()["enrolled"] is True
+    old = events_client.get(f"/events/{published}", headers=auth_header_factory(ACTOR, EMAIL))
+    assert old.json()["enrolled"] is False
+    assert published in events_client.get("/users/me/events.ics", headers=ai).text
 
 
 def test_ai_capacity_uses_current_actor_and_preserves_no_other_enrollment(
@@ -343,7 +336,7 @@ def test_generated_ai_client_performs_real_draft_and_enrollment_flow(
 
 
 def test_schedule_adapter_reaches_signed_feed_receiver_with_process_credential(
-    events_client, published, make_internal_token, monkeypatch
+    events_client, published, make_internal_token, monkeypatch, caller_accounts
 ):
     from src.schedule.config import settings as schedule_settings
     from src.schedule.config_schema import EventsSettings
@@ -357,6 +350,7 @@ def test_schedule_adapter_reaches_signed_feed_receiver_with_process_credential(
     async def roundtrip():
         adapter = InternalIntegrationClients(transport=httpx.ASGITransport(app=events_client.app))
         try:
+            adapter.start(caller_accounts)
             content = await adapter.events().events_s2s_get_events_ics()
             assert published in content
             personal = await adapter.events().events_s2s_get_user_events_ics(EMAIL)

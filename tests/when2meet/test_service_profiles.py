@@ -7,7 +7,6 @@ import pytest
 import respx
 
 from scripts.service_openapi import select_service_operations
-from src.accounts_runtime import get_accounts
 from src.auth.scopes import ACCOUNTS_ID_HEADER
 from src.when2meet.mongo import Event
 from tests.auth_contract import service_scopes
@@ -133,7 +132,9 @@ def test_ai_shared_reference_projection_and_own_availability_preserve_other_part
     assert "guard-other@innopolis.university" not in response.text
     assert OTHER not in response.text
     with respx.mock(assert_all_called=False) as mock:
-        bulk = mock.post(f"{get_accounts('when2meet').api_url.rstrip('/')}/users/by-id/get-bulk").respond(500)
+        bulk = mock.post(f"{when2meet_client.app.state.inh_accounts.api_url.rstrip('/')}/users/by-id/get-bulk").respond(
+            500
+        )
         exact = when2meet_client.get(f"{PREFIX}/meetings/{meeting['id']}", headers=ai)
         assert exact.status_code == 200
         assert exact.json() == when2meet_client.get(f"{PREFIX}/meetings/{ref}", headers=ai).json()

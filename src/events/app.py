@@ -26,7 +26,7 @@ async def lifespan(app: FastAPI):
     from src.events.images_repo import images_repo
     from src.events.mongo import document_models
 
-    async with accounts_lifespan(app, "events", settings):
+    async with accounts_lifespan(app, "events", settings) as accounts:
         beanie_store = await setup_beanie(settings.mongo.uri, "events", document_models)
         minio_store = setup_minio(settings.minio)
 
@@ -36,7 +36,7 @@ async def lifespan(app: FastAPI):
         images_repo.post_init(minio_store)
 
         try:
-            clubs_client.client()
+            clubs_client.start(accounts)
             yield
         finally:
             await clubs_client.aclose()

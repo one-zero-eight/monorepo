@@ -14,10 +14,10 @@ async def main() -> None:
     from src.accounts_runtime import accounts_lifespan
     from src.printers_bot.config import settings
 
-    async with accounts_lifespan(None, "printers-bot", settings):
+    async with accounts_lifespan(None, "printers-bot", settings) as accounts:
         dispatcher = create_dispatcher()
         try:
-            api_client.client()
+            api_client.start(accounts)
             await dispatcher.start_polling(bot)
         finally:
             await dispatcher.storage.close()

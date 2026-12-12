@@ -5,6 +5,7 @@ from typing import Annotated, ClassVar, Literal
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from src.accounts_runtime import AccountsDep
 from src.auth.claims import Claims, ServiceClaims, TvClaims, UserClaims
 from src.auth.scopes import ServiceScope
 from src.logging_ import logger
@@ -134,13 +135,11 @@ class Alternatives:
             raise ValueError("Expected distinct authentication alternatives")
         object.__setattr__(self, "options", options)
 
-    async def verify(self, request: Request, bearer: BearerDep) -> Auth | None:
-        from src.accounts_runtime import request_accounts
-
+    async def verify(self, request: Request, bearer: BearerDep, accounts: AccountsDep) -> Auth | None:
         headers = request.headers.getlist("Authorization")
         claims = None
         if len(headers) == 1 and bearer and bearer.credentials:
-            claims = await request_accounts(request).verify(bearer.credentials)
+            claims = await accounts.verify(bearer.credentials)
         invalid = bool(headers) and claims is None
         matched = None if invalid else next((option for option in self.options if option.matches(claims)), None)
         logger.info(

@@ -1,12 +1,10 @@
 import datetime as dtm
-from collections.abc import Callable
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import httpx
 from pydantic import Field
 
-from src.accounts_runtime import get_accounts
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.room_booking import (
     BmpBooking,
@@ -144,31 +142,27 @@ def auto_booking_dtos(booking: BmpBooking) -> list[BookingDTO]:
     ]
 
 
-def schedule_assistant_accounts() -> InNoHassleAccounts:
-    return get_accounts("schedule-assistant")
-
-
 class BookingClient:
-    def __init__(self, url: str, *, accounts: Callable[[], InNoHassleAccounts] = schedule_assistant_accounts) -> None:
-        self.accounts = accounts
+    def __init__(self, url: str) -> None:
         self.url = url if url.endswith("/") else f"{url}/"
         self._http_client: httpx.AsyncClient | None = None
         self._api: RoomBookingClient | None = None
 
+    def start(self, accounts: InNoHassleAccounts, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        target = settings.room_booking.model_copy(update={"api_url": self.url})
+        auth = ServiceToServiceAuth(accounts, target, audience="room-booking")
+        self._http_client = httpx.AsyncClient(auth=auth, transport=transport)
+        self._api = RoomBookingClient(self._http_client, self.url, timeout=HTTP_TIMEOUT_SECONDS)
+
     @property
     def http_client(self) -> httpx.AsyncClient:
         if self._http_client is None:
-            self._http_client = httpx.AsyncClient()
-        if self._http_client.auth is None:
-            room_booking_settings = settings.room_booking.model_copy(update={"api_url": self.url})
-            self._http_client.auth = ServiceToServiceAuth(
-                self.accounts(), room_booking_settings, audience="room-booking"
-            )
+            raise RuntimeError("Booking client has not been started")
         return self._http_client
 
     def api(self) -> RoomBookingClient:
         if self._api is None:
-            self._api = RoomBookingClient(self.http_client, self.url, timeout=HTTP_TIMEOUT_SECONDS)
+            raise RuntimeError("Booking client has not been started")
         return self._api
 
     async def aclose(self) -> None:

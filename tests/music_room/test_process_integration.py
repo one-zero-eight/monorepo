@@ -19,7 +19,6 @@ import pymupdf
 import pytest
 import respx
 import yaml
-from pydantic import SecretStr
 from pymongo import AsyncMongoClient
 from sqlalchemy import delete, insert
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -27,6 +26,7 @@ from sqlalchemy.pool import NullPool
 
 from src.clients.printers import PrintingOptions, ScanningOptions
 from src.common_datetime import moscow_now, moscow_today
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.music_room.models import Booking, User
 from src.music_room_bot.api_client import MusicRoomApi
 from src.printers_bot.api_client import PrintersApi
@@ -99,7 +99,6 @@ def test_separate_process_workflows_and_single_notification_owner(
     inh_accounts_mock_users: dict,
     internal_signing_key,
     make_internal_token,
-    monkeypatch,
     socket_enabled,
 ):
     from src.printers.config import settings as printer_settings
@@ -201,13 +200,6 @@ def test_separate_process_workflows_and_single_notification_owner(
             printer_url = processes.enter_context(app_process("printers", settings_path, data_path))
 
             async def workflows() -> None:
-                from src.accounts_runtime import get_accounts
-
-                monkeypatch.setattr(get_accounts("music-room-bot"), "api_key", SecretStr("inh_svc_music-bot-test-only"))
-                monkeypatch.setattr(
-                    get_accounts("printers-bot"), "api_key", SecretStr("inh_svc_printers-bot-test-only")
-                )
-
                 # The gateway is an external HTTP boundary here; the receiving applications still perform real
                 # Ed25519/audience/issuer/policy verification in separate OS processes.
                 async def forward(request: httpx.Request) -> httpx.Response:
@@ -260,6 +252,16 @@ def test_separate_process_workflows_and_single_notification_owner(
                 local.route(host="api.innohassle.ru", path__startswith="/printers/v0/").mock(side_effect=forward)
                 music = MusicRoomApi("https://api.innohassle.ru/music-room/v0")
                 printers = PrintersApi("https://api.innohassle.ru/printers/v0")
+                music.start(
+                    InNoHassleAccounts(
+                        service_name="music-room-bot", environment="testing", api_key="inh_svc_music-bot-test-only"
+                    )
+                )
+                printers.start(
+                    InNoHassleAccounts(
+                        service_name="printers-bot", environment="testing", api_key="inh_svc_printers-bot-test-only"
+                    )
+                )
                 try:
                     musician = await music.get_me(1001)
                     assert musician is not None and musician.email == "test-user-1@innopolis.university"

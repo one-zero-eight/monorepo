@@ -14,7 +14,6 @@ import httpx
 import icalendar
 from fastapi import HTTPException
 
-from src.accounts_runtime import get_accounts
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.events import EventsClient
 from src.clients.music_room import MusicRoomClient
@@ -23,6 +22,7 @@ from src.clients.room_booking import RoomBookingClient
 from src.clients.room_booking.models import Booking
 from src.clients.sport_v3.models import TrainingInfoPersonalSchema
 from src.common_config import ServiceToServiceSettings
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
 from src.schedule.config import settings
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
@@ -39,13 +39,15 @@ MOSCOW_TZ = dtm.timezone(dtm.timedelta(hours=3), name="Europe/Moscow")
 class InternalIntegrationClients:
     def __init__(self, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
+        self._accounts: InNoHassleAccounts | None = None
         self._events: EventsClient | None = None
         self._room_booking: RoomBookingClient | None = None
         self._music_room: MusicRoomClient | None = None
         self._sessions: dict[str, httpx.AsyncClient] = {}
         self._sport_http: httpx.AsyncClient | None = None
 
-    def start(self) -> None:
+    def start(self, accounts: InNoHassleAccounts) -> None:
+        self._accounts = accounts
         if settings.events is not None:
             self.events()
         if settings.room_booking is not None:
@@ -54,10 +56,12 @@ class InternalIntegrationClients:
             self.music_room()
 
     def _session(self, aud: str, integration: ServiceToServiceSettings) -> httpx.AsyncClient:
+        if self._accounts is None:
+            raise RuntimeError("Schedule integrations have not been started")
         if aud not in self._sessions:
             self._sessions[aud] = httpx.AsyncClient(transport=self._transport)
         http = self._sessions[aud]
-        http.auth = ServiceToServiceAuth(get_accounts("schedule"), integration, audience=aud)
+        http.auth = ServiceToServiceAuth(self._accounts, integration, audience=aud)
         return http
 
     def _configured(self, aud: str, integration: ServiceToServiceSettings) -> bool:
@@ -101,14 +105,15 @@ class InternalIntegrationClients:
         for http in self._sessions.values():
             await http.aclose()
         self._sessions.clear()
+        self._accounts = None
         self._music_room = self._room_booking = self._events = self._sport_http = None
 
 
 _internal_integration_clients = InternalIntegrationClients()
 
 
-def start_internal_integration_clients() -> None:
-    _internal_integration_clients.start()
+def start_internal_integration_clients(accounts: InNoHassleAccounts) -> None:
+    _internal_integration_clients.start(accounts)
 
 
 async def close_internal_integration_clients() -> None:
@@ -343,7 +348,7 @@ async def get_personal_events_ics(user: ViewUser) -> bytes:
     return content.encode("utf-8")
 
 
-async def get_personal_sport_ics(user: ViewUser) -> bytes:
+async def get_personal_sport_ics(user: ViewUser, accounts: InNoHassleAccounts) -> bytes:
     """Export checked-in trainings from the Sport v3 personal schedule."""
 
     def _training_to_vevent(personal: TrainingInfoPersonalSchema) -> icalendar.Event:
@@ -374,7 +379,7 @@ async def get_personal_sport_ics(user: ViewUser) -> bytes:
     main_calendar = get_base_calendar()
     main_calendar["x-wr-calname"] = f"{user.email} Sport schedule from innohassle.ru"
 
-    sport_token = await get_accounts("schedule").get_sport_token(user.innohassle_id)
+    sport_token = await accounts.get_sport_token(user.innohassle_id)
     _now = aware_utcnow()
     _start = _now - dtm.timedelta(days=7)
     _end = _now + dtm.timedelta(days=7)

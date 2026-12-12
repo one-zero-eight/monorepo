@@ -57,8 +57,8 @@ async def notify_user_about_booking(booking: BookingInfo, auth: NotifyS2SDep, re
 async def lifespan(app: FastAPI):
     from src.music_room_bot.api_client import api_client
 
-    async with accounts_lifespan(app, "music-room-bot", settings):
-        api_client.client()
+    async with accounts_lifespan(app, "music-room-bot", settings) as accounts:
+        api_client.start(accounts)
         yield
 
 

@@ -9,7 +9,6 @@ from urllib.parse import quote_plus
 from beanie import PydanticObjectId
 from fastapi import HTTPException
 
-from src.accounts_runtime import get_accounts
 from src.events.clubs_client import ClubInfo, clubs_client
 from src.events.config import settings
 from src.events.mongo import (
@@ -25,6 +24,7 @@ from src.events.mongo import (
     SubmissionLocale,
 )
 from src.events.schemas import DraftStatus, PublicHost, ResolvedLocation, RestoreSource, RestoreSourceItem, UserRoles
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.maps.maps_repo import get_all_scenes
 
 
@@ -123,8 +123,8 @@ def pick_event_name(locales: dict[str, Locale] | dict[str, SubmissionLocale]) ->
     return None
 
 
-async def resolve_invited_by_name(creator_id: str) -> str:
-    user = await get_accounts("events").get_user(innohassle_id=creator_id)
+async def resolve_invited_by_name(accounts: InNoHassleAccounts, creator_id: str) -> str:
+    user = await accounts.get_user(innohassle_id=creator_id)
     if user is None:
         return creator_id
     name = (user.innopolis_info.name or "").strip()

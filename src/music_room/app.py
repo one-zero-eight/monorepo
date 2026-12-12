@@ -25,14 +25,16 @@ from src.music_room.storage import SQLAlchemyStorage
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    async with accounts_lifespan(app, "music-room", settings):
+    async with accounts_lifespan(app, "music-room", settings) as accounts:
         storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
         notifications: asyncio.Task[None] | None = None
         try:
             async with storage.engine.connect() as connection:
                 await connection.execute(select(1))
             app.state.sql_storage = storage
-            notifications = asyncio.create_task(run_booking_notifications(storage), name="booking-notifications")
+            notifications = asyncio.create_task(
+                run_booking_notifications(storage, accounts), name="booking-notifications"
+            )
             yield
         finally:
             if notifications is not None:

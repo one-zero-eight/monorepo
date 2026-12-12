@@ -200,6 +200,8 @@ def test_integration_clients_close_and_reopen(schedule_client: TestClient, monke
                 200, json={"event_groups": ["group"]}
             )
             for _ in range(2):
+                internal.start(schedule_client.app.state.inh_accounts)
+                assistant.start(schedule_client.app.state.inh_accounts)
                 assert await internal.room_booking().room_booking_s2s_get_user_bookings("user") == []
                 assert await assistant.get_user_predefined("user@example.test") == ["group"]
                 await internal.aclose()

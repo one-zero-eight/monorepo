@@ -76,7 +76,7 @@ def printers_headers(make_service_token: MakeServiceToken) -> dict[str, str]:
 
 
 @pytest.fixture(autouse=True)
-def reset_cups(request: pytest.FixtureRequest, cups_server: Mock, make_service_token, monkeypatch) -> None:
+def reset_cups(request: pytest.FixtureRequest, cups_server: Mock) -> None:
     cups_server.reset_mock()
     cups_server.getJobAttributes.return_value = {
         "job-state": 5,
@@ -85,11 +85,14 @@ def reset_cups(request: pytest.FixtureRequest, cups_server: Mock, make_service_t
     }
     if "printers_client" in request.fixturenames:
         client = request.getfixturevalue("printers_client")
-        from src.accounts_runtime import get_accounts
-
-        monkeypatch.setattr(get_accounts("printers-bot"), "api_key", SecretStr("inh_svc_printers-bot-test-only"))
         from src.printers.modules.printing.repository import printing_repository
         from src.printers.modules.scanning.repository import scanning_repository
 
         client.portal.call(printing_repository.close)
         client.portal.call(scanning_repository.close)
+
+
+@pytest.fixture
+def printers_bot_accounts(caller_accounts):
+    caller_accounts.api_key = SecretStr("inh_svc_printers-bot-test-only")
+    return caller_accounts

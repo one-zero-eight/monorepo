@@ -7,8 +7,8 @@ from typing import cast
 import httpx
 from fastapi import HTTPException
 
-from src.accounts_runtime import get_accounts
 from src.auth import Auth, UserClaims
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.room_booking.modules.bookings.exchange_repository import exchange_booking_repository
 from src.room_booking.modules.bookings.schemas import Booking, CreateBookingRequest, PatchBookingRequest
 from src.room_booking.modules.bookings.service import (
@@ -148,6 +148,7 @@ async def cancel_booking(user: UserClaims, outlook_booking_id: str, *, own_only:
 
 
 async def get_user_bookings(
+    accounts: InNoHassleAccounts,
     user_id: str,
     start: dtm.datetime | None = None,
     end: dtm.datetime | None = None,
@@ -155,7 +156,7 @@ async def get_user_bookings(
     start, end = booking_window(start, end)
 
     try:
-        innohassle_user = await get_accounts("room-booking").get_user(innohassle_id=user_id)
+        innohassle_user = await accounts.get_user(innohassle_id=user_id)
     except httpx.HTTPStatusError as e:
         raise HTTPException(e.response.status_code, e.response.json())
 

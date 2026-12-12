@@ -7,8 +7,9 @@ import pytest
 import respx
 from fastapi import FastAPI
 
-from src.accounts_runtime import accounts_lifespan, get_accounts, start_accounts
+from src.accounts_runtime import AccountsDep, accounts_lifespan, request_accounts
 from src.common_config import AccountsSettings, ServiceSettingsBase
+from src.dependencies import INH_TOKEN_AUTH
 
 API_URL = "https://runtime-accounts.test/accounts/v0"
 
@@ -50,27 +51,24 @@ async def test_failed_or_cancelled_key_loading_closes_http_and_never_registers(
         else:
             route.respond(503)
         with pytest.raises(asyncio.CancelledError if cancelled else httpx.HTTPStatusError):
-            await start_accounts(app, "failed-runtime", runtime_settings)
+            async with accounts_lifespan(app, "failed-runtime", runtime_settings):
+                pytest.fail("Lifespan started without verification keys")
     assert len(http_clients) == 1 and http_clients[0].is_closed
     assert not hasattr(app.state, "inh_accounts")
-    with pytest.raises(RuntimeError, match="not been started"):
-        get_accounts("failed-runtime")
 
 
 @pytest.mark.asyncio
-async def test_ownership_closes_on_later_startup_failure_and_keeps_other_service_alive(
-    runtime_settings, http_clients, internal_signing_key
-):
+async def test_lifespans_isolate_two_apps_of_the_same_service(runtime_settings, http_clients, internal_signing_key):
     first, second = FastAPI(), FastAPI()
     with respx.mock(assert_all_mocked=True) as boundary:
         boundary.get(API_URL + "/.well-known/dev-jwks.json").respond(
             200, json={"keys": [internal_signing_key.as_dict(private=False)]}
         )
-        async with accounts_lifespan(first, "first-runtime", runtime_settings) as first_client:
-            assert first.state.inh_accounts is get_accounts("first-runtime") is first_client
+        async with accounts_lifespan(first, "clubs", runtime_settings) as first_client:
+            assert first.state.inh_accounts is first_client
 
             async def fail_during_startup():
-                async with accounts_lifespan(second, "second-runtime", runtime_settings) as second_client:
+                async with accounts_lifespan(second, "clubs", runtime_settings) as second_client:
                     assert second.state.inh_accounts is second_client and second_client is not first_client
                     raise RuntimeError("later resource failed")
 
@@ -78,8 +76,35 @@ async def test_ownership_closes_on_later_startup_failure_and_keeps_other_service
                 await fail_during_startup()
             assert http_clients[1].is_closed and not http_clients[0].is_closed
             assert not hasattr(second.state, "inh_accounts")
-            assert get_accounts("first-runtime") is first_client
-            with pytest.raises(RuntimeError, match="not been started"):
-                get_accounts("second-runtime")
+            assert first.state.inh_accounts is first_client
     assert all(client.is_closed for client in http_clients)
     assert not hasattr(first.state, "inh_accounts")
+
+
+@pytest.mark.asyncio
+async def test_accounts_dependency_override_is_shared_by_auth_and_route(internal_signing_key, make_internal_token):
+    from src.inh_accounts_sdk import InNoHassleAccounts
+
+    app = FastAPI()
+    sdk = InNoHassleAccounts(service_name="clubs", environment="testing")
+    sdk.key_set = {"keys": [internal_signing_key.as_dict(private=False)]}
+    calls = []
+
+    async def override():
+        calls.append(sdk)
+        return sdk
+
+    app.dependency_overrides[request_accounts] = override
+
+    @app.get("/me")
+    async def me(user: INH_TOKEN_AUTH, accounts: AccountsDep):
+        assert accounts is sdk
+        return user.uid
+
+    uid = "507f1f77bcf86cd799439011"
+    token = make_internal_token("clubs", uid=uid)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/me", headers={"Authorization": "Bearer " + token})
+    assert response.status_code == 200 and response.json() == uid
+    assert calls == [sdk]
+    await sdk.aclose()

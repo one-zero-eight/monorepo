@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, EmailStr
 
-from src.accounts_runtime import get_accounts
+from src.accounts_runtime import AccountsDep
 from src.logging_ import logger
 from src.room_booking.dependencies import UserOrAiAuthDep, VerifiedDep, VerifiedOrRoomTvDep
 from src.room_booking.modules.bookings import operations
@@ -110,6 +110,7 @@ class AttendeeDetails(BaseModel):
 async def get_attendee_details(
     outlook_booking_id: str,
     user_email: EmailStr,
+    accounts: AccountsDep,
     auth: VerifiedOrRoomTvDep,
 ) -> AttendeeDetails:
     identification = auth.user.email if auth.user is not None else auth.room.resource_email if auth.room else None
@@ -120,7 +121,7 @@ async def get_attendee_details(
         )
         raise HTTPException(400, "Invalid email")
 
-    searched_user = await get_accounts("room-booking").get_user(email=user_email)
+    searched_user = await accounts.get_user(email=user_email)
 
     if searched_user is None:
         raise HTTPException(404, "Details not found")

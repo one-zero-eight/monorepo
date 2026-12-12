@@ -6,14 +6,13 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from src.accounts_runtime import get_accounts
 from src.clients.music_room_bot import BookingInfo, MusicRoomBotClient
 from src.common_datetime import MOSCOW_TZ
 from src.music_room_bot.api_client import MusicRoomApi
 
 
 @pytest.mark.asyncio
-async def test_per_request_actor_and_process_token_do_not_leak_between_users_or_background(monkeypatch):
+async def test_per_request_actor_and_process_token_do_not_leak_between_users_or_background(caller_accounts):
     captured = []
 
     def boundary(request):
@@ -33,10 +32,10 @@ async def test_per_request_actor_and_process_token_do_not_leak_between_users_or_
             return httpx.Response(200, json={"status": "success"})
         return httpx.Response(200, json=[])
 
-    monkeypatch.setattr(get_accounts("music-room-bot"), "api_key", SecretStr("inh_svc_test-process-token"))
+    caller_accounts.api_key = SecretStr("inh_svc_test-process-token")
     api = MusicRoomApi("https://api.innohassle.ru")
-    await api.aclose()
-    api._http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    api.start(caller_accounts, http=http)
     try:
         await api.get_user_bookings(1001)
         await api.get_daily_bookings(1001, "2030-01-07")
@@ -49,10 +48,10 @@ async def test_per_request_actor_and_process_token_do_not_leak_between_users_or_
         assert captured[-2].url.path == "/s2s/users/export"
         assert captured[-1].url.path == "/users/export"
         assert all("as_bot" not in r.url.params for r in captured)
-        assert "Authorization" not in api._http.headers
-        assert "X-Telegram-User-Id" not in api._http.headers
+        assert "Authorization" not in http.headers
+        assert "X-Telegram-User-Id" not in http.headers
         assert all(r.extensions["timeout"]["read"] == 5 for r in captured)
-        monkeypatch.setattr(get_accounts("music-room-bot"), "api_key", SecretStr("inh_svc_updated-process-token"))
+        caller_accounts.api_key = SecretStr("inh_svc_updated-process-token")
         await asyncio.gather(api.get_user_bookings(1001), api.get_user_bookings(1002))
         assert {r.headers["X-Telegram-User-Id"] for r in captured[-2:]} == {"1001", "1002"}
         assert all(r.headers["Authorization"] == "Bearer inh_svc_updated-process-token" for r in captured[-2:])
@@ -61,7 +60,7 @@ async def test_per_request_actor_and_process_token_do_not_leak_between_users_or_
 
 
 @pytest.mark.asyncio
-async def test_admin_status_carries_requester_separately_from_target(monkeypatch):
+async def test_admin_status_carries_requester_separately_from_target(caller_accounts):
     from src.clients.music_room import UserStatus
 
     captured = []
@@ -70,10 +69,10 @@ async def test_admin_status_carries_requester_separately_from_target(monkeypatch
         captured.append(request)
         return httpx.Response(200, json={"status": "success"})
 
-    monkeypatch.setattr(get_accounts("music-room-bot"), "api_key", SecretStr("inh_svc_test-process-token"))
+    caller_accounts.api_key = SecretStr("inh_svc_test-process-token")
     api = MusicRoomApi("https://api.innohassle.ru")
-    await api.aclose()
-    api._http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    api.start(caller_accounts, http=http)
     try:
         assert await api.set_user_status(1001, 1002, UserStatus.SENIOR)
         request = captured[0]
@@ -125,7 +124,7 @@ async def test_api_to_bot_generated_request_uses_s2s_without_recipient_impersona
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [200, 400, 403, 409])
-async def test_registration_sends_identity_only_in_credentials(monkeypatch, status):
+async def test_registration_sends_identity_only_in_credentials(caller_accounts, status):
     captured = []
 
     def boundary(request):
@@ -145,10 +144,10 @@ async def test_registration_sends_identity_only_in_credentials(monkeypatch, stat
             },
         )
 
-    monkeypatch.setattr(get_accounts("music-room-bot"), "api_key", SecretStr("inh_svc_test-process-token"))
+    caller_accounts.api_key = SecretStr("inh_svc_test-process-token")
     api = MusicRoomApi("https://api.innohassle.ru")
-    await api.aclose()
-    api._http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
+    api.start(caller_accounts, http=http)
     try:
         result = await api.start_registration(1001)
         assert result[0] is (True if status == 200 else False if status == 409 else None)

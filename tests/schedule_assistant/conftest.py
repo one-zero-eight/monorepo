@@ -184,15 +184,9 @@ def schedule_assistant_client(request: pytest.FixtureRequest) -> Iterator[TestCl
 
 
 @pytest.fixture(scope="function")
-def fastapi_app(schedule_assistant_postgres: None) -> FastAPI:
-    from src.accounts_runtime import get_accounts
+def fastapi_app(schedule_assistant_client: TestClient) -> FastAPI:
     from src.schedule_assistant.app import app
-    from src.schedule_assistant.storage import get_engine, get_session_factory
 
-    # Reuse the session-scoped engine and scoped SDK; only refresh app.state bindings.
-    app.state.inh_accounts = get_accounts("schedule-assistant")
-    app.state.engine = get_engine()
-    app.state.sessionmaker = get_session_factory()
     return app
 
 
@@ -206,9 +200,7 @@ async def fastapi_test_client(
 
 @pytest_asyncio.fixture(scope="function")
 async def inh_accounts_key_set(fastapi_app: FastAPI) -> None:
-    from src.accounts_runtime import get_accounts
-
-    await get_accounts("schedule-assistant").update_key_set()
+    await fastapi_app.state.inh_accounts.update_key_set()
 
 
 @pytest.fixture(scope="function")

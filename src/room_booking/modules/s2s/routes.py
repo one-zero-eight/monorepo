@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path, Query
 
+from src.accounts_runtime import AccountsDep
 from src.auth.scopes import ACCOUNTS_ID_PATTERN
 from src.room_booking.config_schema import Room
 from src.room_booking.dependencies import S2SActorDep, S2SDep
@@ -36,13 +37,14 @@ async def bookings(
 
 @router.get("/user/{user_id}/bookings")
 async def get_user_bookings(
+    accounts: AccountsDep,
     auth: S2SDep,
     user_id: Annotated[str, Path(pattern=f"^{ACCOUNTS_ID_PATTERN}$")],
     start: dtm.datetime | None = None,
     end: dtm.datetime | None = None,
 ) -> list[Booking]:
     auth.audit_target("room-booking.user-feed", {"user_id": user_id})
-    return await operations.get_user_bookings(user_id, start, end)
+    return await operations.get_user_bookings(accounts, user_id, start, end)
 
 
 @router.get("/room/{id}/can-book")

@@ -4,11 +4,11 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.accounts_runtime import get_accounts
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.schedule_assistant import ScheduleAssistantClient as GeneratedScheduleAssistantClient
 from src.clients.schedule_assistant.exceptions import ApiError, ClientError
 from src.clients.schedule_assistant.models import BatchAliasesIcsRequest
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.schedule.config import settings
 
 TIMEOUT = 60
@@ -27,7 +27,13 @@ class ScheduleAssistantClient:
     def __init__(self) -> None:
         self._http: httpx.AsyncClient | None = None
         self._api: GeneratedScheduleAssistantClient | None = None
+        self._accounts: InNoHassleAccounts | None = None
         self._integration = None
+
+    def start(self, accounts: InNoHassleAccounts) -> None:
+        self._accounts = accounts
+        if settings.schedule_assistant is not None:
+            self.client()
 
     @staticmethod
     def _raise_upstream_error(error: ClientError) -> NoReturn:
@@ -39,15 +45,19 @@ class ScheduleAssistantClient:
         integration = settings.schedule_assistant
         if integration is None:
             raise RuntimeError("Schedule Assistant integration is not configured")
+        if self._accounts is None:
+            raise RuntimeError("Schedule Assistant client has not been started")
         if self._http is None:
             self._http = httpx.AsyncClient()
         if self._api is None or self._integration is not integration:
             self._integration = integration
-            self._http.auth = ServiceToServiceAuth(get_accounts("schedule"), integration, audience="schedule-assistant")
+            self._http.auth = ServiceToServiceAuth(self._accounts, integration, audience="schedule-assistant")
             self._api = GeneratedScheduleAssistantClient(self._http, integration.api_url, timeout=TIMEOUT)
         return self._api
 
     async def aclose(self) -> None:
+        self._accounts = None
+        self._integration = None
         if self._http is not None:
             await self._http.aclose()
             self._http = None

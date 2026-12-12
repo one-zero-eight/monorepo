@@ -38,16 +38,15 @@ async def lifespan(app: FastAPI):
     from src.schedule.modules.ics.utils import close_internal_integration_clients, start_internal_integration_clients
     from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
 
-    async with accounts_lifespan(app, "schedule", settings):
+    async with accounts_lifespan(app, "schedule", settings) as accounts:
         storage = SQLAlchemyStorage.from_url(settings.db_url.get_secret_value())
         app.state.sql_storage = storage
 
         setup_predefined_data_from_file()
 
         try:
-            start_internal_integration_clients()
-            if settings.schedule_assistant is not None:
-                schedule_assistant_client.client()
+            start_internal_integration_clients(accounts)
+            schedule_assistant_client.start(accounts)
             yield
         finally:
             await close_internal_integration_clients()

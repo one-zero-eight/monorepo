@@ -444,8 +444,7 @@ async def run_soak(args: argparse.Namespace) -> int:
         key,
         algorithms=["Ed25519"],
     )
-    client = BookingClient("http://stand.invalid", accounts=lambda: sender)
-    client._http_client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app))
+    client = BookingClient("http://stand.invalid")
     sim = ExchangeSimulator()
     due = args.until
     counts = args.counts
@@ -466,6 +465,7 @@ async def run_soak(args: argparse.Namespace) -> int:
             patch.object(jobs, "booking_client", client),
             patch.object(jobs, "STOP_CHECK_S", 0.05),
         ):
+            client.start(sender, transport=httpx.ASGITransport(app=app))
             for cycle in itertools.count(1):
                 if dtm.datetime.now(MSK) >= due:
                     break

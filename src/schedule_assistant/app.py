@@ -25,12 +25,12 @@ async def lifespan(app: FastAPI):
     from src.schedule_assistant.modules.bookings.jobs import resume_jobs, stop_background_jobs
     from src.schedule_assistant.storage import clear_engine_cache, get_engine, get_session_factory
 
-    async with accounts_lifespan(app, "schedule-assistant", settings):
+    async with accounts_lifespan(app, "schedule-assistant", settings) as accounts:
         engine = get_engine()
         app.state.engine = engine
         app.state.sessionmaker = get_session_factory()
         try:
-            booking_client.api()
+            booking_client.start(accounts)
             resume_jobs()
             yield
         finally:

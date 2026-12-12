@@ -21,19 +21,21 @@ def page_digests(document: pymupdf.Document) -> list[bytes]:
 
 
 def test_prepare_print_cancel_and_user_isolation(
-    printers_client: TestClient, cups_server: Mock, make_internal_token, inh_accounts_mock_users
+    printers_client: TestClient, cups_server: Mock, make_internal_token, inh_accounts_mock_users, printers_bot_accounts
 ):
     async def scenario() -> None:
         api = PrintersApi("https://api.innohassle.ru/printers/v0")
-        await api.aclose()
-        api._http = httpx.AsyncClient(
-            transport=gateway_transport(
-                printers_client.app,
-                "printers",
-                {"inh_svc_printers-bot-test-only": "printers/bot"},
-                inh_accounts_mock_users,
-                make_internal_token,
-            )
+        api.start(
+            printers_bot_accounts,
+            http=httpx.AsyncClient(
+                transport=gateway_transport(
+                    printers_client.app,
+                    "printers",
+                    {"inh_svc_printers-bot-test-only": "printers/bot"},
+                    inh_accounts_mock_users,
+                    make_internal_token,
+                )
+            ),
         )
         try:
             prepared = await api.prepare_document(3001, "scan.pdf", io.BytesIO(SCANS.read_bytes()))
@@ -81,19 +83,21 @@ def test_prepare_print_cancel_and_user_isolation(
 
 
 def test_manual_and_adf_scan_merge_remove_and_crop(
-    printers_client: TestClient, make_internal_token, inh_accounts_mock_users
+    printers_client: TestClient, make_internal_token, inh_accounts_mock_users, printers_bot_accounts
 ):
     async def scenario() -> None:
         api = PrintersApi("https://api.innohassle.ru/printers/v0")
-        await api.aclose()
-        api._http = httpx.AsyncClient(
-            transport=gateway_transport(
-                printers_client.app,
-                "printers",
-                {"inh_svc_printers-bot-test-only": "printers/bot"},
-                inh_accounts_mock_users,
-                make_internal_token,
-            )
+        api.start(
+            printers_bot_accounts,
+            http=httpx.AsyncClient(
+                transport=gateway_transport(
+                    printers_client.app,
+                    "printers",
+                    {"inh_svc_printers-bot-test-only": "printers/bot"},
+                    inh_accounts_mock_users,
+                    make_internal_token,
+                )
+            ),
         )
         scanner = Scanner(display_name="Test scanner", name="test-scanner", escl="https://scanner.test/eSCL")
         scan_bytes = SCANS.read_bytes()

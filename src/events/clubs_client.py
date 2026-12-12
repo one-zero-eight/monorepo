@@ -4,13 +4,13 @@ import asyncio
 
 import httpx
 
-from src.accounts_runtime import get_accounts
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.clubs import ApiError
 from src.clients.clubs import ClubsClient as GeneratedClubsClient
 from src.common_pydantic import BaseSchema
 from src.events.config import settings
 from src.events.schemas import OwnedClub
+from src.inh_accounts_sdk import InNoHassleAccounts
 
 
 class ClubInfo(BaseSchema):
@@ -25,13 +25,16 @@ class ClubsClient:
         self._http: httpx.AsyncClient | None = None
         self._client: GeneratedClubsClient | None = None
 
+    def start(self, accounts: InNoHassleAccounts, *, http: httpx.AsyncClient | None = None) -> None:
+        target = settings.clubs.model_copy(update={"api_url": self._api_url})
+        auth = ServiceToServiceAuth(accounts, target, audience="clubs")
+        self._http = http if http is not None else httpx.AsyncClient()
+        self._http.auth = auth
+        self._client = GeneratedClubsClient(self._http, self._api_url)
+
     def client(self) -> GeneratedClubsClient:
         if self._client is None:
-            if self._http is None:
-                self._http = httpx.AsyncClient()
-            clubs_settings = settings.clubs.model_copy(update={"api_url": self._api_url})
-            self._http.auth = ServiceToServiceAuth(get_accounts("events"), clubs_settings, audience="clubs")
-            self._client = GeneratedClubsClient(self._http, self._api_url)
+            raise RuntimeError("GeneratedClubsClient has not been started")
         return self._client
 
     async def aclose(self) -> None:

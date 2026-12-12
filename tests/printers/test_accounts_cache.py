@@ -2,8 +2,6 @@ import asyncio
 
 import httpx
 
-from src.accounts_runtime import get_accounts
-
 
 def test_concurrent_bot_requests_use_signed_actor_without_accounts_lookups(printers_client, make_service_token):
     actors = [f"{index:024x}" for index in range(1, 46)]
@@ -25,7 +23,7 @@ def test_concurrent_bot_requests_use_signed_actor_without_accounts_lookups(print
 
             await asyncio.gather(*(request_user(actor) for actor in actors))
 
-    hooks = get_accounts("printers").get_authorized_client().event_hooks["request"]
+    hooks = printers_client.app.state.inh_accounts.get_authorized_client().event_hooks["request"]
     hooks.append(record)
     try:
         asyncio.run(scenario())

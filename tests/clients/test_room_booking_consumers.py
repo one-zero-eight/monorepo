@@ -8,18 +8,18 @@ import pytest
 import respx
 from pydantic import SecretStr
 
-from src.accounts_runtime import get_accounts
 from src.clients.room_booking import BmpDeleteRequest, BmpExpectedPlacement, BmpRoomWindow, BmpUpdateRequest
 from src.schedule_assistant.modules.bookings.client import BookingClient
 
 
 @pytest.mark.asyncio
 async def test_assistant_all_machine_operations_reuse_process_credential_and_preserve_wire_contract(
-    monkeypatch, make_service_token
+    caller_accounts, make_service_token
 ):
     token = make_service_token("room-booking/s2s users", sub="assistant-process")
-    monkeypatch.setattr(get_accounts("schedule-assistant"), "api_key", SecretStr(token))
+    caller_accounts.api_key = SecretStr(token)
     client = BookingClient("https://api.innohassle.ru/room-booking/v0")
+    client.start(caller_accounts)
     start = dtm.datetime(2027, 1, 4, 10, tzinfo=dtm.UTC)
     end = start + dtm.timedelta(hours=1)
     placement = {"room_id": "3.1", "start": start, "end": end}
@@ -79,7 +79,7 @@ async def test_assistant_all_machine_operations_reuse_process_credential_and_pre
             assert changed["participant_emails"] == ["invited@example.test"]
             assert json.loads(delete.calls[0].request.content)[0]["booking_id"] == "auto-1"
             replacement = make_service_token("room-booking/s2s users", sub="reloaded-process")
-            monkeypatch.setattr(get_accounts("schedule-assistant"), "api_key", SecretStr(replacement))
+            caller_accounts.api_key = SecretStr(replacement)
             await client.get_rooms()
             assert rooms.calls[-1].request.headers["authorization"] == f"Bearer {replacement}"
         finally:
@@ -87,11 +87,10 @@ async def test_assistant_all_machine_operations_reuse_process_credential_and_pre
 
 
 @pytest.mark.asyncio
-async def test_assistant_mutation_timeout_is_not_retried(make_service_token, monkeypatch):
-    monkeypatch.setattr(
-        get_accounts("schedule-assistant"), "api_key", SecretStr(make_service_token("room-booking/s2s"))
-    )
+async def test_assistant_mutation_timeout_is_not_retried(make_service_token, caller_accounts):
+    caller_accounts.api_key = SecretStr(make_service_token("room-booking/s2s"))
     client = BookingClient("https://api.innohassle.ru/room-booking/v0")
+    client.start(caller_accounts)
     from src.clients.room_booking import TransportError
 
     with respx.mock(assert_all_called=True) as mock:

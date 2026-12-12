@@ -8,7 +8,6 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from src.accounts_runtime import get_accounts
 from src.clients.sport_v3.exceptions import ApiError, ResponseValidationError
 from src.schedule.config import settings
 from src.schedule.config_schema import MusicRoomSettings, SportSettings
@@ -123,7 +122,7 @@ def test_music_room_missing_user(schedule_client: TestClient, user_headers: dict
 @pytest.mark.parametrize(
     "status,content,detail", [(503, "unavailable", "Error fetching calendar"), (200, "bad", "Invalid ICS format")]
 )
-async def test_music_room_calendar_errors(integrations, status: int, content: str, detail: str):
+async def test_music_room_calendar_errors(schedule_client, integrations, status: int, content: str, detail: str):
     with respx.mock(assert_all_called=True) as mock:
         mock.get(f"{MUSIC_URL}/s2s/music-room.ics").respond(status, text=content)
         chunks = await get_music_room_ics()
@@ -148,7 +147,7 @@ def test_sport_v3_schedule_contract(
         params = {"access_key": key}
     with respx.mock(assert_all_called=True) as mock:
         token = mock.get(
-            f"{get_accounts('schedule').api_url}/tokens/generate-sport-token",
+            f"{schedule_client.app.state.inh_accounts.api_url}/tokens/generate-sport-token",
             params={"innohassle_id": "507f1f77bcf86cd799439050"},
         ).respond(200, json={"access_token": "sport-token"})
         schedule = mock.get(f"{SPORT_URL}/users/me/schedule").respond(
@@ -192,21 +191,23 @@ def test_sport_v3_schedule_contract(
     "status,payload,error",
     [(403, {"detail": "Forbidden"}, ApiError), (200, [{"title": "legacy"}], ResponseValidationError)],
 )
-async def test_sport_v3_rejects_upstream_errors_and_legacy_payload(integrations, status: int, payload, error):
+async def test_sport_v3_rejects_upstream_errors_and_legacy_payload(
+    caller_accounts, integrations, status: int, payload, error
+):
     with respx.mock(assert_all_called=True) as mock:
-        mock.get(f"{get_accounts('schedule').api_url}/tokens/generate-sport-token").respond(
+        mock.get(f"{caller_accounts.api_url}/tokens/generate-sport-token").respond(
             200, json={"access_token": "sport-token"}
         )
         mock.get(f"{SPORT_URL}/users/me/schedule").respond(status, json=payload)
         with pytest.raises(error):
-            await get_personal_sport_ics(_user())
+            await get_personal_sport_ics(_user(), caller_accounts)
 
 
 @pytest.mark.asyncio
-async def test_sport_requires_linked_account(integrations):
+async def test_sport_requires_linked_account(caller_accounts, integrations):
     user = _user().model_copy(update={"innohassle_id": None})
     with pytest.raises(HTTPException, match="User has no innohassle account linked") as error:
-        await get_personal_sport_ics(user)
+        await get_personal_sport_ics(user, caller_accounts)
     assert error.value.status_code == 404
 
 

@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from starlette import status
 
-from src.accounts_runtime import get_accounts
+from src.accounts_runtime import AccountsDep
 from src.clubs.config import settings
 from src.clubs.modules.clubs import clubs_repo
 from src.clubs.modules.users import users_repo
@@ -55,6 +55,7 @@ async def change_role(
     role: UserRole,
     user_to_change_email: str,
     current_user: INH_TOKEN_AUTH,
+    accounts: AccountsDep,
 ) -> None:
     """Change role of user by email."""
     if current_user.email not in settings.superadmin_emails:
@@ -62,7 +63,7 @@ async def change_role(
             f"User {current_user.email} tried to change role of user {user_to_change_email} to {role} but he is not a superadmin"
         )
         raise HTTPException(status_code=403, detail="Only superadmin can change role")
-    user_to_change = await get_accounts("clubs").get_user(email=user_to_change_email)
+    user_to_change = await accounts.get_user(email=user_to_change_email)
     if not user_to_change:
         raise HTTPException(status_code=404, detail="User to change not found")
     await users_repo.change_role_of_user(user_to_change.id, role)

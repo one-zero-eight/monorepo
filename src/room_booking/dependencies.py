@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Query
 
-from src.accounts_runtime import get_accounts
+from src.accounts_runtime import AccountsDep
 from src.auth import Accept, Auth, ServiceJWT, TvClaims, TvJWT, UserClaims, UserJWT
 from src.auth.accept import IncorrectCredentialsException
 from src.auth.scopes import ACCOUNTS_ID_PATTERN
@@ -31,9 +31,10 @@ UserOrAiDep = Annotated[UserClaims, Depends(current_user)]
 
 async def s2s_actor(
     auth: S2SDep,
+    accounts: AccountsDep,
     actor_user_id: Annotated[str, Query(pattern=f"^{ACCOUNTS_ID_PATTERN}$")],
 ) -> UserClaims:
-    account = await get_accounts("room-booking").get_user(innohassle_id=actor_user_id)
+    account = await accounts.get_user(innohassle_id=actor_user_id)
     if account is None or account.id != actor_user_id:
         raise HTTPException(403, "Accounts actor is unavailable")
     actor = account.user_claims()

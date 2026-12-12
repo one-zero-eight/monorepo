@@ -105,7 +105,7 @@ class TelegramBoundary(BaseSession):
 
 
 @asynccontextmanager
-async def flow(app, monkeypatch, users, make_internal_token):
+async def flow(app, monkeypatch, users, make_internal_token, printers_bot_accounts):
     monkeypatch.setattr(api_client, "_api_url", "https://api.innohassle.ru")
     captured = []
 
@@ -153,8 +153,7 @@ async def flow(app, monkeypatch, users, make_internal_token):
             event_hooks={"request": [capture]},
         ) as http,
     ):
-        monkeypatch.setattr(api_client, "_client", None)
-        monkeypatch.setattr(api_client, "_http", http)
+        api_client.start(printers_bot_accounts, http=http)
         with respx.mock(assert_all_called=False, assert_all_mocked=False) as equipment:
             equipment.head("http://printer.test:631").respond(405)
             equipment.get("http://printer.test:631").respond(200, text="<html></html>")
@@ -173,12 +172,15 @@ async def flow(app, monkeypatch, users, make_internal_token):
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
+                await api_client.aclose()
                 await dispatcher.storage.close()
 
 
 @pytest.fixture
-def bot_flow(printers_client, monkeypatch, inh_accounts_mock_users, make_internal_token):
-    return lambda: flow(printers_client.app, monkeypatch, inh_accounts_mock_users, make_internal_token)
+def bot_flow(printers_client, monkeypatch, inh_accounts_mock_users, make_internal_token, printers_bot_accounts):
+    return lambda: flow(
+        printers_client.app, monkeypatch, inh_accounts_mock_users, make_internal_token, printers_bot_accounts
+    )
 
 
 def context(dispatcher, bot, chat_id, actor):

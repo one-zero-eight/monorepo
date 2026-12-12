@@ -6,7 +6,6 @@ import pytest_asyncio
 import respx
 from pydantic import SecretStr
 
-from src.accounts_runtime import get_accounts
 from src.clients.clubs import ApiError, ResponseValidationError, TransportError
 from src.events.clubs_client import ClubInfo, ClubsClient
 from src.events.schemas import OwnedClub
@@ -16,8 +15,9 @@ API_URL = "https://api.innohassle.ru/clubs/v0"
 
 
 @pytest_asyncio.fixture
-async def adapter() -> AsyncIterator[ClubsClient]:
+async def adapter(caller_accounts) -> AsyncIterator[ClubsClient]:
     client = ClubsClient(f"{API_URL}/")
+    client.start(caller_accounts)
     try:
         yield client
     finally:
@@ -26,12 +26,12 @@ async def adapter() -> AsyncIterator[ClubsClient]:
 
 @pytest.mark.asyncio
 async def test_adapter_reads_current_process_credential_without_identity_headers(
-    adapter, respx_mock, monkeypatch, make_service_token
+    adapter, respx_mock, caller_accounts, make_service_token
 ):
     route = respx_mock.get(f"{API_URL}/s2s/clubs/").respond(200, json=[])
     for sub in ("initial", "reloaded"):
         token = make_service_token("clubs/s2s users", sub=sub)
-        monkeypatch.setattr(get_accounts("events"), "api_key", SecretStr(token))
+        caller_accounts.api_key = SecretStr(token)
         assert await adapter.list_all_clubs() == []
         request = route.calls.last.request
         assert request.headers["Authorization"] == f"Bearer {token}"
@@ -41,7 +41,9 @@ async def test_adapter_reads_current_process_credential_without_identity_headers
 
 
 @pytest.mark.asyncio
-async def test_list_owned_clubs_preserves_local_dto(adapter: ClubsClient, respx_mock: respx.MockRouter):
+async def test_list_owned_clubs_preserves_local_dto(
+    caller_accounts, adapter: ClubsClient, respx_mock: respx.MockRouter
+):
     route = respx_mock.get(f"{API_URL}/s2s/clubs/owned-by/leader").respond(
         200, json=[{"club_id": CLUB_ID, "title": CLUB_TITLE}]
     )
@@ -49,28 +51,30 @@ async def test_list_owned_clubs_preserves_local_dto(adapter: ClubsClient, respx_
     clubs = await adapter.list_owned_clubs("leader")
 
     assert clubs == [OwnedClub(club_id=CLUB_ID, title=CLUB_TITLE)]
-    assert route.calls.last.request.headers["Authorization"] == f"Bearer {get_accounts('events').api_key_value()}"
+    assert route.calls.last.request.headers["Authorization"] == f"Bearer {caller_accounts.api_key_value()}"
 
 
 @pytest.mark.asyncio
-async def test_list_all_clubs_maps_complete_callee_response(adapter: ClubsClient, respx_mock: respx.MockRouter):
+async def test_list_all_clubs_maps_complete_callee_response(
+    caller_accounts, adapter: ClubsClient, respx_mock: respx.MockRouter
+):
     route = respx_mock.get(f"{API_URL}/s2s/clubs/").respond(200, json=[club_payload()])
 
     clubs = await adapter.list_all_clubs()
 
     assert clubs == [OwnedClub(club_id=CLUB_ID, title=CLUB_TITLE)]
-    assert route.calls.last.request.headers["Authorization"] == f"Bearer {get_accounts('events').api_key_value()}"
+    assert route.calls.last.request.headers["Authorization"] == f"Bearer {caller_accounts.api_key_value()}"
 
 
 @pytest.mark.asyncio
-async def test_get_clubs_omits_only_missing_clubs(adapter: ClubsClient, respx_mock: respx.MockRouter):
+async def test_get_clubs_omits_only_missing_clubs(caller_accounts, adapter: ClubsClient, respx_mock: respx.MockRouter):
     route = respx_mock.get(f"{API_URL}/s2s/clubs/by-id/{CLUB_ID}").respond(200, json=club_payload())
     respx_mock.get(f"{API_URL}/s2s/clubs/by-id/{CLUB_ID_2}").respond(404, json={"detail": "Club not found"})
 
     clubs = await adapter.get_clubs({CLUB_ID, CLUB_ID_2})
 
     assert clubs == {CLUB_ID: ClubInfo(id=CLUB_ID, title=CLUB_TITLE, slug=CLUB_SLUG)}
-    assert route.calls.last.request.headers["Authorization"] == f"Bearer {get_accounts('events').api_key_value()}"
+    assert route.calls.last.request.headers["Authorization"] == f"Bearer {caller_accounts.api_key_value()}"
 
 
 @pytest.mark.asyncio
@@ -110,12 +114,13 @@ async def test_get_clubs_propagates_transport_failure(adapter: ClubsClient, resp
 
 @pytest.mark.asyncio
 async def test_adapter_close_releases_transport_and_allows_reopening(
-    adapter: ClubsClient, respx_mock: respx.MockRouter
+    adapter: ClubsClient, respx_mock: respx.MockRouter, caller_accounts
 ):
     route = respx_mock.get(f"{API_URL}/s2s/clubs/").respond(200, json=[club_payload()])
     expected = [OwnedClub(club_id=CLUB_ID, title=CLUB_TITLE)]
 
     await adapter.aclose()
+    adapter.start(caller_accounts)
     assert await adapter.list_all_clubs() == expected
     first_http = adapter._http
     assert first_http is not None
@@ -126,6 +131,7 @@ async def test_adapter_close_releases_transport_and_allows_reopening(
     assert first_http.is_closed
     await adapter.aclose()
 
+    adapter.start(caller_accounts)
     assert await adapter.list_all_clubs() == expected
     second_http = adapter._http
     assert second_http is not None

@@ -13,10 +13,10 @@ import datetime as dtm
 import httpx
 from sqlalchemy import func, select
 
-from src.accounts_runtime import get_accounts
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.music_room_bot import BookingInfo, ClientError, MusicRoomBotClient
 from src.common_datetime import MOSCOW_TZ, moscow_now
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
 from src.music_room.config import settings
 from src.music_room.modules.bookings.repository import SqlBookingRepository
@@ -78,12 +78,10 @@ async def check_bookings(client: MusicRoomBotClient, storage: SQLAlchemyStorage)
                 await asyncio.sleep(RETRY_DELAY_SECONDS)
 
 
-async def run_booking_notifications(storage: SQLAlchemyStorage) -> None:
+async def run_booking_notifications(storage: SQLAlchemyStorage, accounts: InNoHassleAccounts) -> None:
     """Send booking reminders while this process owns the advisory lock, otherwise wait for the owner to stop."""
     bot_settings = settings.music_room_bot
-    async with httpx.AsyncClient(
-        auth=ServiceToServiceAuth(get_accounts("music-room"), bot_settings, audience="music-room-bot")
-    ) as http:
+    async with httpx.AsyncClient(auth=ServiceToServiceAuth(accounts, bot_settings, audience="music-room-bot")) as http:
         client = MusicRoomBotClient(http, bot_settings.api_url, timeout=5)
         while True:
             try:

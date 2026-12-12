@@ -5,7 +5,6 @@ from typing import Any
 
 import httpx
 
-from src.accounts_runtime import get_accounts
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.music_room import (
     ApiError,
@@ -17,6 +16,7 @@ from src.clients.music_room import (
     ViewUser,
 )
 from src.common_datetime import moscow_today
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.music_room_bot.config import settings
 
 TIMEOUT = 5.0
@@ -44,15 +44,16 @@ class MusicRoomApi:
             self._http = None
             self._client = None
 
+    def start(self, accounts: InNoHassleAccounts, *, http: httpx.AsyncClient | None = None) -> None:
+        target = settings.music_room.model_copy(update={"api_url": self._api_url})
+        auth = ServiceToServiceAuth(accounts, target, audience="music-room")
+        self._http = http if http is not None else httpx.AsyncClient()
+        self._http.auth = auth
+        self._client = MusicRoomClient(self._http, self._api_url, timeout=TIMEOUT)
+
     def client(self) -> MusicRoomClient:
         if self._client is None:
-            if self._http is None:
-                self._http = httpx.AsyncClient()
-            music_room_settings = settings.music_room.model_copy(update={"api_url": self._api_url})
-            self._http.auth = ServiceToServiceAuth(
-                get_accounts("music-room-bot"), music_room_settings, audience="music-room"
-            )
-            self._client = MusicRoomClient(self._http, self._api_url, timeout=TIMEOUT)
+            raise RuntimeError("MusicRoomClient has not been started")
         return self._client
 
     async def start_registration(self, telegram_id: int) -> tuple[bool | None, str]:

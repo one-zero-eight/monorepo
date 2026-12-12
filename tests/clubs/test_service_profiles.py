@@ -238,7 +238,7 @@ def test_runtime_metadata_and_generated_subset_are_exact(clubs_client):
 
 
 def test_actual_events_adapter_uses_process_scope_and_target_over_signed_clubs_http(
-    clubs_client, seeded, make_internal_token, monkeypatch, caplog
+    clubs_client, seeded, make_internal_token, monkeypatch, caplog, caller_accounts
 ):
     from src.events.clubs_client import ClubsClient
     from src.events.config import settings
@@ -249,7 +249,7 @@ def test_actual_events_adapter_uses_process_scope_and_target_over_signed_clubs_h
     async def roundtrip() -> None:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=clubs_client.app)) as http:
             adapter = ClubsClient("http://receiver")
-            monkeypatch.setattr(adapter, "_http", http)
+            adapter.start(caller_accounts, http=http)
             assert (await adapter.list_owned_clubs(ACTOR))[0].club_id == seeded
             assert await adapter.list_owned_clubs(OTHER) == []
             assert (await adapter.list_all_clubs())[0].club_id == seeded

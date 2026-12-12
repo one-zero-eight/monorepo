@@ -21,16 +21,15 @@ from .config import settings
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from src.accounts_runtime import accounts_lifespan
-    from src.when2meet.modules.events.routes import room_booking_client, room_booking_transport
+    from src.when2meet.modules.events.routes import room_booking_transport
     from src.when2meet.mongo import document_models
 
-    async with accounts_lifespan(app, "when2meet", settings):
+    async with accounts_lifespan(app, "when2meet", settings) as accounts:
         beanie_store = await setup_beanie(settings.mongo.uri, settings.service_name, document_models)
         app.state.beanie_store = beanie_store
 
         try:
-            if settings.room_booking is not None:
-                room_booking_client()
+            room_booking_transport.start(accounts)
             yield
         finally:
             await room_booking_transport.aclose()

@@ -108,6 +108,9 @@ async def lifespan(app: FastAPI):
         yield
 ```
 
+Inject the application’s Accounts client as `accounts: AccountsDep` (from `src.accounts_runtime`).
+FastAPI shares this instance between token verification and the handler. Pass it explicitly to helpers that need it.
+
 Use `INH_TOKEN_AUTH` for users, `INH_ADMIN_AUTH` for the signed `innohassle_admin` role, or an explicit
 [Accept](src/auth/accept.py) for delegation. For example:
 
@@ -128,16 +131,11 @@ Attach [ServiceToServiceAuth](src/auth/service_to_service.py) to the HTTP client
 For example, Events calls Clubs using its own Accounts credentials:
 
 ```python
-import httpx
-
-from src.accounts_runtime import get_accounts
-from src.auth.service_to_service import ServiceToServiceAuth
-from src.events.config import settings
-
-http = httpx.AsyncClient(
-    base_url=settings.clubs.api_url,
-    auth=ServiceToServiceAuth(get_accounts("events"), settings.clubs, audience="clubs"),
-)
+async with accounts_lifespan(app, "events", settings) as accounts:
+    auth = ServiceToServiceAuth(accounts, settings.clubs, audience="clubs")
+    async with httpx.AsyncClient(base_url=settings.clubs.api_url, auth=auth) as http:
+        app.state.clubs = GeneratedClubsClient(http, settings.clubs.api_url)
+        yield
 ```
 
 ## Local development

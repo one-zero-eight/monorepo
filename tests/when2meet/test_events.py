@@ -165,14 +165,15 @@ def test_room_booking_transport_reopens_after_lifespan_shutdown(when2meet_client
     assert portal is not None
 
     async def get_rooms_across_lifespans() -> None:
-        first_transport = routes.room_booking_transport.client
+        first_transport = routes.room_booking_transport._client
         assert await routes._get_rooms() == []
-        assert routes.room_booking_transport.client is first_transport
+        assert routes.room_booking_transport._client is first_transport
         await routes.room_booking_transport.aclose()
-        assert first_transport.is_closed
+        assert first_transport is not None and first_transport.is_closed
+        routes.room_booking_transport.start(when2meet_client.app.state.inh_accounts)
         assert await routes._get_rooms() == []
-        assert routes.room_booking_transport.client is not first_transport
-        assert not routes.room_booking_transport.client.is_closed
+        assert routes.room_booking_transport._client is not first_transport
+        assert routes.room_booking_transport._client is not None and not routes.room_booking_transport._client.is_closed
 
     with respx.mock(assert_all_called=True) as respx_mock:
         respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/rooms/").mock(return_value=httpx.Response(200, json=[]))
@@ -2837,7 +2838,6 @@ def test_participant_profile_fallback_when_accounts_enrichment_fails(
     monkeypatch,
 ):
     """Verify Accounts failures do not hide participant availability."""
-    from src.when2meet.modules.events import routes
 
     create_resp = when2meet_client.post(
         "/api/v0/meetings",
@@ -2855,7 +2855,7 @@ def test_participant_profile_fallback_when_accounts_enrichment_fails(
     async def fail_get_users(user_ids: list[str]):
         raise ValueError("Accounts unavailable")
 
-    monkeypatch.setattr(routes.get_accounts("when2meet"), "get_users", fail_get_users)
+    monkeypatch.setattr(when2meet_client.app.state.inh_accounts, "get_users", fail_get_users)
 
     response = when2meet_client.get(f"/api/v0/meetings/{event_id}", headers=user_headers)
 

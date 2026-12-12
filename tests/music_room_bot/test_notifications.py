@@ -6,7 +6,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from scripts.service_openapi import select_service_operations
-from src.accounts_runtime import get_accounts
 from src.clients.music_room_bot import MusicRoomBotClient
 from src.common_datetime import MOSCOW_TZ, moscow_now
 from tests.conftest_runtime_settings import MUSIC_ROOM_API_KEY, MUSIC_ROOM_BOT_TOKEN
@@ -30,7 +29,7 @@ def test_notification_accepts_exact_s2s_independent_of_subject_and_skips_outdate
     bot = AsyncMock()
     app.state.bot = bot
     with TestClient(app) as client:
-        assert get_accounts("music-room-bot").key_set is not None
+        assert app.state.inh_accounts.key_set is not None
         for subject in ("music-room-api", "different-caller"):
             token = make_service_token("music-room-bot/s2s", sub=subject)
             response = client.post(PATH, headers={"Authorization": f"Bearer {token}"}, json=notification_body())

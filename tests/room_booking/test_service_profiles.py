@@ -15,7 +15,6 @@ from joserfc import jwt
 
 from scripts.generate_clients import client_schema
 from scripts.service_openapi import select_service_operations
-from src.accounts_runtime import get_accounts
 from src.auth.scopes import ACCOUNTS_ID_HEADER
 from src.room_booking.modules.bookings import operations
 from src.room_booking.modules.bookings import routes as booking_routes
@@ -79,9 +78,9 @@ def create_body(**changes):
 def receiver(room_booking_client):
     portal = room_booking_client.portal
     assert portal is not None
-    portal.call(get_accounts("room-booking").aclose)
+    portal.call(room_booking_client.app.state.inh_accounts.aclose)
     yield room_booking_client
-    portal.call(get_accounts("room-booking").aclose)
+    portal.call(room_booking_client.app.state.inh_accounts.aclose)
 
 
 @pytest.fixture
@@ -513,7 +512,7 @@ def test_actual_runtime_selected_client_imports_and_sends_typed_actor_query(
 
 
 def test_when2meet_process_client_reaches_actual_receiver_without_forwarding_user_jwt(
-    receiver, ews, make_internal_token, monkeypatch
+    receiver, ews, make_internal_token, monkeypatch, caller_accounts
 ):
     from fastapi import HTTPException
     from pydantic import SecretStr
@@ -530,9 +529,9 @@ def test_when2meet_process_client_reaches_actual_receiver_without_forwarding_use
     )
 
     async def roundtrip() -> None:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=receiver.app)) as http:
-            monkeypatch.setattr(sender, "room_booking_transport", sender._RoomBookingTransport())
-            monkeypatch.setattr(sender.room_booking_transport, "_client", http)
+        monkeypatch.setattr(sender, "room_booking_transport", sender._RoomBookingTransport())
+        sender.room_booking_transport.start(caller_accounts, transport=httpx.ASGITransport(app=receiver.app))
+        try:
             start, end = slot()
             assert (await sender._get_room_can_book("3.1", start, end, ACTOR)).can_book is True
             created = await sender._room_booking_post(CreateBookingRequest.model_validate(create_body()), ACTOR)
@@ -541,6 +540,8 @@ def test_when2meet_process_client_reaches_actual_receiver_without_forwarding_use
                 await sender._room_booking_delete(created.outlook_booking_id, OTHER)
             assert error.value.status_code == 403
             await sender._room_booking_delete(created.outlook_booking_id, ACTOR)
+        finally:
+            await sender.room_booking_transport.aclose()
 
     receiver.portal.call(roundtrip)
     assert len(ews.writes) == 2
