@@ -4,12 +4,12 @@ import yaml
 from fastapi import APIRouter, Body, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import ValidationError
 
-from src.auth import UserClaims, UserDep
+from src.auth import UserDep
 from src.schedule_assistant.dependencies import (
     ModeratorDep,
     ReadableScheduleConfigRepoDep,
     ScheduleConfigRepoDep,
-    is_moderator_email,
+    is_moderator,
 )
 from src.schedule_assistant.modules.schedule_config.instructor_meetings import count_meetings_by_instructor
 from src.schedule_assistant.modules.schedule_config.repository import ScheduleConfigRepository
@@ -65,9 +65,9 @@ def _set_revision_etag(response: Response, revision: int) -> None:
     response.headers["ETag"] = f'"{revision}"'
 
 
-def _assembled_for_user(config_repo: ScheduleConfigRepository, user: UserClaims) -> ScheduleConfig:
+def _assembled_for_user(config_repo: ScheduleConfigRepository, *, moderator: bool) -> ScheduleConfig:
     config = config_repo.get_assembled()
-    if is_moderator_email(user.email):
+    if moderator:
         return config
     filtered = filter_scheduled_instructors(InstructorConfig(instructors=config.instructors), config.courses)
     return config.model_copy(update={"instructors": filtered.instructors})
@@ -78,7 +78,7 @@ async def get_schedule_config(
     config_repo: ReadableScheduleConfigRepoDep, response: Response, auth: UserDep
 ) -> ScheduleConfig:
     _set_revision_etag(response, config_repo.get_revision())
-    return _assembled_for_user(config_repo, auth.user)
+    return _assembled_for_user(config_repo, moderator=is_moderator(auth))
 
 
 @router.put("/")

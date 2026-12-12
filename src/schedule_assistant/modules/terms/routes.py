@@ -17,7 +17,7 @@ that have not ended yet.
 from fastapi import APIRouter, HTTPException, status
 
 from src.auth import PublicDep
-from src.schedule_assistant.dependencies import ModeratorDep, TermRepoDep, is_moderator_email
+from src.schedule_assistant.dependencies import ModeratorDep, TermRepoDep, is_moderator
 from src.schedule_assistant.modules.terms.schemas import TermCreate, TermStatus, TermStatusUpdate, TermSummary
 
 router = APIRouter(prefix="/terms", tags=["Terms"])
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/terms", tags=["Terms"])
 @router.get("/")
 async def list_terms(terms: TermRepoDep, auth: PublicDep) -> list[TermSummary]:
     """Terms ordered by start date. Anonymous users and non-moderators get only visible terms."""
-    return terms.list_terms(include_hidden=auth is not None and is_moderator_email(auth.user.email))
+    return terms.list_terms(include_hidden=is_moderator(auth))
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
@@ -38,7 +38,7 @@ async def create_term(terms: TermRepoDep, _moderator: ModeratorDep, request: Ter
 @router.get("/{term_id}")
 async def get_term_summary(terms: TermRepoDep, term_id: str, auth: PublicDep) -> TermSummary:
     summary = terms.get(term_id)
-    if summary.status == TermStatus.HIDDEN and (auth is None or not is_moderator_email(auth.user.email)):
+    if summary.status == TermStatus.HIDDEN and not is_moderator(auth):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Term not found: {term_id!r}")
     return summary
 

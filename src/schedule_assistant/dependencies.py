@@ -17,7 +17,7 @@ __all__ = [
     "get_preference_invite_repository",
     "get_schedule_config_repository",
     "get_session",
-    "is_moderator_email",
+    "is_moderator",
     "verify_moderator_dep",
 ]
 
@@ -126,13 +126,11 @@ def require_schedule_owner(email: str, auth: S2SOrDevDep) -> Auth:
 OwnerScheduleDep = Annotated[Auth, Depends(require_schedule_owner)]
 
 
-def is_moderator_email(email: str) -> bool:
-    normalized = email.casefold()
-    return any(moderator_email.casefold() == normalized for moderator_email in settings.moderator_emails)
-
-
 def is_moderator(auth: Auth | None) -> bool:
-    return auth is not None and not auth.via_ai and is_moderator_email(auth.user.email)
+    if auth is None or auth.via_ai:
+        return False
+    email = auth.user.email.casefold()
+    return any(entry.casefold() == email for entry in settings.moderator_emails)
 
 
 async def verify_moderator_dep(auth: UserDep) -> Auth:

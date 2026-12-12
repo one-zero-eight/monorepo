@@ -17,19 +17,19 @@ PublicOrAiDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))
 S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 
 
-def _email_in_list(email: str, emails: list[str]) -> bool:
-    normalized = email.casefold()
-    return any(entry.casefold() == normalized for entry in emails)
-
-
-def is_moderator(auth: Auth) -> bool:
-    return not auth.via_ai and _email_in_list(auth.user.email, settings.moderator_emails)
+def has_role(auth: Auth, emails: list[str]) -> bool:
+    if auth.via_ai:
+        return False
+    email = auth.user.email.casefold()
+    return any(entry.casefold() == email for entry in emails)
 
 
 def event_viewer(auth: PublicOrAiDep) -> EventViewer | None:
     if auth is None:
         return None
-    return EventViewer(innohassle_id=auth.user.uid, email=auth.user.email, is_moderator=is_moderator(auth))
+    return EventViewer(
+        innohassle_id=auth.user.uid, email=auth.user.email, is_moderator=has_role(auth, settings.moderator_emails)
+    )
 
 
 EventViewerDep = Annotated[EventViewer | None, Depends(event_viewer)]
@@ -37,7 +37,7 @@ EventViewerDep = Annotated[EventViewer | None, Depends(event_viewer)]
 
 async def resolve_user_roles(auth: Auth, clubs_client: ClubsClient) -> UserRoles:
     user = auth.user
-    is_club_moderator = not auth.via_ai and _email_in_list(user.email, settings.club_moderator_emails)
+    is_club_moderator = has_role(auth, settings.club_moderator_emails)
     if is_club_moderator:
         clubs = await list_all_clubs(clubs_client)
     else:
@@ -47,8 +47,8 @@ async def resolve_user_roles(auth: Auth, clubs_client: ClubsClient) -> UserRoles
         innohassle_id=user.uid,
         email=user.email,
         is_club_leader=bool(clubs),
-        is_event_manager=not auth.via_ai and _email_in_list(user.email, settings.event_manager_emails),
-        is_moderator=is_moderator(auth),
+        is_event_manager=has_role(auth, settings.event_manager_emails),
+        is_moderator=has_role(auth, settings.moderator_emails),
         is_club_moderator=is_club_moderator,
         clubs=clubs,
     )
@@ -72,7 +72,7 @@ OptionalAiRolesDep = Annotated[UserRoles | None, Depends(get_optional_ai_roles)]
 
 
 async def ensure_moderator(auth: UserDep) -> Auth:
-    if not is_moderator(auth):
+    if not has_role(auth, settings.moderator_emails):
         raise HTTPException(status_code=403, detail="Only moderators can perform this action")
     return auth
 

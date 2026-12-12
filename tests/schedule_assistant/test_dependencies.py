@@ -2,7 +2,7 @@ import pytest
 from fastapi import HTTPException
 
 from src.auth import Auth, UserClaims
-from src.schedule_assistant.dependencies import is_moderator_email, verify_moderator_dep
+from src.schedule_assistant.dependencies import is_moderator, verify_moderator_dep
 
 
 @pytest.mark.parametrize(
@@ -13,9 +13,10 @@ from src.schedule_assistant.dependencies import is_moderator_email, verify_moder
         ("bob@innopolis.university", ["alice@innopolis.university"], False),
     ],
 )
-def test_is_moderator_email(email: str, moderators: list[str], expected: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_is_moderator(email: str, moderators: list[str], expected: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", moderators)
-    assert is_moderator_email(email) is expected
+    auth = Auth(UserClaims(uid="123", email=email))
+    assert is_moderator(auth) is expected
 
 
 @pytest.mark.asyncio
