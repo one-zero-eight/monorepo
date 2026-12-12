@@ -1,5 +1,6 @@
+from src.accounts_runtime import get_accounts
 from src.common_pydantic import BaseSchema
-from src.inh_accounts_sdk import UserSchema, inh_accounts
+from src.inh_accounts_sdk import UserSchema
 
 
 class Leader(BaseSchema):
@@ -25,12 +26,12 @@ def leader_from_innohassle_user(user: UserSchema) -> Leader:
 
 
 async def read_by_innohassle_id(innohassle_id: str) -> Leader | None:
-    leader_data = await inh_accounts.get_user(innohassle_id=innohassle_id)
+    leader_data = await get_accounts("clubs").get_user(innohassle_id=innohassle_id)
     if not leader_data:
         return None
     return leader_from_innohassle_user(leader_data)
 
 
 async def read_many_by_innohassle_ids(innohassle_ids: list[str]) -> dict[str, Leader | None]:
-    user_infos = await inh_accounts.get_users(innohassle_ids=innohassle_ids)
+    user_infos = await get_accounts("clubs").get_users(innohassle_ids=innohassle_ids)
     return {k: leader_from_innohassle_user(user) if user else None for k, user in user_infos.items()}
