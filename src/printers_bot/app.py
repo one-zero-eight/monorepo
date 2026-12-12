@@ -4,7 +4,7 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import ErrorEvent
 
-from src.common_aiogram import CustomDispatcher, LogAllEventsMiddleware, create_session
+from src.common_aiogram import CustomDispatcher, LogAllEventsMiddleware, create_session, user_api_middleware
 from src.logging_ import logger
 from src.printers_bot.config import settings
 from src.printers_bot.fsm_context import PrinterFSMContextMiddleware
@@ -66,6 +66,7 @@ async def unhandled_error(event: ErrorEvent):
 
 def create_dispatcher() -> CustomDispatcher:
     dispatcher = CustomDispatcher(storage=create_storage())
+    dispatcher.update.outer_middleware(user_api_middleware)
     printer_fsm_context_middleware = PrinterFSMContextMiddleware()
     dispatcher.message.outer_middleware(printer_fsm_context_middleware)
     dispatcher.callback_query.outer_middleware(printer_fsm_context_middleware)

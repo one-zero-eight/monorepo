@@ -60,8 +60,6 @@ class Exchange(BaseSchema):
 
 
 class RoomBookingSettings(ServiceSettingsBase):
-    api_key: SecretStr
-    "Secret key for accessing API by external services"
     access_lists: dict[str, list[AccessToRoom]] = Field(default_factory=dict)
     "Dictionary of access lists (room id -> access list)"
     ttl_bookings_from_account_calendar: int = 60

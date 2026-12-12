@@ -3,7 +3,7 @@ from collections import defaultdict
 from typing import Literal, overload
 
 from src.logging_ import logger
-from src.schedule_assistant.modules.bookings.client import BookingDTO, booking_as_dict, booking_client
+from src.schedule_assistant.modules.bookings.client import BookingClient, BookingDTO, booking_as_dict
 from src.schedule_assistant.modules.bookings.match import BookingMatcher
 from src.schedule_assistant.modules.issues.booking_slots import BookableSlot, build_bookable_slots
 from src.schedule_assistant.modules.issues.booking_window import resolve_booking_fetch_window
@@ -417,6 +417,7 @@ class IssueChecker:
     async def _load_booking_snapshot(
         self,
         *,
+        booking_client: BookingClient,
         start_date: dtm.date,
         end_date: dtm.date,
         now: dtm.datetime | None = None,
@@ -510,6 +511,7 @@ class IssueChecker:
         self,
         meetings: list[ScheduledMeeting],
         *,
+        booking_client: BookingClient,
         start_date: dtm.date,
         end_date: dtm.date,
         check_room: bool = True,
@@ -549,7 +551,9 @@ class IssueChecker:
             issues.extend(student_issues)
         booking_snapshot: BookingMatcher | None = None
         if check_unbooked or check_outlook:
-            booking_snapshot = await self._load_booking_snapshot(start_date=start_date, end_date=end_date)
+            booking_snapshot = await self._load_booking_snapshot(
+                start_date=start_date, end_date=end_date, booking_client=booking_client
+            )
         if check_unbooked and booking_snapshot is not None:
             unbooked_issues = self.check_for_unbooked_issue(bookings=booking_snapshot)
             logger.info(f"Found {len(unbooked_issues)} unbooked issues")

@@ -28,12 +28,12 @@ def guard_client(request: pytest.FixtureRequest):
         yield client
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def guard_author_headers(auth_header_factory):
     return auth_header_factory(GUARD_AUTHOR_OBJECT_ID, GUARD_AUTHOR_EMAIL)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def guard_other_headers(auth_header_factory):
     return auth_header_factory(GUARD_OTHER_OBJECT_ID, GUARD_OTHER_EMAIL)
 

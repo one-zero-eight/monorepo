@@ -1,7 +1,7 @@
 from fastapi import HTTPException, status
 
 from src.logging_ import logger
-from src.schedule_assistant.modules.bookings.client import RoomDTO, booking_client
+from src.schedule_assistant.modules.bookings.client import BookingClient, RoomDTO
 from src.schedule_assistant.modules.issues.checker import IssueChecker
 from src.schedule_assistant.modules.issues.instructor_ids import instructor_id_issues_from_schedule_config
 from src.schedule_assistant.modules.issues.instructor_preferences import instructor_preference_issues_from_meetings
@@ -36,7 +36,9 @@ def _require_term(config: ScheduleConfigRepository) -> TermConfig:
     return term
 
 
-async def check_schedule_issues(config: ScheduleConfigRepository, params: CheckParameters) -> CheckResults:
+async def check_schedule_issues(
+    config: ScheduleConfigRepository, params: CheckParameters, *, booking_client: BookingClient
+) -> CheckResults:
     term = _require_term(config)
     sections = config.get_sections()
     courses = config.get_courses()
@@ -108,6 +110,7 @@ async def check_schedule_issues(config: ScheduleConfigRepository, params: CheckP
         count_touching_teacher=params.count_touching_teacher,
         count_touching_group=params.count_touching_group,
         count_touching_student=params.count_touching_student,
+        booking_client=booking_client,
     )
     issues.extend(checker_issues)
     logger.info(f"Found {len(issues)} total issues")

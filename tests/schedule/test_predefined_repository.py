@@ -1,5 +1,4 @@
 import httpx
-import pytest
 import respx
 from fastapi.testclient import TestClient
 
@@ -25,7 +24,9 @@ def test_get_user_predefined_returns_group_aliases(
     )
     setup_predefined_data_from_object(predefined)
 
-    group_aliases = schedule_portal.call(predefined_repository.get_user_predefined, me["email"])
+    group_aliases = schedule_portal.call(
+        predefined_repository.get_user_predefined, me["email"], schedule_client.app.state.schedule_assistant
+    )
     assert group_aliases == ["predefined-target-group"]
 
 
@@ -33,11 +34,8 @@ def test_get_user_predefined_combines_static_and_assistant(
     schedule_client: TestClient,
     schedule_portal,
     user_headers: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+    schedule_assistant,
 ):
-    from src.schedule.config import settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
-
     me = schedule_client.get("/users/me", headers=user_headers).json()
     setup_predefined_data_from_object(
         JsonPredefinedUsers(
@@ -45,13 +43,8 @@ def test_get_user_predefined_combines_static_and_assistant(
         )
     )
     api_url = "https://assistant.test"
-    monkeypatch.setattr(
-        settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url),
-    )
     with respx.mock(assert_all_called=True) as mock:
-        route = mock.get(f"{api_url}/integration/users/{TEST_USER_EMAIL}/predefined").mock(
+        route = mock.get(f"{api_url}/s2s/users/{TEST_USER_EMAIL}/predefined").mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -63,7 +56,7 @@ def test_get_user_predefined_combines_static_and_assistant(
                 },
             )
         )
-        aliases = schedule_portal.call(predefined_repository.get_user_predefined, me["email"])
+        aliases = schedule_portal.call(predefined_repository.get_user_predefined, me["email"], schedule_assistant)
 
     assert route.called
     assert aliases == [

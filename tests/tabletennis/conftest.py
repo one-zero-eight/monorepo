@@ -25,9 +25,9 @@ def tabletennis_client(request: pytest.FixtureRequest):
         yield client
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def admin_headers(tabletennis_client: TestClient, auth_header_factory):
-    return auth_header_factory("tt-admin-1", TABLETENNIS_ADMIN_EMAIL)
+    return auth_header_factory("507f1f77bcf86cd799439061", TABLETENNIS_ADMIN_EMAIL)
 
 
 @pytest.fixture(autouse=True)

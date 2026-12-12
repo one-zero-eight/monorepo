@@ -12,61 +12,7 @@ from exchangelib.properties import AssociatedCalendarItemId, ConversationId
 from fastapi import HTTPException
 
 from src.room_booking.modules.bookings import exchange_repository as exchange_module
-from src.room_booking.modules.rooms.repository import room_repository
 from tests.room_booking.datetime_helpers import msk
-
-
-@pytest.fixture
-def exchange_boundary(monkeypatch):
-    repo = exchange_module.ExchangeBookingRepository(
-        "https://ews.invalid/EWS/Exchange.asmx", "bmp-test@innopolis.ru", "test-only"
-    )
-    calendar = MagicMock(spec=exchangelib.folders.Calendar)
-    calendar.id = "calendar-id"
-    calendar.account = repo.account
-    repo.account.__dict__["root"] = MagicMock()
-    repo.account.__dict__["calendar"] = calendar
-    inbox = MagicMock()
-    inbox.filter.return_value.order_by.return_value = []
-    repo.account.__dict__["inbox"] = inbox
-    room_calendar = MagicMock()
-    room_calendar.all.return_value.only.return_value = []
-    room_calendar.view.return_value.only.return_value = []
-    # Keep real Account/Calendar construction; fake only the external folder lookup.
-    monkeypatch.setattr(
-        exchangelib.Account,
-        "calendar",
-        property(lambda account: calendar if account is repo.account else room_calendar),
-    )
-    room = room_repository.get_by_id("3.1")
-    assert room is not None
-    item = exchangelib.CalendarItem(
-        account=repo.account,
-        folder=calendar,
-        id="item-1",
-        changekey="change-1",
-        uid="uid-1",
-        subject="Auto: Algebra",
-        start=msk(2026, 9, 11, 10),
-        end=msk(2026, 9, 11, 11),
-        organizer=exchangelib.Mailbox(email_address=repo.account_email),
-        resources=[
-            exchangelib.Attendee(
-                mailbox=exchangelib.Mailbox(email_address=room.resource_email), response_type="NoResponseReceived"
-            )
-        ],
-        categories=["Auto", "InnoHassleOperation:operation-1"],
-        conversation_id=ConversationId(id="conversation-1"),
-        datetime_created=msk(2026, 9, 8, 10),
-    )
-    calendar.get.return_value = item
-    calendar.filter.return_value = [item]
-    calendar.all.return_value = [item]
-    writes = []
-    monkeypatch.setattr(exchangelib.CalendarItem, "cancel", lambda self, **kwargs: writes.append((self.id, kwargs)))
-    return SimpleNamespace(
-        repo=repo, calendar=calendar, inbox=inbox, room_calendar=room_calendar, room=room, item=item, writes=writes
-    )
 
 
 def response(boundary, status, *, associated=True, sender=None, minute=0):
@@ -165,12 +111,12 @@ async def test_same_slot_distinct_organizer_meetings_survive_merge(exchange_boun
 
 @pytest.mark.parametrize("busy_end_hour", [11, 12])
 def test_bookings_list_matches_free_busy_by_room_and_window(
-    exchange_boundary, room_booking_client, api_key_headers, monkeypatch, busy_end_hour
+    exchange_boundary, room_booking_client, service_headers, monkeypatch, busy_end_hour
 ):
-    from src.room_booking.modules.bookings import routes
+    from src.room_booking.modules.bookings import operations
 
     b = exchange_boundary
-    monkeypatch.setattr(routes, "exchange_booking_repository", b.repo)
+    monkeypatch.setattr(operations, "exchange_booking_repository", b.repo)
     b.calendar.view.return_value.only.return_value = [b.item]
     protocol = MagicMock()
     protocol.get_free_busy_info.return_value = [
@@ -192,7 +138,7 @@ def test_bookings_list_matches_free_busy_by_room_and_window(
 
     response = room_booking_client.get(
         "/bookings/",
-        headers=api_key_headers,
+        headers=service_headers,
         params={"room_id": b.room.id, "start": b.item.start.isoformat(), "end": msk(2026, 9, 11, 13).isoformat()},
     )
 

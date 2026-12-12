@@ -247,7 +247,7 @@ def update_all_user_permissions(file_id: str, role: str, joins: list) -> int:
 
 
 def get_user_id_from_token(user_token_data) -> PydanticObjectId:
-    return PydanticObjectId(user_token_data.innohassle_id)
+    return PydanticObjectId(user_token_data.uid)
 
 
 def generate_join_link(slug: str) -> str:

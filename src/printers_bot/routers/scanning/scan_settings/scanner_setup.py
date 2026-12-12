@@ -8,7 +8,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from src.clients.printers import Scanner, ScannerStatus
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersUserApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_tools import discard_job_settings_message
 from src.printers_bot.routers.scanning.scan_settings.mode_setup import start_scan_mode_setup
@@ -19,24 +19,28 @@ from src.printers_bot.routers.tools import ensure_same_structural_message
 router = Router(name="scanner_setup")
 
 
-async def start_scanner_setup(callback_or_message: CallbackQuery | Message, state: PrinterFSMContext, bot: Bot):
+async def start_scanner_setup(
+    callback_or_message: CallbackQuery | Message, state: PrinterFSMContext, bot: Bot, api: PrintersUserApi
+):
     await state.set_state(ScanWork.setup_scanner)
 
     message = (
         callback_message(callback_or_message) if isinstance(callback_or_message, CallbackQuery) else callback_or_message
     )
-    scanners = await api_client.get_scanners_list(state.key.user_id)
+    scanners = await api.get_scanners_list()
     msg = await message.answer(f"🖨📠 Choose {html.bold('the scanner')}", reply_markup=scanners_keyboard(scanners))
     await state.update_data(job_settings_message_id=msg.message_id)
 
-    asyncio.create_task(update_scanner_statuses(msg, scanners, state))
+    asyncio.create_task(update_scanner_statuses(msg, scanners, state, api=api))
 
 
-async def update_scanner_statuses(job_settings_message: Message, scanners: list[Scanner], state: PrinterFSMContext):
+async def update_scanner_statuses(
+    job_settings_message: Message, scanners: list[Scanner], state: PrinterFSMContext, api: PrintersUserApi
+):
     scanners_or_statuses: dict[str, ScannerStatus | Scanner] = {}
     for elem in scanners:
         scanners_or_statuses[elem.name] = elem
-    tasks = [api_client.get_scanner_status(state.key.user_id, scanner.name) for scanner in scanners]
+    tasks = [api.get_scanner_status(scanner.name) for scanner in scanners]
     for task in asyncio.as_completed(tasks):
         await ensure_same_structural_message(job_settings_message, "job_settings_message_id", state)
         status = await task
@@ -66,19 +70,19 @@ def scanners_keyboard(statuses_and_scanners: Sequence[ScannerStatus | Scanner]) 
 
 
 @router.callback_query(ScanWork.settings_menu, ScanConfigureCallback.filter(F.menu == "scanner"))
-async def scan_options_scanner(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot):
+async def scan_options_scanner(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot, api: PrintersUserApi):
     await callback.answer()
-    await start_scanner_setup(callback, state, bot)
+    await start_scanner_setup(callback, state, bot, api=api)
 
 
 @router.callback_query(ScanWork.setup_scanner, ScannerCallback.filter())
 async def apply_settings_scanner(
-    callback: CallbackQuery, callback_data: ScannerCallback, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery, callback_data: ScannerCallback, state: PrinterFSMContext, bot: Bot, api: PrintersUserApi
 ):
     from src.printers_bot.routers.scanning.scanning_tools import format_configure_message
 
     await callback.answer()
-    scanner = await api_client.get_scanner(state.key.user_id, callback_data.name)
+    scanner = await api.get_scanner(callback_data.name)
     data = await state.get_data()
     await discard_job_settings_message(data, callback_message(callback), state, bot)
     if scanner is None:
@@ -87,7 +91,7 @@ async def apply_settings_scanner(
 
     data = await state.update_data(scanner=scanner.name)
     assert "confirmation_message_id" in data
-    scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
+    scanner_status = await api.get_scanner_status(data.get("scanner"))
     text, markup = format_configure_message(data, scanner_status)
     if data.get("mode") is not None:
         await state.set_state(ScanWork.settings_menu)

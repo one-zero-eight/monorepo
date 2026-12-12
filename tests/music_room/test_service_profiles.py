@@ -1,0 +1,293 @@
+"""Service access to booking ownership and administrator roles."""
+
+import io
+import zipfile
+
+import httpx
+import pytest
+from icalendar import Calendar
+
+from src.common_datetime import moscow_today
+from src.music_room.models import User
+from src.music_room.modules.users.schemas import UserStatus
+from tests.music_room.conftest import ACTOR, OTHER, REGISTERED_TELEGRAM_ID
+from tests.music_room.test_bookings import booking_body
+
+
+def credentials(make_service_token, scope="music-room/ai-tools", actor=ACTOR):
+    return {"Authorization": f"Bearer {make_service_token(scope, actor=actor)}"}
+
+
+def set_role(client, user_id, status):
+    async def update():
+        async with client.app.state.sql_storage.sessionmaker.begin() as session:
+            user = await session.get(User, user_id)
+            assert user is not None
+            user.status = status
+
+    client.portal.call(update)
+
+
+def register_other(client, bot_user_headers):
+    response = client.post("/auth/registration", headers=bot_user_headers(2002), params={"telegram_id": 2002})
+    assert response.status_code == 200
+    return response.json()
+
+
+@pytest.mark.parametrize("role", [UserStatus.FREE, UserStatus.LORD, UserStatus.ADMIN])
+def test_admin_requests_check_actual_requester_and_no_as_bot_bypass(
+    music_room_client, registered_user, bot_user_headers, role
+):
+    set_role(music_room_client, registered_user["id"], role)
+    auth = bot_user_headers(REGISTERED_TELEGRAM_ID)
+    other = register_other(music_room_client, bot_user_headers)
+    expected_read = 403 if role == UserStatus.FREE else 200
+    for path in ("/users/", "/users/export", "/users/get_user", "/users/user_id"):
+        response = music_room_client.get(path, headers=auth, params={"as_bot": True, "telegram_id": 2002})
+        assert response.status_code == expected_read
+    status = music_room_client.post(
+        "/users/set_status", headers=auth, params={"as_bot": True, "telegram_id": 2002, "status": "senior"}
+    )
+    assert status.status_code == (200 if role == UserStatus.ADMIN else 403)
+    other_view = music_room_client.get("/users/me", headers=bot_user_headers(2002)).json()
+    assert other_view["status"] == ("senior" if role == UserStatus.ADMIN else "free")
+    assert other_view["id"] == other["id"]
+    # The removed query is absent from the runtime contract; unknown as_bot can never grant rights.
+    schema = music_room_client.app.openapi()
+    assert all(p["name"] != "as_bot" for p in schema["paths"]["/users/set_status"]["post"].get("parameters", []))
+
+
+def test_usage_answer_only_changes_the_signed_actor(music_room_client, registered_user, bot_user_headers):
+    auth = bot_user_headers(REGISTERED_TELEGRAM_ID)
+    other = register_other(music_room_client, bot_user_headers)
+    for path in ("/users/user_id", "/users/get_user"):
+        assert music_room_client.get(path, headers=auth, params={"telegram_id": 2002}).status_code == 403
+    path = "/users/me/is_using_music_room"
+    params = {"is_using_music_room": False, "telegram_id": 2002, "email": other["email"]}
+    assert music_room_client.post(path, headers=auth, params=params).status_code == 200
+    assert music_room_client.get("/users/me", headers=auth).json()["is_using_music_room"] is False
+    assert music_room_client.get("/users/me", headers=bot_user_headers(2002)).json()["is_using_music_room"] is True
+    operation = music_room_client.app.openapi()["paths"][path]["post"]
+    assert [p["name"] for p in operation["parameters"] if p["in"] == "query"] == ["is_using_music_room"]
+
+
+@pytest.mark.parametrize("role", [UserStatus.LORD, UserStatus.ADMIN])
+def test_ai_can_only_cancel_own_booking_even_as_privileged_actor(
+    music_room_client, registered_user, make_service_token, bot_user_headers, role
+):
+    other = register_other(music_room_client, bot_user_headers)
+    other_booking = music_room_client.post("/bookings/", headers=bot_user_headers(2002), json=booking_body()).json()
+    assert other_booking["user_id"] == other["id"]
+    set_role(music_room_client, registered_user["id"], role)
+    ai = credentials(make_service_token)
+    assert music_room_client.delete(f"/bookings/{other_booking['id']}", headers=ai).status_code == 403
+    own = music_room_client.post("/bookings/", headers=ai, json=booking_body(hour=12)).json()
+    assert own["user_id"] == registered_user["id"]
+    assert [b["id"] for b in music_room_client.get("/bookings/my_bookings", headers=ai).json()] == [own["id"]]
+    assert music_room_client.delete(f"/bookings/{own['id']}", headers=ai).json() is True
+    bot_cancel = music_room_client.delete(
+        f"/bookings/{other_booking['id']}", headers=bot_user_headers(REGISTERED_TELEGRAM_ID)
+    )
+    assert bot_cancel.status_code == (200 if role == UserStatus.LORD else 403)
+
+
+@pytest.mark.parametrize("status", [UserStatus.LORD, UserStatus.ADMIN, UserStatus.BANNED, UserStatus.SENIOR])
+def test_ai_uses_ordinary_quotas_without_admin_privileges(
+    music_room_client, registered_user, make_service_token, status
+):
+    set_role(music_room_client, registered_user["id"], status)
+    effective = UserStatus.FREE if status in (UserStatus.LORD, UserStatus.ADMIN) else status
+    ai = credentials(make_service_token)
+    for period, limit in [
+        ("daily", effective.max_hours_to_book_per_day()),
+        ("weekly", effective.max_hours_to_book_per_week()),
+    ]:
+        response = music_room_client.get(f"/users/me/remaining_{period}_hours", headers=ai)
+        assert response.status_code == 200
+        assert response.json() == pytest.approx(limit)
+
+
+def test_ai_reads_the_same_daily_bookings_as_users(
+    music_room_client, registered_user, make_service_token, bot_user_headers
+):
+    register_other(music_room_client, bot_user_headers)
+    body = booking_body()
+    foreign = music_room_client.post("/bookings/", headers=bot_user_headers(2002), json=body)
+    assert foreign.status_code == 200
+    auth = credentials(make_service_token)
+    own = music_room_client.post("/bookings/", headers=auth, json=booking_body(hour=12)).json()
+    params = {"date": body["time_start"][:10]}
+    ai = music_room_client.get("/bookings/daily_bookings", params=params, headers=auth)
+    assert ai.status_code == 200
+    user_view = music_room_client.get(
+        "/bookings/daily_bookings", params=params, headers=bot_user_headers(REGISTERED_TELEGRAM_ID)
+    )
+    assert ai.json() == user_view.json()
+    assert {booking["id"] for booking in ai.json()} == {own["id"], foreign.json()["id"]}
+    assert "musician_2002" in ai.text
+    assert music_room_client.get("/bookings/form_schedule", headers=auth).status_code == 403
+    assert (
+        music_room_client.get(
+            "/bookings/form_schedule",
+            headers=bot_user_headers(REGISTERED_TELEGRAM_ID),
+            params={"from_user_id": foreign.json()["user_id"]},
+        ).status_code
+        == 403
+    )
+
+
+def test_s2s_calendars_lookup_export_targets_and_wide_caller_independence(
+    music_room_client, registered_user, make_service_token, bot_user_headers
+):
+    body = booking_body()
+    assert (
+        music_room_client.post("/bookings/", headers=bot_user_headers(REGISTERED_TELEGRAM_ID), json=body).status_code
+        == 200
+    )
+
+    def token_headers(caller):
+        return {"Authorization": f"Bearer {make_service_token('music-room/s2s', sub=caller)}"}
+
+    personal_events = []
+    for caller in ("schedule", "unrelated-test-caller"):
+        auth = token_headers(caller)
+        lookup = music_room_client.get("/users/user_id", headers=auth, params={"email": registered_user["email"]})
+        assert lookup.json() == registered_user["id"]
+        assert music_room_client.get("/users/user_id", headers=auth).status_code == 422
+        assert (
+            music_room_client.get(
+                "/users/user_id", headers=auth, params={"email": registered_user["email"], "telegram_id": 2002}
+            ).status_code
+            == 422
+        )
+        assert music_room_client.get("/users/user_id", headers=auth, params={"email": "bad"}).status_code == 422
+        for path in ("/music-room.ics", f"/users/{registered_user['id']}/bookings.ics"):
+            response = music_room_client.get(path, headers=auth)
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/calendar")
+            events = Calendar.from_ical(response.content).walk("VEVENT")
+            assert len(events) == 1
+            personal_events.append(events[0])
+        document = music_room_client.get("/users/export", headers=auth)
+        assert document.status_code == 200
+        assert document.headers["content-type"].startswith(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        assert document.headers["content-disposition"].endswith(".docx")
+        with zipfile.ZipFile(io.BytesIO(document.content)) as archive:
+            assert registered_user["name"].encode() in archive.read("word/document.xml")
+    assert all(event["uid"] == personal_events[0]["uid"] for event in personal_events)
+
+
+def test_user_calendar_accepts_its_owner_or_a_service(
+    music_room_client, registered_user, make_user_token, bot_user_headers, s2s_headers
+):
+    assert (
+        music_room_client.post(
+            "/bookings/", headers=bot_user_headers(REGISTERED_TELEGRAM_ID), json=booking_body()
+        ).status_code
+        == 200
+    )
+    auth = {"Authorization": f"Bearer {make_user_token(ACTOR, registered_user['email'])}"}
+    normal = music_room_client.get(f"/users/{registered_user['id']}/bookings.ics", headers=auth)
+    machine = music_room_client.get(f"/users/{registered_user['id']}/bookings.ics", headers=s2s_headers)
+    own_event = Calendar.from_ical(normal.content).walk("VEVENT")[0]
+    service_event = Calendar.from_ical(machine.content).walk("VEVENT")[0]
+    assert own_event["uid"] == service_event["uid"]
+    assert own_event["dtstart"] == service_event["dtstart"]
+    assert str(own_event["summary"]) == "Music room"
+    assert music_room_client.get("/users/999/bookings.ics", headers=auth).status_code == 403
+    assert music_room_client.get("/music-room.ics").status_code == 200
+
+
+@pytest.mark.parametrize("scope", ["music-room/bot", "music-room/ai-tools"])
+def test_self_booking_uses_real_limits_dates_and_no_foreign_query_actor(
+    music_room_client, registered_user, make_service_token, scope
+):
+    auth = credentials(make_service_token, scope)
+    created = music_room_client.post("/bookings/", headers=auth, params={"user_id": 9999}, json=booking_body())
+    assert created.status_code == 200
+    assert created.json()["user_id"] == registered_user["id"]
+    assert music_room_client.post("/bookings/", headers=auth, json=booking_body()).status_code == 409
+    assert music_room_client.post("/bookings/", headers=auth, json=booking_body(hour=12, duration=2)).status_code == 409
+    assert music_room_client.post("/bookings/", headers=auth, json=booking_body(hour=6)).status_code == 403
+    assert music_room_client.post("/bookings/", headers=auth, json=booking_body(day_offset=9)).status_code == 400
+    remaining = music_room_client.get(
+        "/users/me/remaining_daily_hours",
+        headers=auth,
+        params={"date": booking_body()["time_start"][:10], "user_id": 9999},
+    )
+    assert remaining.status_code == 200
+    assert remaining.json() == pytest.approx(1)
+
+
+def test_resolved_but_unregistered_actor_cannot_read_or_mutate_a_local_profile(
+    music_room_client, registered_user, make_service_token
+):
+    auth = credentials(make_service_token, actor=OTHER)
+    for path in (
+        "/users/me",
+        "/users/me/remaining_daily_hours",
+        "/users/me/remaining_weekly_hours",
+        "/bookings/my_bookings",
+    ):
+        assert music_room_client.get(path, headers=auth).status_code == 403
+    assert music_room_client.post("/bookings/", headers=auth, json=booking_body()).status_code == 403
+
+
+def test_generated_booking_client(music_room_client, registered_user, make_service_token):
+    from src.clients.music_room import CreateBooking, MusicRoomClient
+
+    async def roundtrip():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=music_room_client.app)) as http:
+            ai = MusicRoomClient(
+                http,
+                "http://receiver",
+                headers={"Authorization": "Bearer " + make_service_token("music-room/ai-tools", actor=ACTOR)},
+            )
+            me = await ai.users_get_me()
+            assert me.id == registered_user["id"]
+            assert await ai.users_get_remaining_daily_hours(date=moscow_today()) == pytest.approx(2)
+            created = await ai.bookings_create_booking(CreateBooking.model_validate(booking_body()))
+            assert not isinstance(created, str)
+            assert created.user_id == registered_user["id"]
+            assert await ai.bookings_delete_booking(created.id) is True
+            machine = MusicRoomClient(
+                http, "http://receiver", headers={"Authorization": "Bearer " + make_service_token("music-room/s2s")}
+            )
+            assert await machine.users_get_user_id(email=registered_user["email"]) == registered_user["id"]
+            feed = await machine.root_get_music_room_ics()
+            assert "BEGIN:VCALENDAR" in feed
+            async with machine.stream_users_get_list_of_all_users() as export:
+                content = b"".join([chunk async for chunk in export.iter_bytes()])
+                assert content.startswith(b"PK")
+                assert export.filename and export.filename.endswith(".docx")
+
+    music_room_client.portal.call(roundtrip)
+
+
+def test_relinked_telegram_cannot_claim_another_accounts_profile(
+    music_room_client, registered_user, make_internal_token
+):
+    set_role(music_room_client, registered_user["id"], UserStatus.LORD)
+    token = make_internal_token(
+        "music-room",
+        uid="507f1f77bcf86cd799439099",
+        email="new-owner@innopolis.university",
+        telegram_id=REGISTERED_TELEGRAM_ID,
+        telegram_username="new_owner",
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    assert music_room_client.get("/users/me", headers=headers).status_code == 403
+    response = music_room_client.post("/auth/registration", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["id"] != registered_user["id"]
+    assert response.json()["status"] == "free"
+
+    async def read_old_owner():
+        async with music_room_client.app.state.sql_storage.sessionmaker() as session:
+            old = await session.get(User, registered_user["id"])
+            assert old is not None and old.status == UserStatus.LORD
+            assert old.telegram_id is None and old.alias is None
+
+    music_room_client.portal.call(read_old_owner)

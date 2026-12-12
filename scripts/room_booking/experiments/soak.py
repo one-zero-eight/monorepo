@@ -2,7 +2,8 @@
 
 The account methods simulate Exchange in memory. An EWS URL on localhost port 1 and an ASGI-only
 HTTP transport prevent accidental production access. This exercises the real booking repositories
-and queue, not Exchange wire behavior or room rules. Use the disposable test Postgres instance.
+and queue plus signed S2S authorization, not Exchange wire behavior or room rules.
+Use the disposable test Postgres instance; the ephemeral signing key/token never leave this process.
 """
 
 # ruff: noqa: S101 — assertions are the soak's verification contract.
@@ -30,19 +31,24 @@ import exchangelib.errors
 import httpx
 import psycopg
 from fastapi import FastAPI
+from joserfc import jwt
+from joserfc.jwk import OKPKey
 from psycopg import sql
 from pydantic import SecretStr
 from sqlalchemy import delete
 
-from src.clients.room_booking import BmpDeleteRequest
-from src.room_booking.dependencies import api_key_dep
+from scripts.generate_local_internal_token import service_claims
+from src.auth.service_to_service import ServiceToServiceAuth
+from src.clients.room_booking import BmpDeleteRequest, RoomBookingClient
+from src.common_config import ServiceToServiceSettings
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.room_booking.modules.bmp import routes as bmp_routes
 from src.room_booking.modules.bmp.repository import BmpRepository, recurrence_to_xml
 from src.room_booking.modules.rooms.repository import room_repository
 from src.schedule_assistant.config import settings
 from src.schedule_assistant.models import Base, BookingJobRow
 from src.schedule_assistant.modules.bookings import jobs
-from src.schedule_assistant.modules.bookings.client import BookingClient
+from src.schedule_assistant.modules.bookings.client import HTTP_TIMEOUT_SECONDS, BookingClient
 from src.schedule_assistant.modules.bookings.schemas import BookingJob, BookingJobItem, JobKind, JobStatus
 from src.schedule_assistant.storage import clear_engine_cache, get_engine, open_session
 
@@ -231,6 +237,7 @@ class ExchangeSimulator:
 @contextmanager
 def disposable_database() -> Generator[None]:
     name = f"booking_soak_{uuid.uuid4().hex[:12]}"
+    print(f"Local isolated soak database: {name}", flush=True)
     with psycopg.connect(ADMIN_URL, autocommit=True) as connection:
         connection.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     url = f"postgresql+psycopg://postgres:test@127.0.0.1:35432/{name}"
@@ -297,7 +304,13 @@ async def wait_job(job_id: str) -> BookingJob:
 
 
 async def exercise(
-    sim: ExchangeSimulator, client: BookingClient, rooms: list[str], mode: str, cycle: int, count: int
+    sim: ExchangeSimulator,
+    client: BookingClient,
+    http: httpx.AsyncClient,
+    rooms: list[str],
+    mode: str,
+    cycle: int,
+    count: int,
 ) -> str:
     sim.reset(mode)
     with open_session() as session:
@@ -306,7 +319,11 @@ async def exercise(
     payloads = make_payloads(count, cycle, rooms)
     started = tm.monotonic()
     book = jobs.create_job(
-        f"book-{cycle}", JobKind.BOOK, [job_item(i, row) for i, row in enumerate(payloads)], "stand@example.test"
+        f"book-{cycle}",
+        JobKind.BOOK,
+        [job_item(i, row) for i, row in enumerate(payloads)],
+        "stand@example.test",
+        booking_client=client,
     )
     if mode in {"stop", "restart"}:
         try:
@@ -314,11 +331,17 @@ async def exercise(
             if mode == "stop":
                 jobs.request_stop(book.job_id)
                 with suppress(jobs.JobRunningError):
-                    jobs.create_job(f"other-{cycle}", JobKind.BOOK, [job_item(0, payloads[0])], "stand@example.test")
+                    jobs.create_job(
+                        f"other-{cycle}",
+                        JobKind.BOOK,
+                        [job_item(0, payloads[0])],
+                        "stand@example.test",
+                        booking_client=client,
+                    )
                     raise AssertionError("Two active jobs started")
             else:
                 await jobs.stop_background_jobs()
-                jobs.resume_jobs()
+                jobs.resume_jobs(booking_client=client)
         finally:
             sim.release.set()
     book = await wait_job(book.job_id)
@@ -342,7 +365,11 @@ async def exercise(
         replayed = await client.create_bookings(payloads[:50])
         assert all(result.existed for result in replayed)
         if count >= 51:
-            oversized = await client.http_client.post(f"{client.url}bmp/bookings", json=payloads[:51])
+            # Deliberately invalid raw request: exercise the receiver batch bound after real signed S2S auth.
+            oversized = await http.post(
+                "/s2s/bmp/bookings",
+                json=payloads[:51],
+            )
             assert oversized.status_code == 422
         assert sim.calls["CreateItem"] == creates
 
@@ -374,7 +401,7 @@ async def exercise(
         changes.append(job_item(i, target))
         expected[item.booking_id] = (old.uid, target)
     update_start = tm.monotonic()
-    changed = jobs.create_job(f"update-{cycle}", JobKind.UPDATE, changes, "stand@example.test")
+    changed = jobs.create_job(f"update-{cycle}", JobKind.UPDATE, changes, "stand@example.test", booking_client=client)
     changed = await wait_job(changed.job_id)
     update_elapsed = tm.monotonic() - update_start
     assert changed.status == JobStatus.DONE and all(item.state == "updated" for item in changed.items), changed.error
@@ -397,6 +424,7 @@ async def exercise(
         JobKind.CANCEL,
         [job_item(i, row.request, row.booking_id) for i, row in enumerate(changed.items)],
         "stand@example.test",
+        booking_client=client,
     )
     cancel = await wait_job(cancel.job_id)
     assert cancel.status == JobStatus.DONE and all(item.state == "cancelled" for item in cancel.items)
@@ -419,9 +447,27 @@ async def run_soak(args: argparse.Namespace) -> int:
     assert len(rooms) > 1
     app = FastAPI()
     app.include_router(bmp_routes.router)
-    app.dependency_overrides[api_key_dep] = lambda: "stand-only"
-    client = BookingClient("http://stand.invalid", "stand-only")
-    client._http_client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app))
+    key = OKPKey.generate_key("Ed25519", {"kid": "local-soak"})
+    verifier = InNoHassleAccounts(service_name="room-booking", environment="testing")
+    verifier.key_set = {"keys": [key.as_dict(private=False)]}
+    app.state.inh_accounts = verifier
+    sender = InNoHassleAccounts(service_name="schedule-assistant", environment="testing")
+    token = jwt.encode(
+        {"alg": "Ed25519", "kid": key.kid},
+        {
+            **service_claims(sub="local-soak", scope="room-booking/s2s", act_sub="all"),
+            "iss": "innohassle-internal-dev",
+            "aud": "room-booking",
+            "iat": dtm.datetime.now(dtm.UTC),
+            "exp": int(args.until.timestamp()) + 15 * 60,
+        },
+        key,
+        algorithms=["Ed25519"],
+    )
+    integration = ServiceToServiceSettings(api_url="http://stand.invalid", local_token=SecretStr(token))
+    auth = ServiceToServiceAuth(sender, integration, audience="room-booking")
+    http = httpx.AsyncClient(base_url=auth.api_url, auth=auth, transport=httpx.ASGITransport(app=app))
+    client = BookingClient(RoomBookingClient(http, auth.api_url, timeout=HTTP_TIMEOUT_SECONDS))
     sim = ExchangeSimulator()
     due = args.until
     counts = args.counts
@@ -438,7 +484,6 @@ async def run_soak(args: argparse.Namespace) -> int:
             disposable_database(),
             patch.object(bmp_routes, "bmp_repository", sim.repository),
             patch.object(exchangelib.Account, "calendar", property(lambda _account: sim.calendar)),
-            patch.object(jobs, "booking_client", client),
             patch.object(jobs, "STOP_CHECK_S", 0.05),
         ):
             for cycle in itertools.count(1):
@@ -450,7 +495,7 @@ async def run_soak(args: argparse.Namespace) -> int:
                 tick = tm.monotonic()
                 total += count
                 try:
-                    result = await exercise(sim, client, rooms, mode, cycle, count)
+                    result = await exercise(sim, client, http, rooms, mode, cycle, count)
                 except Exception as error:  # noqa: BLE001 — keep failures visible and continue the other local scenarios
                     failures += 1
                     traceback.print_exc()
@@ -466,7 +511,9 @@ async def run_soak(args: argparse.Namespace) -> int:
                     max(0, min((due - dtm.datetime.now(MSK)).total_seconds(), args.period - (tm.monotonic() - tick)))
                 )
     finally:
-        await client.aclose()
+        await http.aclose()
+        await sender.aclose()
+        await verifier.aclose()
         append_log(
             args.report,
             f"Итог локального прогона: **{succeeded}** циклов прошли, **{failures}** сбоев, **{total}** входных слотов суммарно. Это не число бронирований в боевом Exchange.",

@@ -1,5 +1,5 @@
 import datetime as dtm
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -77,13 +77,13 @@ async def test_unbooked_issue_when_no_matching_booking() -> None:
     mock_client.get_all_bookings.return_value = []
     mock_client.get_auto_bookings.return_value = []
 
-    with patch("src.schedule_assistant.modules.issues.checker.booking_client", mock_client):
-        bookings = await checker._load_booking_snapshot(
-            start_date=dtm.date(2026, 6, 1),
-            end_date=dtm.date(2026, 8, 2),
-            now=dtm.datetime(2026, 6, 1, tzinfo=dtm.timezone(dtm.timedelta(hours=3))),
-        )
-        issues = checker.check_for_unbooked_issue(bookings=bookings)
+    bookings = await checker._load_booking_snapshot(
+        booking_client=mock_client,
+        start_date=dtm.date(2026, 6, 1),
+        end_date=dtm.date(2026, 8, 2),
+        now=dtm.datetime(2026, 6, 1, tzinfo=dtm.timezone(dtm.timedelta(hours=3))),
+    )
+    issues = checker.check_for_unbooked_issue(bookings=bookings)
 
     assert len(issues) == 1
     assert isinstance(issues[0], UnbookedIssue)
@@ -143,14 +143,14 @@ async def test_booking_matches_and_only_foreign_room_event_conflicts(monkeypatch
         "src.schedule_assistant.modules.issues.checker.utcnow", lambda: dtm.datetime(2026, 6, 1, tzinfo=dtm.UTC)
     )
 
-    with patch("src.schedule_assistant.modules.issues.checker.booking_client", mock_client):
-        bookings = await checker._load_booking_snapshot(
-            start_date=dtm.date(2026, 6, 1),
-            end_date=dtm.date(2026, 8, 2),
-            now=dtm.datetime(2026, 6, 1, tzinfo=dtm.timezone(dtm.timedelta(hours=3))),
-        )
-        unbooked = checker.check_for_unbooked_issue(bookings=bookings)
-        conflicts = checker.check_for_outlook_issue(bookings=bookings)
+    bookings = await checker._load_booking_snapshot(
+        booking_client=mock_client,
+        start_date=dtm.date(2026, 6, 1),
+        end_date=dtm.date(2026, 8, 2),
+        now=dtm.datetime(2026, 6, 1, tzinfo=dtm.timezone(dtm.timedelta(hours=3))),
+    )
+    unbooked = checker.check_for_unbooked_issue(bookings=bookings)
+    conflicts = checker.check_for_outlook_issue(bookings=bookings)
 
     assert unbooked == []
     [conflict] = conflicts

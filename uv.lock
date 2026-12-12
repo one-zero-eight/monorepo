@@ -1321,6 +1321,7 @@ dev = [
 ]
 events = [
     { name = "beanie" },
+    { name = "email-validator" },
     { name = "icalendar" },
     { name = "minio" },
     { name = "pillow" },
@@ -1354,6 +1355,7 @@ mongodb-deps = [
 music-room = [
     { name = "alembic" },
     { name = "cairosvg" },
+    { name = "email-validator" },
     { name = "icalendar" },
     { name = "psycopg", extra = ["binary"] },
     { name = "python-docx" },
@@ -1494,6 +1496,7 @@ dev = [
 ]
 events = [
     { name = "beanie", specifier = ">=2.1.0" },
+    { name = "email-validator", specifier = ">=2.3.0" },
     { name = "icalendar", specifier = ">=7.3.0" },
     { name = "minio", specifier = ">=7.2.20" },
     { name = "pillow", specifier = ">=13.0.0" },
@@ -1525,6 +1528,7 @@ mongodb-deps = [
 music-room = [
     { name = "alembic", specifier = ">=1.20.0" },
     { name = "cairosvg", specifier = ">=2.9.1" },
+    { name = "email-validator", specifier = ">=2.3.0" },
     { name = "icalendar", specifier = ">=7.3.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.5" },
     { name = "python-docx", specifier = ">=1.2.0" },

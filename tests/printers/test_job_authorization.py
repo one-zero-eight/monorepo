@@ -20,8 +20,8 @@ def test_print_job_owner_is_server_assigned_and_survives_repository_restart(
     from src.printers.modules.printing import routes
     from src.printers.modules.printing.repository import PrintingRepository
 
-    owner_id = "print-owner"
-    foreign_id = "another-print-user"
+    owner_id = "507f1f77bcf86cd799439071"
+    foreign_id = "507f1f77bcf86cd799439072"
     owner_headers = {"Authorization": f"Bearer {make_user_token(uid=owner_id, email='owner@innopolis.university')}"}
     foreign_headers = {"Authorization": f"Bearer {make_user_token(uid=foreign_id, email='other@innopolis.university')}"}
     prepared = printers_client.post(
@@ -46,6 +46,10 @@ def test_print_job_owner_is_server_assigned_and_survives_repository_restart(
     restarted_repository = PrintingRepository()
     restarted_repository.server = cups_server
     monkeypatch.setattr(routes, "printing_repository", restarted_repository)
+    debug = "/print/debug/getJobAttributes"
+    assert printers_client.post(debug, params={"job_id": job_id}, headers=foreign_headers).status_code == 404
+    own = printers_client.post(debug, params={"job_id": job_id}, headers=owner_headers)
+    assert own.json()["job-billing"] == owner_id
     foreign_cancel = printers_client.post("/print/cancel", params={"job_id": job_id}, headers=foreign_headers)
     assert foreign_cancel.status_code == 404
     assert foreign_cancel.json()["detail"] == "No such job"
@@ -113,3 +117,21 @@ def test_debug_scan_download_is_removed(printers_client: TestClient, printers_he
         )
     assert response.status_code == 404
     assert "/scan/debug/fetch_scanned_document" not in printers_client.get("/openapi.json").json()["paths"]
+
+
+@pytest.mark.parametrize("endpoint", ["getPrinterAttributes", "createJob"])
+def test_printer_debug_requires_admin(printers_client, user_headers, superadmin_headers, cups_server, endpoint):
+    def request(headers):
+        return printers_client.post(
+            f"/print/debug/{endpoint}",
+            headers=headers,
+            params={"printer": "test", "printer_cups_name": "test"},
+            files={"file_upload_file": ("test.pdf", b"%PDF-test", "application/pdf")},
+        )
+
+    operation = getattr(cups_server, endpoint)
+    assert request(user_headers).status_code == 403
+    operation.assert_not_called()
+    operation.return_value = 42 if endpoint == "createJob" else {"printer-name": "test"}
+    assert request(superadmin_headers).status_code == 200
+    operation.assert_called_once()

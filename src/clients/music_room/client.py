@@ -5,7 +5,6 @@
 
 from collections.abc import AsyncIterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
-from datetime import date
 from typing import Any, Self
 
 from pydantic import TypeAdapter
@@ -19,16 +18,13 @@ from src.clients.music_room.exceptions import (
 )
 from src.clients.music_room.http_methods import HttpMethods
 from src.clients.music_room.models import (
-    AuthIsUserExistsParams,
     BookingsDailyBookingsParams,
     BookingsFormScheduleParams,
     CalendarDate,
     CreateBooking,
     FillUserProfile,
     HTTPValidationError,
-    SyncTelegramAliasRequest,
     UserStatus,
-    UsersGetListOfAllUsersParams,
     UsersGetRemainingDailyHoursParams,
     UsersGetRemainingWeeklyHoursParams,
     UsersGetUserIdParams,
@@ -39,11 +35,11 @@ from src.clients.music_room.models import (
     ViewUser,
 )
 from src.clients.music_room.serialization import (
-    apply_security,
     merge_headers,
     serialize_json_body,
     serialize_path,
     serialize_query,
+    serialize_simple,
     set_header,
 )
 from src.clients.music_room.transport import AsyncHttpClient, BinaryStream
@@ -74,73 +70,10 @@ class MusicRoomClient:
     async def __aexit__(self, *exc_info: object) -> None:
         await self.aclose()
 
-    async def auth_is_user_exists(
-        self,
-        email: str | None = None,
-        telegram_id: int | None = None,
-        *,
-        timeout: float | None = None,
-    ) -> bool:
-        try:
-            path = "/auth/is_user_exists"
-
-            params = AuthIsUserExistsParams(
-                email=email,
-                telegram_id=telegram_id,
-            )
-            query: list[tuple[str, str]] = []
-            if params.email is not None:
-                query.extend(serialize_query("email", params.email))
-            if params.telegram_id is not None:
-                query.extend(serialize_query("telegram_id", params.telegram_id))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.GET,
-                url=f"{self._base_url}{path}",
-                params=tuple(query),
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(bool).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
     async def auth_registration(
         self,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> ViewUser:
@@ -149,8 +82,14 @@ class MusicRoomClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -181,7 +120,7 @@ class MusicRoomClient:
             if response.status_code == 403:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 409:
+            if response.status_code == 503:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
@@ -197,6 +136,8 @@ class MusicRoomClient:
     async def bookings_create_booking(
         self,
         body: CreateBooking,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> ViewBooking | str:
@@ -205,8 +146,14 @@ class MusicRoomClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
             body_arguments: dict[str, Any] = {}
             body_arguments["json"] = serialize_json_body(
@@ -240,6 +187,9 @@ class MusicRoomClient:
             if response.status_code == 400:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 403:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -248,6 +198,9 @@ class MusicRoomClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -261,7 +214,9 @@ class MusicRoomClient:
 
     async def bookings_daily_bookings(
         self,
-        date: date,
+        date: CalendarDate,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> list[ViewBooking]:
@@ -276,6 +231,14 @@ class MusicRoomClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -298,8 +261,17 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(list[ViewBooking]).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -313,14 +285,18 @@ class MusicRoomClient:
 
     async def bookings_form_schedule(
         self,
-        start_of_week: date | None = None,
+        start_of_week: CalendarDate | None = None,
         from_user_id: int | None = None,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> bytes:
         async with self.stream_bookings_form_schedule(
             start_of_week=start_of_week,
             from_user_id=from_user_id,
+            x__innohassle__user__id=x__innohassle__user__id,
+            x__telegram__user__id=x__telegram__user__id,
             timeout=timeout,
         ) as stream:
 
@@ -331,8 +307,10 @@ class MusicRoomClient:
     @asynccontextmanager
     async def stream_bookings_form_schedule(
         self,
-        start_of_week: date | None = None,
+        start_of_week: CalendarDate | None = None,
         from_user_id: int | None = None,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> AsyncIterator[BinaryStream]:
@@ -351,6 +329,14 @@ class MusicRoomClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "image/png, application/json", default=True)
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -383,8 +369,17 @@ class MusicRoomClient:
                         raise ValueError(f"unsupported response Content-Type: {response_content_type}")
                 else:
                     await response.aread()
+                    if response.status_code == 401:
+                        detail = None
+                        raise ApiError(response.status_code, response.text, detail, response)
+                    if response.status_code == 403:
+                        detail = None
+                        raise ApiError(response.status_code, response.text, detail, response)
                     if response.status_code == 422:
                         detail = HTTPValidationError.model_validate(response.json())
+                        raise ApiError(response.status_code, response.text, detail, response)
+                    if response.status_code == 503:
+                        detail = None
                         raise ApiError(response.status_code, response.text, detail, response)
                     raise ApiError(response.status_code, response.text, response=response)
 
@@ -400,6 +395,8 @@ class MusicRoomClient:
 
     async def bookings_get_my_bookings(
         self,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> list[ViewBooking]:
@@ -408,8 +405,14 @@ class MusicRoomClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -431,7 +434,13 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(list[ViewBooking]).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
@@ -447,6 +456,8 @@ class MusicRoomClient:
     async def bookings_delete_booking(
         self,
         booking_id: int,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> bool:
@@ -456,8 +467,14 @@ class MusicRoomClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -479,6 +496,9 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(bool).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 403:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -487,6 +507,9 @@ class MusicRoomClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -529,6 +552,15 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return response.text
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -541,6 +573,8 @@ class MusicRoomClient:
 
     async def users_get_all_users(
         self,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> list[ViewUser]:
@@ -549,8 +583,14 @@ class MusicRoomClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -578,6 +618,9 @@ class MusicRoomClient:
             if response.status_code == 403:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -590,12 +633,14 @@ class MusicRoomClient:
 
     async def users_get_list_of_all_users(
         self,
-        as_bot: bool = False,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> bytes:
         async with self.stream_users_get_list_of_all_users(
-            as_bot=as_bot,
+            x__innohassle__user__id=x__innohassle__user__id,
+            x__telegram__user__id=x__telegram__user__id,
             timeout=timeout,
         ) as stream:
 
@@ -606,25 +651,26 @@ class MusicRoomClient:
     @asynccontextmanager
     async def stream_users_get_list_of_all_users(
         self,
-        as_bot: bool = False,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> AsyncIterator[BinaryStream]:
         try:
             path = "/users/export"
 
-            params = UsersGetListOfAllUsersParams(
-                as_bot=as_bot,
-            )
-            query: list[tuple[str, str]] = []
-            query.extend(serialize_query("as_bot", params.as_bot))
-
             headers = dict(self._headers)
             set_header(
-                headers, "Accept", "application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/json", default=True
+                headers, "Accept", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", default=True
             )
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -636,7 +682,6 @@ class MusicRoomClient:
                 response_context = self._client.stream(
                     method=HttpMethods.GET,
                     url=f"{self._base_url}{path}",
-                    params=tuple(query),
                     headers=headers,
                     timeout=self._timeout if timeout is None else timeout,
                 )
@@ -663,8 +708,8 @@ class MusicRoomClient:
                     if response.status_code == 403:
                         detail = None
                         raise ApiError(response.status_code, response.text, detail, response)
-                    if response.status_code == 422:
-                        detail = HTTPValidationError.model_validate(response.json())
+                    if response.status_code == 503:
+                        detail = None
                         raise ApiError(response.status_code, response.text, detail, response)
                     raise ApiError(response.status_code, response.text, response=response)
 
@@ -683,6 +728,8 @@ class MusicRoomClient:
         telegram_id: int | None = None,
         email: str | None = None,
         alias: str | None = None,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> ViewUser:
@@ -704,8 +751,14 @@ class MusicRoomClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -734,80 +787,14 @@ class MusicRoomClient:
             if response.status_code == 403:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def users_set_is_using_music_room(
-        self,
-        is_using_music_room: bool,
-        telegram_id: int | None = None,
-        email: str | None = None,
-        alias: str | None = None,
-        *,
-        timeout: float | None = None,
-    ) -> Any:
-        try:
-            path = "/users/is_using_music_room"
-
-            params = UsersSetIsUsingMusicRoomParams(
-                is_using_music_room=is_using_music_room,
-                telegram_id=telegram_id,
-                email=email,
-                alias=alias,
-            )
-            query: list[tuple[str, str]] = []
-            query.extend(serialize_query("is_using_music_room", params.is_using_music_room))
-            if params.telegram_id is not None:
-                query.extend(serialize_query("telegram_id", params.telegram_id))
-            if params.email is not None:
-                query.extend(serialize_query("email", params.email))
-            if params.alias is not None:
-                query.extend(serialize_query("alias", params.alias))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.POST,
-                url=f"{self._base_url}{path}",
-                params=tuple(query),
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(Any).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
+            if response.status_code == 404:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -821,6 +808,8 @@ class MusicRoomClient:
 
     async def users_get_me(
         self,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> ViewUser:
@@ -829,8 +818,14 @@ class MusicRoomClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -852,7 +847,13 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return ViewUser.model_validate(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
@@ -868,6 +869,8 @@ class MusicRoomClient:
     async def users_fill_profile(
         self,
         body: FillUserProfile,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> ViewUser:
@@ -876,8 +879,14 @@ class MusicRoomClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
             body_arguments: dict[str, Any] = {}
             body_arguments["json"] = serialize_json_body(
@@ -908,70 +917,18 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return ViewUser.model_validate(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 403:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def users_get_remaining_daily_hours(
-        self,
-        date: CalendarDate | None = None,
-        *,
-        timeout: float | None = None,
-    ) -> float:
-        try:
-            path = "/users/me/remaining_daily_hours"
-
-            params = UsersGetRemainingDailyHoursParams(
-                date=date,
-            )
-            query: list[tuple[str, str]] = []
-            if params.date is not None:
-                query.extend(serialize_query("date", params.date))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.GET,
-                url=f"{self._base_url}{path}",
-                params=tuple(query),
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(float).validate_python(response.json())
-            if response.status_code == 401:
+            if response.status_code == 503:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -982,98 +939,33 @@ class MusicRoomClient:
             )
             raise validation_error from error
 
-    async def users_get_remaining_weekly_hours(
+    async def users_set_is_using_music_room(
         self,
-        date: CalendarDate | None = None,
-        *,
-        timeout: float | None = None,
-    ) -> float:
-        try:
-            path = "/users/me/remaining_weekly_hours"
-
-            params = UsersGetRemainingWeeklyHoursParams(
-                date=date,
-            )
-            query: list[tuple[str, str]] = []
-            if params.date is not None:
-                query.extend(serialize_query("date", params.date))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.GET,
-                url=f"{self._base_url}{path}",
-                params=tuple(query),
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(float).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def users_set_user_status(
-        self,
-        status: UserStatus,
-        telegram_id: int | None = None,
-        email: str | None = None,
-        alias: str | None = None,
-        as_bot: bool = False,
+        is_using_music_room: bool,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> Any:
         try:
-            path = "/users/set_status"
+            path = "/users/me/is_using_music_room"
 
-            params = UsersSetUserStatusParams(
-                status=status,
-                telegram_id=telegram_id,
-                email=email,
-                alias=alias,
-                as_bot=as_bot,
+            params = UsersSetIsUsingMusicRoomParams(
+                is_using_music_room=is_using_music_room,
             )
             query: list[tuple[str, str]] = []
-            query.extend(serialize_query("status", params.status))
-            if params.telegram_id is not None:
-                query.extend(serialize_query("telegram_id", params.telegram_id))
-            if params.email is not None:
-                query.extend(serialize_query("email", params.email))
-            if params.alias is not None:
-                query.extend(serialize_query("alias", params.alias))
-            query.extend(serialize_query("as_bot", params.as_bot))
+            query.extend(serialize_query("is_using_music_room", params.is_using_music_room))
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -1105,6 +997,9 @@ class MusicRoomClient:
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -1115,27 +1010,189 @@ class MusicRoomClient:
             )
             raise validation_error from error
 
-    async def users_sync_telegram_alias(
+    async def users_get_remaining_daily_hours(
         self,
-        body: SyncTelegramAliasRequest,
+        date: CalendarDate | None = None,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
-    ) -> int | None:
+    ) -> float:
         try:
-            path = "/users/sync_telegram_alias"
+            path = "/users/me/remaining_daily_hours"
+
+            params = UsersGetRemainingDailyHoursParams(
+                date=date,
+            )
+            query: list[tuple[str, str]] = []
+            if params.date is not None:
+                query.extend(serialize_query("date", params.date))
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+        except ClientError:
+            raise
+        except Exception as error:
+            raise RequestValidationError(error) from error
 
-            body_arguments: dict[str, Any] = {}
-            body_arguments["json"] = serialize_json_body(
-                body, SyncTelegramAliasRequest
+        try:
+            response = await self._client.request(
+                method=HttpMethods.GET,
+                url=f"{self._base_url}{path}",
+                params=tuple(query),
+                headers=headers,
+                timeout=self._timeout if timeout is None else timeout,
             )
-            if body_arguments["json"] is None:
-                body_arguments = {"content": b"null"}
-            set_header(headers, "Content-Type", "application/json", default=True)
+        except ClientError:
+            raise
+        except Exception as error:
+            raise TransportError(error) from error
+
+        try:
+            if response.status_code == 200:
+                return TypeAdapter(float).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 422:
+                detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+
+            raise ApiError(response.status_code, response.text, response=response)
+        except ClientError:
+            raise
+        except Exception as error:
+            validation_error = ResponseValidationError(
+                response.status_code, response, error
+            )
+            raise validation_error from error
+
+    async def users_get_remaining_weekly_hours(
+        self,
+        date: CalendarDate | None = None,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> float:
+        try:
+            path = "/users/me/remaining_weekly_hours"
+
+            params = UsersGetRemainingWeeklyHoursParams(
+                date=date,
+            )
+            query: list[tuple[str, str]] = []
+            if params.date is not None:
+                query.extend(serialize_query("date", params.date))
+
+            headers = dict(self._headers)
+            set_header(headers, "Accept", "application/json", default=True)
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
+
+        except ClientError:
+            raise
+        except Exception as error:
+            raise RequestValidationError(error) from error
+
+        try:
+            response = await self._client.request(
+                method=HttpMethods.GET,
+                url=f"{self._base_url}{path}",
+                params=tuple(query),
+                headers=headers,
+                timeout=self._timeout if timeout is None else timeout,
+            )
+        except ClientError:
+            raise
+        except Exception as error:
+            raise TransportError(error) from error
+
+        try:
+            if response.status_code == 200:
+                return TypeAdapter(float).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 422:
+                detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+
+            raise ApiError(response.status_code, response.text, response=response)
+        except ClientError:
+            raise
+        except Exception as error:
+            validation_error = ResponseValidationError(
+                response.status_code, response, error
+            )
+            raise validation_error from error
+
+    async def users_set_user_status(
+        self,
+        status: UserStatus,
+        telegram_id: int | None = None,
+        email: str | None = None,
+        alias: str | None = None,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> Any:
+        try:
+            path = "/users/set_status"
+
+            params = UsersSetUserStatusParams(
+                status=status,
+                telegram_id=telegram_id,
+                email=email,
+                alias=alias,
+            )
+            query: list[tuple[str, str]] = []
+            query.extend(serialize_query("status", params.status))
+            if params.telegram_id is not None:
+                query.extend(serialize_query("telegram_id", params.telegram_id))
+            if params.email is not None:
+                query.extend(serialize_query("email", params.email))
+            if params.alias is not None:
+                query.extend(serialize_query("alias", params.alias))
+
+            headers = dict(self._headers)
+            set_header(headers, "Accept", "application/json", default=True)
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -1146,8 +1203,8 @@ class MusicRoomClient:
             response = await self._client.request(
                 method=HttpMethods.POST,
                 url=f"{self._base_url}{path}",
+                params=tuple(query),
                 headers=headers,
-                **body_arguments,
                 timeout=self._timeout if timeout is None else timeout,
             )
         except ClientError:
@@ -1157,7 +1214,7 @@ class MusicRoomClient:
 
         try:
             if response.status_code == 200:
-                return TypeAdapter(int | None).validate_python(response.json())
+                return TypeAdapter(Any).validate_python(response.json())
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -1166,6 +1223,9 @@ class MusicRoomClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -1182,6 +1242,8 @@ class MusicRoomClient:
         telegram_id: int | None = None,
         email: str | None = None,
         alias: str | None = None,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
     ) -> int | None:
@@ -1203,8 +1265,14 @@ class MusicRoomClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
 
         except ClientError:
             raise
@@ -1234,7 +1302,10 @@ class MusicRoomClient:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -1258,8 +1329,6 @@ class MusicRoomClient:
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "text/calendar, application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
 
         except ClientError:
             raise
@@ -1289,6 +1358,9 @@ class MusicRoomClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)

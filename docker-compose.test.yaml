@@ -30,6 +30,11 @@ services:
 
   test-mongodb:
     image: "mongo:8.3.11"
+    # Auth suites create multiple indexed collections; avoid the host Docker soft default of 1024 files.
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 1048576
     restart: no
     network_mode: service:lazytainer
     depends_on:

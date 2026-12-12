@@ -6,22 +6,31 @@ import json
 import os
 from pathlib import Path
 
-SERVICES = {
-    "clubs": "src.clubs.app",
-    "events": "src.events.app",
-    "room_booking": "src.room_booking.app",
-    "schedule_assistant": "src.schedule_assistant.app",
-    "music_room": "src.music_room.app",
-    "music_room_bot": "src.music_room_bot.webserver",
-    "printers": "src.printers.app",
+CLIENTS = {
+    "clubs": "ClubsClient",
+    "events": "EventsClient",
+    "room_booking": "RoomBookingClient",
+    "schedule": "ScheduleClient",
+    "schedule_assistant": "ScheduleAssistantClient",
+    "maps": "MapsClient",
+    "when2meet": "When2MeetClient",
+    "music_room": "MusicRoomClient",
+    "music_room_bot": "MusicRoomBotClient",
+    "printers": "PrintersClient",
 }
+
+
+SERVICES = {name: f"src.{name}.app" for name in CLIENTS}
+SERVICES["music_room_bot"] = "src.music_room_bot.webserver"
 
 
 def export_schema(service: str) -> str:
     # Codegen uses public placeholder settings, never developer credentials.
     os.environ["SETTINGS_PATH"] = str(Path(__file__).absolute().parent.parent / "settings.example.yaml")
+    from scripts.service_openapi import select_service_operations
+
     app = importlib.import_module(SERVICES[service]).app
-    return json.dumps(app.openapi(), indent=2, ensure_ascii=False) + "\n"
+    return json.dumps(select_service_operations(service, app), indent=2, ensure_ascii=False) + "\n"
 
 
 def main() -> None:

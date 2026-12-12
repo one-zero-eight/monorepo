@@ -13,7 +13,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from src.clients.printers import Printer, PrinterStatus
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersUserApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_states import PrintWork
 from src.printers_bot.routers.printing.printing_tools import (
@@ -28,14 +28,16 @@ from src.printers_bot.routers.tools import ensure_same_structural_message
 router = Router(name="printer_choice")
 
 
-async def start_printer_setup(callback_or_message: CallbackQuery | Message, state: PrinterFSMContext, bot: Bot):
+async def start_printer_setup(
+    callback_or_message: CallbackQuery | Message, state: PrinterFSMContext, bot: Bot, api: PrintersUserApi
+):
     await state.set_state(PrintWork.setup_printer)
 
     text = f"🖨📠 Choose {html.bold('the printer')}"
     message = (
         callback_message(callback_or_message) if isinstance(callback_or_message, CallbackQuery) else callback_or_message
     )
-    printers = await api_client.get_printers_list(state.key.user_id)
+    printers = await api.get_printers_list()
     msg = await message.answer(text, reply_markup=printers_keyboard(printers))
     await state.update_data(job_settings_message_id=msg.message_id)
 
@@ -44,15 +46,18 @@ async def start_printer_setup(callback_or_message: CallbackQuery | Message, stat
             msg,
             printers,
             state,
+            api=api,
         )
     )
 
 
-async def update_printer_statuses(job_settings_message: Message, printers: list[Printer], state: PrinterFSMContext):
+async def update_printer_statuses(
+    job_settings_message: Message, printers: list[Printer], state: PrinterFSMContext, api: PrintersUserApi
+):
     printers_or_statuses: dict[str, PrinterStatus | Printer] = {}
     for elem in printers:
         printers_or_statuses[elem.cups_name] = elem
-    tasks = [api_client.get_printer_status(state.key.user_id, printer.cups_name) for printer in printers]
+    tasks = [api.get_printer_status(printer.cups_name) for printer in printers]
     for task in asyncio.as_completed(tasks):
         await ensure_same_structural_message(job_settings_message, "job_settings_message_id", state)
         status = await task
@@ -82,17 +87,17 @@ def printers_keyboard(statuses_and_printers: Sequence[PrinterStatus | Printer]) 
 
 
 @router.callback_query(PrintWork.settings_menu, MenuCallback.filter(F.menu == "printer"))
-async def job_settings_printer(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot):
+async def job_settings_printer(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot, api: PrintersUserApi):
     await callback.answer()
-    await start_printer_setup(callback, state, bot)
+    await start_printer_setup(callback, state, bot, api=api)
 
 
 @router.callback_query(PrintWork.setup_printer, PrinterCallback.filter())
 async def apply_settings_printer(
-    callback: CallbackQuery, callback_data: PrinterCallback, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery, callback_data: PrinterCallback, state: PrinterFSMContext, bot: Bot, api: PrintersUserApi
 ):
     printer_cups_name = callback_data.cups_name
-    printer = await api_client.get_printer(state.key.user_id, printer_cups_name)
+    printer = await api.get_printer(printer_cups_name)
     data = await state.get_data()
     await discard_job_settings_message(data, callback_message(callback), state, bot)
     if printer is None:  # Wrong callback.data, no such printer exist now
@@ -101,7 +106,7 @@ async def apply_settings_printer(
     data = await state.update_data(printer=printer.cups_name)
     assert "printer" in data
     assert "confirmation_message_id" in data
-    printer_status = await api_client.get_printer_status(state.key.user_id, data.get("printer"))
+    printer_status = await api.get_printer_status(data.get("printer"))
     caption, markup = format_configure_message(data, printer_status)
     await state.set_state(PrintWork.settings_menu)
     await bot.edit_message_caption(

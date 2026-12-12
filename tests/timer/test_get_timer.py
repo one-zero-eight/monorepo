@@ -38,7 +38,7 @@ def test_participant_can_get_timer_without_edit_permissions(
             session.add(
                 TimerParticipant(
                     timer_id=created_timer["id"],
-                    user_id="joined-user",
+                    user_id="507f1f77bcf86cd799439052",
                     user_type=TimerUserType.PARTICIPANT,
                     permissions=[],
                 )
@@ -46,7 +46,7 @@ def test_participant_can_get_timer_without_edit_permissions(
 
     assert timer_client.portal is not None
     timer_client.portal.call(join)
-    headers = auth_header_factory("joined-user", "joined-user@innopolis.university")
+    headers = auth_header_factory("507f1f77bcf86cd799439052", "joined-user@innopolis.university")
     response = timer_client.get(f"/timers/{created_timer['id']}", headers=headers)
     assert response.status_code == 200, response.text
     data = response.json()
@@ -55,9 +55,9 @@ def test_participant_can_get_timer_without_edit_permissions(
     assert ViewTimer.model_validate(data).checkpoints == ViewTimer.model_validate(created_timer).checkpoints
     participants = {participant["user_id"]: participant for participant in data["participants"]}
     assert len(data["participants"]) == 2
-    assert participants.keys() == {"test-user-1", "joined-user"}
-    assert participants["joined-user"]["permissions"] == []
-    assert participants["joined-user"]["user_type"] == "participant"
+    assert participants.keys() == {"507f1f77bcf86cd799439050", "507f1f77bcf86cd799439052"}
+    assert participants["507f1f77bcf86cd799439052"]["permissions"] == []
+    assert participants["507f1f77bcf86cd799439052"]["user_type"] == "participant"
 
 
 def test_nonparticipant_cannot_get_timer(timer_client: TestClient, auth_header_factory, created_timer: dict):
@@ -69,7 +69,9 @@ def test_nonparticipant_cannot_get_timer(timer_client: TestClient, auth_header_f
         json={"title": "Other", "start_time": created_timer["start_time"], "end_time": created_timer["end_time"]},
     )
     assert own_timer.status_code == 201
-    response = timer_client.get(f"/timers/{created_timer['id']}", headers=headers, params={"user_id": "test-user-1"})
+    response = timer_client.get(
+        f"/timers/{created_timer['id']}", headers=headers, params={"user_id": "507f1f77bcf86cd799439050"}
+    )
     assert response.status_code == 404
     assert response.json()["detail"] == "Timer not found"
 
@@ -128,7 +130,7 @@ def test_get_timer_loads_checkpoints_once_for_many_participants(timer_client: Te
     assert response.status_code == 200, response.text
     assert response.json()["checkpoints"] == payload["checkpoints"]
     assert {participant["user_id"] for participant in response.json()["participants"]} == {
-        "test-user-1",
+        "507f1f77bcf86cd799439050",
         *(f"user-{index}" for index in range(99)),
     }
     # The checkpoint JSON must not be transferred once per participant in the SQL result.

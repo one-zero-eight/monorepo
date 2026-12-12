@@ -7,12 +7,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.clients._base import ClientError as BaseClientError
+
 if TYPE_CHECKING:
     from src.clients.music_room_bot.transport import HttpResponse
 
 
-class ClientError(Exception):
-    """Base class for failures produced by a generated client operation."""
+class ClientError(BaseClientError):
+    service = "Music Room Bot"
 
 
 class TransportError(ClientError):

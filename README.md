@@ -56,7 +56,7 @@ our [contribution guide](https://github.com/one-zero-eight/.github/blob/main/CON
    ```bash
    docker compose up --wait mongodb minio postgres
    ```
-5. Create `settings.yaml` in monorepo and set up accounts API JWT token:
+5. Create `settings.yaml`, then follow [AUTH.md](AUTH.md) for authentication setup:
    ```bash
    uv run scripts/prepare.py
    ```
@@ -198,12 +198,31 @@ our [contribution guide](https://github.com/one-zero-eight/.github/blob/main/CON
    </details>
 
 
-> [!IMPORTANT]
-> For endpoints requiring authorization click "Authorize" button in Swagger UI
-
 > [!TIP]
 > Edit `settings.yaml` according to your needs, you can view schema in
 > [settings.schema.yaml](settings.schema.yaml)
+
+### Local authentication
+
+The example uses local Accounts at `http://127.0.0.1:8002` and disables optional integrations.
+To use official Accounts, omit `accounts.api_url` for the process you are running.
+
+For example, to test local Clubs with official Accounts, sign in and call
+`POST /dev/internal-token?aud=clubs` in [Accounts Swagger](https://api.innohassle.ru/accounts/v0/docs).
+Paste the returned JWT into **Authorize** in the local Clubs Swagger. No API key is needed.
+
+```yaml
+environment: development
+clubs_service: {}
+events_service:
+  accounts:
+    api_key: inh_svc_dev_... # Scopes: accounts/read-users, clubs/s2s.
+  clubs_integration:
+    api_url: http://127.0.0.1:8014 # Omit for production Clubs.
+```
+
+A development key can access only its owner's data. For unrestricted local service calls,
+use a [local signing key and a local token](AUTH.md#offlinemanual-tokens).
 
 ### Database migrations
 

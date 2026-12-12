@@ -4,9 +4,16 @@ from typing import Any
 
 from aiogram import BaseMiddleware, Router
 from aiogram.types import CallbackQuery, Message, TelegramObject
+from aiogram_dialog import DialogManager
 from fluent.runtime import FluentLocalization
 
+from src.music_room_bot.api_client import MusicRoomUserApi
 from src.music_room_bot.constants import DIALOG_I18N_FORMAT_KEY
+
+
+def dialog_api(manager: DialogManager) -> MusicRoomUserApi:
+    """Widget callbacks receive the dialog manager, not aiogram's injected arguments."""
+    return manager.middleware_data["api"]
 
 
 # That middleware used specifically for aiogram_dialog,

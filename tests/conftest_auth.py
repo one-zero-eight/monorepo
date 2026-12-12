@@ -4,14 +4,18 @@ import re
 from collections.abc import Iterator
 from typing import Any, Protocol
 from urllib.parse import unquote
+from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 import pytest
+import pytest_asyncio
 import respx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from joserfc import jwt
 from joserfc.jwk import RSAKey
+
+from tests.conftest_runtime_settings import TEST_INTERNAL_SIGNING_KEY
 
 
 class MakeUserToken(Protocol):
@@ -25,7 +29,9 @@ class MakeUserToken(Protocol):
 
 
 class MakeServiceToken(Protocol):
-    def __call__(self, scope: str, expires_in_seconds: int = 3600) -> str: ...
+    def __call__(
+        self, scope: str, expires_in_seconds: int = 3600, sub: str = "test-service", *, actor: str | None = None
+    ) -> str: ...
 
 
 @pytest.fixture(scope="session")
@@ -46,50 +52,60 @@ def jwt_keypair() -> tuple[RSAKey, RSAKey]:
     return RSAKey.import_key(private_pem), RSAKey.import_key(public_pem)
 
 
-@pytest.fixture(scope="session")
-def make_user_token(jwt_keypair: tuple[RSAKey, RSAKey]) -> MakeUserToken:
-    private_key, _ = jwt_keypair
+def actor_fields(user: dict) -> dict:
+    info = user.get("innopolis_info") or {}
+    telegram = user.get("telegram_info") or {}
+    return {
+        "name": info.get("name"),
+        "telegram_id": telegram.get("id"),
+        "telegram_username": telegram.get("username"),
+        "roles": [
+            role
+            for role, enabled in (
+                ("innohassle_admin", user.get("innohassle_admin")),
+                ("student", info.get("is_student")),
+                ("staff", info.get("is_staff")),
+            )
+            if enabled
+        ],
+    }
 
-    def _make(
-        uid: str,
-        email: str,
-        telegram_id: int | None = None,
-        expires_in_seconds: int = 3600,
-    ) -> str:
-        now = int(dtm.datetime.now(dtm.UTC).timestamp())
 
-        claims: dict[str, Any] = {
-            "uid": uid,
-            "email": email,
-            "iat": now,
-            "exp": now + expires_in_seconds,
-        }
+@pytest.fixture(scope="module")
+def make_user_token(request, make_internal_token, inh_accounts_mock_users) -> MakeUserToken:
+    aud = request.path.parent.name.replace("_", "-")
 
+    def make(uid: str, email: str, telegram_id: int | None = None, expires_in_seconds: int = 3600) -> str:
+        fields = actor_fields(inh_accounts_mock_users.get(uid, {}))
         if telegram_id is not None:
-            claims["telegram_id"] = telegram_id
+            fields["telegram_id"] = telegram_id
+        if not re.fullmatch("[a-f0-9]{24}", uid):
+            uid = uuid5(NAMESPACE_URL, uid).hex[:24]
+        return make_internal_token(aud, uid=uid, email=email, expires_in_seconds=expires_in_seconds, **fields)
 
-        token = jwt.encode({"alg": "RS256", "kid": "public"}, claims, private_key)
-
-        return token.decode() if isinstance(token, bytes) else token
-
-    return _make
-
-
-@pytest.fixture(scope="session")
-def make_service_token(jwt_keypair: tuple[RSAKey, RSAKey]) -> MakeServiceToken:
-    """Accounts-signed service JWT, like `/tokens/generate-service-token`."""
-    private_key, _ = jwt_keypair
-
-    def _make(scope: str, expires_in_seconds: int = 3600) -> str:
-        now = int(dtm.datetime.now(dtm.UTC).timestamp())
-        claims = {"sub": "test-service", "scope": scope, "iat": now, "exp": now + expires_in_seconds}
-        token = jwt.encode({"alg": "RS256", "kid": "public"}, claims, private_key)
-        return token.decode() if isinstance(token, bytes) else token
-
-    return _make
+    return make
 
 
 @pytest.fixture(scope="session")
+def make_service_token(make_internal_token, inh_accounts_mock_users) -> MakeServiceToken:
+    def make(scope: str, expires_in_seconds: int = 3600, sub: str = "test-service", *, actor: str | None = None) -> str:
+        user = inh_accounts_mock_users.get(actor, {})
+        fields = actor_fields(user) if actor else {}
+        if actor:
+            fields["email"] = user.get("innopolis_info", {}).get("email", "")
+        return make_internal_token(
+            scope.partition("/")[0],
+            scope=scope,
+            sub=sub,
+            act_sub=actor or "all",
+            expires_in_seconds=expires_in_seconds,
+            **fields,
+        )
+
+    return make
+
+
+@pytest.fixture(scope="module")
 def auth_header_factory(make_user_token: MakeUserToken):
     def _make(uid: str, email: str, expires_in_seconds: int = 3600) -> dict[str, str]:
         token = make_user_token(
@@ -103,14 +119,14 @@ def auth_header_factory(make_user_token: MakeUserToken):
     return _make
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def superadmin_headers(auth_header_factory):
-    return auth_header_factory("superadmin-1", "admin@innopolis.university")
+    return auth_header_factory("507f1f77bcf86cd799439051", "admin@innopolis.university")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def user_headers(auth_header_factory):
-    return auth_header_factory("test-user-1", "test-user-1@innopolis.university")
+    return auth_header_factory("507f1f77bcf86cd799439050", "test-user-1@innopolis.university")
 
 
 @pytest.fixture(scope="session")
@@ -118,8 +134,8 @@ def inh_accounts_mock_users() -> dict[str, dict[str, Any]]:
     now = dtm.datetime.now(dtm.UTC).isoformat()
 
     return {
-        "superadmin-1": {
-            "id": "superadmin-1",
+        "507f1f77bcf86cd799439051": {
+            "id": "507f1f77bcf86cd799439051",
             "innopolis_info": {
                 "email": "admin@innopolis.university",
                 "name": "Test Super Admin",
@@ -130,8 +146,8 @@ def inh_accounts_mock_users() -> dict[str, dict[str, Any]]:
             },
             "innohassle_admin": True,
         },
-        "test-user-1": {
-            "id": "test-user-1",
+        "507f1f77bcf86cd799439050": {
+            "id": "507f1f77bcf86cd799439050",
             "innopolis_info": {
                 "email": "test-user-1@innopolis.university",
                 "name": "Test User One",
@@ -176,20 +192,50 @@ def inh_accounts_mock_users() -> dict[str, dict[str, Any]]:
     }
 
 
+@pytest.fixture(scope="session")
+def internal_signing_key():
+    return TEST_INTERNAL_SIGNING_KEY
+
+
+@pytest.fixture(scope="session")
+def make_internal_token(internal_signing_key):
+    from scripts.generate_local_internal_token import service_claims, user_claims
+
+    def make(
+        aud,
+        *,
+        uid=None,
+        scope=None,
+        act_sub=None,
+        sub="test-service",
+        issuer="innohassle-internal-dev",
+        expires_in_seconds=3600,
+        key=None,
+        **extra,
+    ):
+        now = int(dtm.datetime.now(dtm.UTC).timestamp())
+        claims = (
+            user_claims(uid=uid, **extra)
+            if uid
+            else service_claims(sub=sub, scope=scope or "", act_sub=act_sub or "", **extra)
+        )
+        signing_key = key or internal_signing_key
+        return jwt.encode(
+            {"alg": "Ed25519", "kid": signing_key.kid},
+            {**claims, "aud": aud, "iss": issuer, "iat": now, "exp": now + expires_in_seconds},
+            signing_key,
+            algorithms=["Ed25519"],
+        )
+
+    return make
+
+
 @pytest.fixture(autouse=True, scope="session")
 def mock_inh_accounts_http(
     inh_accounts_mock_users: dict[str, dict[str, Any]],
-    jwt_keypair: tuple[RSAKey, RSAKey],
-) -> Iterator[None]:
-    from src.inh_accounts_sdk import inh_accounts
-
-    _, public_key = jwt_keypair
-
-    api_url = inh_accounts.api_url.rstrip("/")
-    jwks_public_key = {
-        **public_key.as_dict(private=False),
-        "kid": inh_accounts.PUBLIC_KID,
-    }
+    internal_signing_key,
+) -> Iterator[respx.Router]:
+    api_url = "https://api.innohassle.ru/accounts/v0"
 
     def find_by_email(email: str) -> dict[str, Any] | None:
         return next(
@@ -232,8 +278,11 @@ def mock_inh_accounts_http(
         return httpx.Response(200, json=payload)
 
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as respx_mock:
-        respx_mock.get(f"{api_url}/.well-known/jwks.json").mock(
-            return_value=httpx.Response(200, json={"keys": [jwks_public_key]})
+        respx_mock.get(f"{api_url}/.well-known/dev-jwks.json").mock(
+            return_value=httpx.Response(200, json={"keys": [internal_signing_key.as_dict(private=False)]})
+        )
+        respx_mock.get(f"{api_url}/.well-known/internal-jwks.json").mock(
+            return_value=httpx.Response(200, json={"keys": [internal_signing_key.as_dict(private=False)]})
         )
 
         respx_mock.get(url__regex=rf"{re.escape(api_url)}/users/by-id/.+").mock(side_effect=get_by_id)
@@ -241,4 +290,16 @@ def mock_inh_accounts_http(
         respx_mock.get(url__regex=rf"{re.escape(api_url)}/users/by-telegram-id/.+").mock(side_effect=get_by_telegram_id)
         respx_mock.post(f"{api_url}/users/by-id/get-bulk").mock(side_effect=bulk_by_id)
 
-        yield
+        yield respx_mock
+
+
+@pytest_asyncio.fixture
+async def caller_accounts():
+    """An isolated sender for adapter tests that do not start a FastAPI application."""
+    from src.inh_accounts_sdk import InNoHassleAccounts
+
+    accounts = InNoHassleAccounts(service_name="test-caller", environment="testing", api_key="test-token")
+    try:
+        yield accounts
+    finally:
+        await accounts.aclose()

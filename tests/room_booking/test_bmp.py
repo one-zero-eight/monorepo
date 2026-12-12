@@ -747,24 +747,24 @@ def test_edit_uses_an_occurrence_original_start_and_reports_its_new_room(exchang
     assert (modified.original_start, modified.room_id, modified.booking_id) == (START, "209", "child")
 
 
-def test_routes_require_the_api_key(room_booking_client: TestClient) -> None:
-    assert room_booking_client.post("/bmp/bookings/status", json=["a"]).status_code == 401
+def test_routes_require_the_service_grant(room_booking_client: TestClient) -> None:
+    assert room_booking_client.post("/s2s/bmp/bookings/status", json=["a"]).status_code == 401
 
 
 def test_create_route_rejects_reversed_times_and_duplicate_operations(
-    room_booking_client: TestClient, api_key_headers: dict[str, str]
+    room_booking_client: TestClient, service_headers: dict[str, str]
 ) -> None:
     base = {"room_id": "3.1", "title": "Algebra", "start": START.isoformat(), "end": END.isoformat()}
 
     reversed_times = room_booking_client.post(
-        "/bmp/bookings",
-        headers=api_key_headers,
+        "/s2s/bmp/bookings",
+        headers=service_headers,
         json=[{**base, "operation_id": "op-1", "start": END.isoformat(), "end": START.isoformat()}],
     )
     duplicates = room_booking_client.post(
-        "/bmp/bookings", headers=api_key_headers, json=[{**base, "operation_id": "op-1"}] * 2
+        "/s2s/bmp/bookings", headers=service_headers, json=[{**base, "operation_id": "op-1"}] * 2
     )
-    empty = room_booking_client.post("/bmp/bookings", headers=api_key_headers, json=[])
+    empty = room_booking_client.post("/s2s/bmp/bookings", headers=service_headers, json=[])
 
     assert reversed_times.status_code == 400
     assert duplicates.status_code == 400
@@ -772,19 +772,19 @@ def test_create_route_rejects_reversed_times_and_duplicate_operations(
 
 
 def test_invitation_updates_require_the_previous_participant_snapshot(
-    room_booking_client: TestClient, api_key_headers: dict[str, str]
+    room_booking_client: TestClient, service_headers: dict[str, str]
 ) -> None:
     change = participant_change(["teacher@example.test"], []).model_dump(mode="json")
     change["expected"].pop("participant_emails")
 
-    response = room_booking_client.post("/bmp/bookings/update", headers=api_key_headers, json=[change])
+    response = room_booking_client.post("/s2s/bmp/bookings/update", headers=service_headers, json=[change])
 
     assert response.status_code == 400
     assert "Current participant_emails" in response.json()["detail"]
 
 
 def test_throttled_exchange_answers_503_with_retry_after(
-    room_booking_client: TestClient, api_key_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    room_booking_client: TestClient, service_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from src.room_booking.modules.bmp import routes
 
@@ -793,14 +793,14 @@ def test_throttled_exchange_answers_503_with_retry_after(
 
     monkeypatch.setattr(routes.bmp_repository, "delete", throttled)
 
-    response = room_booking_client.post("/bmp/bookings/delete", headers=api_key_headers, json=[{"booking_id": "a"}])
+    response = room_booking_client.post("/s2s/bmp/bookings/delete", headers=service_headers, json=[{"booking_id": "a"}])
 
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "297"
 
 
 def test_dropped_exchange_connection_answers_503_with_a_short_retry(
-    room_booking_client: TestClient, api_key_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    room_booking_client: TestClient, service_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from src.room_booking.modules.bmp import routes
 
@@ -809,14 +809,14 @@ def test_dropped_exchange_connection_answers_503_with_a_short_retry(
 
     monkeypatch.setattr(routes.bmp_repository, "status", dropped)
 
-    response = room_booking_client.post("/bmp/bookings/status", headers=api_key_headers, json=["a"])
+    response = room_booking_client.post("/s2s/bmp/bookings/status", headers=service_headers, json=["a"])
 
     assert response.status_code == 503
     assert response.headers["Retry-After"] == str(routes.TRANSIENT_RETRY_S)
 
 
 def test_create_route_returns_repository_results(
-    room_booking_client: TestClient, api_key_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    room_booking_client: TestClient, service_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from src.room_booking.modules.bmp import routes
 
@@ -827,8 +827,8 @@ def test_create_route_returns_repository_results(
     )
 
     response = room_booking_client.post(
-        "/bmp/bookings",
-        headers=api_key_headers,
+        "/s2s/bmp/bookings",
+        headers=service_headers,
         json=[
             {
                 "operation_id": "op-1",

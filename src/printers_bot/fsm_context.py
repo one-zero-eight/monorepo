@@ -4,10 +4,7 @@ Typed FSM context of the Printers bot.
 Handlers receive `PrinterFSMContext` instead of aiogram's `FSMContext` as `state`: it exposes the same
 storage operations, typed with `FSMData`. The stored dictionary format is unchanged.
 
-API actor identity comes from `state.key.user_id`, supplied by aiogram's
-USER_IN_CHAT context for the real update sender. Chat IDs and bot-authored reply
-messages are Telegram delivery targets, not identities; continuations retain
-the same FSM key without persisting or accepting an actor override in data.
+The API client is bound to the update sender by middleware. No actor ID is stored in FSM data.
 """
 
 __all__ = ["PrinterFSMContext", "PrinterFSMContextMiddleware"]

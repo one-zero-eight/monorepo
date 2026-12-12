@@ -6,7 +6,7 @@ from aiogram.types import CallbackQuery, Message
 from src.clients.printers import ApiError
 from src.common_aiogram import callback_message
 from src.logging_ import logger
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersUserApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_tools import (
     discard_job_settings_message,
@@ -29,7 +29,7 @@ class PrintWork(StatesGroup):
 
 
 async def gracefully_interrupt_printing_state(
-    callback_or_message: CallbackQuery | Message, state: PrinterFSMContext, bot: Bot
+    callback_or_message: CallbackQuery | Message, state: PrinterFSMContext, bot: Bot, api: PrintersUserApi
 ):
     current_state = await state.get_state()
     data = await state.get_data()
@@ -47,7 +47,7 @@ async def gracefully_interrupt_printing_state(
     ):
         await discard_job_settings_message(data, message, state, bot)
         if "confirmation_message_id" in data:
-            printer_status = await api_client.get_printer_status(state.key.user_id, data["printer"])
+            printer_status = await api.get_printer_status(data["printer"])
             text, _ = format_configure_message(data, printer_status)
             await edit_message_text_anyway(
                 data["confirmation_message_id"],
@@ -58,17 +58,17 @@ async def gracefully_interrupt_printing_state(
             )
         if "filename" in data:
             try:
-                await api_client.cancel_not_started_job(state.key.user_id, data["filename"])
+                await api.cancel_not_started_job(data["filename"])
             except ApiError as e:
                 if e.status_code != 404:
                     raise
                 logger.warning(f"Failed to find a file to delete: {e}")
     elif current_state == PrintWork.printing:
         if "job_id" in data:
-            job_attributes = await api_client.check_job(state.key.user_id, data["job_id"])
-            await api_client.cancel_job(state.key.user_id, data["job_id"])
+            job_attributes = await api.check_job(data["job_id"])
+            await api.cancel_job(data["job_id"])
             if "printer" in data and "confirmation_message_id" in data:
-                printer = await api_client.get_printer(state.key.user_id, data["printer"])
+                printer = await api.get_printer(data["printer"])
                 try:
                     caption = format_printing_message(data, printer, job_attributes, canceled_manually=True)
                     await bot.edit_message_caption(

@@ -6,7 +6,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersUserApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_tools import discard_job_settings_message
 from src.printers_bot.routers.scanning.scanning_states import ScanWork
@@ -48,7 +48,11 @@ async def scan_options_sides(callback: CallbackQuery, state: PrinterFSMContext, 
 
 @router.callback_query(ScanWork.setup_sides, ScanSidesCallback.filter())
 async def apply_settings_sides(
-    callback: CallbackQuery, callback_data: ScanSidesCallback, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery,
+    callback_data: ScanSidesCallback,
+    state: PrinterFSMContext,
+    bot: Bot,
+    api: PrintersUserApi,
 ):
     from src.printers_bot.routers.scanning.scanning_tools import format_configure_message
 
@@ -58,7 +62,7 @@ async def apply_settings_sides(
     await state.set_state(ScanWork.settings_menu)
 
     assert "confirmation_message_id" in data
-    scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
+    scanner_status = await api.get_scanner_status(data.get("scanner"))
     text, markup = format_configure_message(data, scanner_status)
     await bot.edit_message_text(
         text=text,

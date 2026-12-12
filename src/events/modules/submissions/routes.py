@@ -3,9 +3,11 @@ from fastapi import APIRouter, HTTPException
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from starlette.responses import RedirectResponse
 
-from src.dependencies import INH_TOKEN_AUTH
+from src.auth import UserDep
 from src.events import repo as events_repo
-from src.events.dependencies import MODERATOR_AUTH, ROLES
+from src.events.clubs_client import ClubsDep
+from src.events.config import settings
+from src.events.dependencies import ModeratorDep, resolve_user_roles
 from src.events.images_repo import images_repo
 from src.events.mongo import Event, Moderation, ModerationStatus, PublicEvent, Submission
 from src.events.schemas import DeclineBody, FeedbackBody, SubmissionListItem, SubmissionOut
@@ -27,10 +29,11 @@ async def _get_submission_or_404(id: PydanticObjectId) -> tuple[Event, Submissio
 
 
 @router.post("/{id}")
-async def submit_draft(id: PydanticObjectId, auth: INH_TOKEN_AUTH, roles: ROLES) -> SubmissionOut:
+async def submit_draft(id: PydanticObjectId, auth: UserDep, clubs_client: ClubsDep) -> SubmissionOut:
     """Submit the draft to moderators."""
+    roles = await resolve_user_roles(auth, clubs_client)
     event = await get_editable_draft(id, roles)
-    reasons = eligibility_reasons(event, roles)
+    reasons = eligibility_reasons(event)
     if reasons:
         raise HTTPException(status_code=400, detail="; ".join(reasons))
     if event.submission is not None and event.draft.revision == event.submission.revision:
@@ -43,21 +46,20 @@ async def submit_draft(id: PydanticObjectId, auth: INH_TOKEN_AUTH, roles: ROLES)
         data=build_submission_data(event.draft.data),
     )
     event.submission = submission
-    await event.save()
+    await event.set({Event.submission: event.submission})
     return build_submission_out(event, submission)
 
 
 @router.get("/")
 async def list_submissions(
-    auth: INH_TOKEN_AUTH,
-    roles: ROLES,
+    auth: UserDep,
     status: ModerationStatus | None = None,
 ) -> list[SubmissionListItem]:
     """List submissions; moderators see all, others see only their own."""
-    if roles.is_moderator:
+    if auth.has_role(settings.moderator_emails):
         events = await events_repo.list_with_submission()
     else:
-        events = await events_repo.list_with_submission_by_creator(auth.innohassle_id)
+        events = await events_repo.list_with_submission_by_creator(auth.user.uid)
     items: list[SubmissionListItem] = []
     for event in events:
         if event.submission is None:
@@ -69,10 +71,10 @@ async def list_submissions(
 
 
 @router.get("/{id}")
-async def get_submission(id: PydanticObjectId, auth: INH_TOKEN_AUTH, roles: ROLES) -> SubmissionOut:
+async def get_submission(id: PydanticObjectId, auth: UserDep) -> SubmissionOut:
     """Get a submission; visible to its author and to moderators."""
     event, submission = await _get_submission_or_404(id)
-    if not roles.is_moderator and event.creator_id != auth.innohassle_id:
+    if not auth.has_role(settings.moderator_emails) and event.creator_id != auth.user.uid:
         raise HTTPException(status_code=404, detail="Submission not found")
     return build_submission_out(event, submission)
 
@@ -88,45 +90,43 @@ async def get_submission_image(id: PydanticObjectId) -> RedirectResponse:
 
 
 @router.post("/{id}/approve")
-async def approve_submission(id: PydanticObjectId, body: FeedbackBody, moderator: MODERATOR_AUTH) -> SubmissionOut:
+async def approve_submission(id: PydanticObjectId, body: FeedbackBody, moderator: ModeratorDep) -> SubmissionOut:
     """Approve a submission and publish its data into the public event."""
     event, submission = await _get_submission_or_404(id)
     now = utcnow()
     submission.moderation.status = ModerationStatus.APPROVED
     submission.moderation.feedback = body.feedback
     submission.moderation.updated_at = now
-    previous_enrolled = list(event.public.enrolled_emails) if event.public is not None else []
     event.public = PublicEvent(
         revision=submission.revision,
         submitted_at=submission.submitted_at,
-        approved_by=moderator.email,
+        approved_by=moderator.user.email,
         approved_at=now,
-        enrolled_emails=previous_enrolled,
         data=submission.data,
     )
-    await event.save()
+    await events_repo.publish(id, submission, event.public)
     return build_submission_out(event, submission)
 
 
 @router.post("/{id}/decline")
-async def decline_submission(id: PydanticObjectId, body: DeclineBody, _: MODERATOR_AUTH) -> SubmissionOut:
+async def decline_submission(id: PydanticObjectId, body: DeclineBody, _: ModeratorDep) -> SubmissionOut:
     """Decline a submission with required feedback."""
     event, submission = await _get_submission_or_404(id)
     now = utcnow()
     submission.moderation.status = ModerationStatus.DECLINED
     submission.moderation.feedback = body.feedback
     submission.moderation.updated_at = now
-    await event.save()
+    await event.set({Event.submission: event.submission})
     return build_submission_out(event, submission)
 
 
 @router.delete("/{id}")
-async def delete_submission(id: PydanticObjectId, auth: INH_TOKEN_AUTH) -> None:
+async def delete_submission(id: PydanticObjectId, auth: UserDep) -> None:
     """Delete a pending submission (author only)."""
     event, submission = await _get_submission_or_404(id)
-    if event.creator_id != auth.innohassle_id:
+    if event.creator_id != auth.user.uid:
         raise HTTPException(status_code=404, detail="Submission not found")
     if submission.moderation.status != ModerationStatus.PENDING:
         raise HTTPException(status_code=400, detail="Only pending submissions can be deleted")
     event.submission = None
-    await event.save()
+    await event.set({Event.submission: event.submission})

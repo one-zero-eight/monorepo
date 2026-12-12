@@ -1,0 +1,139 @@
+"""Service access to club roles and pending updates."""
+
+import datetime as dtm
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from scripts.service_openapi import select_service_operations
+from src.auth.service_to_service import service_client
+from src.clients.clubs import ClubsClient
+from src.clubs.modules.users import users_repo
+from src.clubs.mongo import Club, PendingClubUpdate, UserRole
+from src.common_config import ServiceToServiceSettings
+from src.events.clubs_client import list_all_clubs
+
+ACTOR = "507f1f77bcf86cd799439011"
+OTHER = "507f1f77bcf86cd799439012"
+EMAIL = "guard-author@innopolis.university"
+
+
+def credentials(make_service_token, scope="clubs/ai-tools", actor=ACTOR):
+    return {"Authorization": f"Bearer {make_service_token(scope, actor=actor)}"}
+
+
+@pytest.fixture
+def seeded(clubs_client):
+    async def seed():
+        await users_repo.change_role_of_user(ACTOR, UserRole.ADMIN)
+        club = await Club(
+            slug="approved",
+            title="Approved",
+            short_description="Public short",
+            description="Public description",
+            type="tech",
+            leader_innohassle_id=ACTOR,
+            pending_update=PendingClubUpdate(
+                submitted_at=dtm.datetime.now(dtm.UTC),
+                title="Private pending title",
+                description="Private pending description",
+                logo_file_id="private-pending-logo",
+                leader_innohassle_id=OTHER,
+            ),
+        ).create()
+        return str(club.id)
+
+    return clubs_client.portal.call(seed)
+
+
+def test_ai_admin_gets_only_public_catalog_and_approved_leader_contacts(
+    clubs_client, seeded, make_service_token, make_user_token
+):
+    ai = credentials(make_service_token)
+    ordinary = {"Authorization": f"Bearer {make_user_token(ACTOR, EMAIL)}"}
+    admin = clubs_client.get("/clubs/", headers=ordinary)
+    assert admin.status_code == 200
+    assert admin.json()[0]["pending_update"]["title"] == "Private pending title"
+    public = clubs_client.get("/clubs/")
+    ai_catalog = clubs_client.get("/clubs/", headers=ai)
+    assert public.status_code == ai_catalog.status_code == 200
+    assert public.json() == ai_catalog.json()
+    assert ai_catalog.json()[0]["pending_update"] is None
+    assert "private-pending-logo" not in ai_catalog.text
+    for path in (f"/clubs/by-id/{seeded}", "/clubs/by-slug/approved"):
+        assert clubs_client.get(path, headers=ai).json() == public.json()[0]
+    leaders = clubs_client.get("/leaders/", headers=ai)
+    assert leaders.status_code == 200
+    assert set(leaders.json()) == {ACTOR}
+    assert leaders.json()[ACTOR]["email"] == EMAIL  # Existing intentionally public contact field.
+    assert leaders.json() == clubs_client.get("/leaders/").json()
+    after = clubs_client.get(f"/clubs/by-id/{seeded}", headers=ordinary)
+    assert after.json()["pending_update"]["title"] == "Private pending title"
+
+
+def test_s2s_catalog_uses_approved_leader_without_pending_updates(clubs_client, seeded, make_service_token):
+    auth = credentials(make_service_token, "clubs/s2s", None)
+    catalog = clubs_client.get("/s2s/clubs/", headers=auth)
+    single = clubs_client.get(f"/s2s/clubs/by-id/{seeded}", headers=auth)
+    assert catalog.status_code == single.status_code == 200
+    assert catalog.json() == [single.json()]
+    assert single.json()["title"] == "Approved"
+    assert "pending_update" not in single.json()
+    assert "Private" not in single.text
+    assert "private-pending-logo" not in single.text
+    assert single.json()["leader_innohassle_id"] == ACTOR
+
+
+def test_ordinary_leader_keeps_pending_preview_but_ai_leader_never_gets_it(
+    clubs_client, seeded, make_service_token, make_user_token
+):
+    clubs_client.portal.call(users_repo.change_role_of_user, ACTOR, UserRole.DEFAULT)
+    auth = {"Authorization": f"Bearer {make_user_token(ACTOR, EMAIL)}"}
+    assert clubs_client.get("/clubs/", headers=auth).json()[0]["pending_update"] is not None
+    assert clubs_client.get("/clubs/", headers=credentials(make_service_token)).json()[0]["pending_update"] is None
+
+
+def test_generated_ai_client_roundtrips_current_actor_and_public_dto(clubs_client, seeded, make_service_token):
+    from src.clients.clubs import ClubsClient
+
+    async def roundtrip() -> None:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=clubs_client.app)) as http:
+            api = ClubsClient(
+                http,
+                "http://receiver",
+                headers={"Authorization": "Bearer " + make_service_token("clubs/ai-tools", actor=ACTOR)},
+            )
+            catalog = await api.clubs_get_clubs_list()
+            assert catalog[0].id == seeded
+            assert catalog[0].pending_update is None
+            leaders = await api.leaders_get_all_leaders()
+            leader = leaders[ACTOR]
+            assert leader is not None
+            assert leader.email == EMAIL
+
+    clubs_client.portal.call(roundtrip)
+
+
+def test_generated_club_does_not_expose_pending_updates(clubs_client):
+    selected = select_service_operations("clubs", clubs_client.app)
+    assert "PublicClub" in selected["components"]["schemas"]
+    assert "pending_update" not in selected["components"]["schemas"]["PublicClub"]["properties"]
+
+
+def test_actual_events_adapter_uses_process_scope_and_target_over_signed_clubs_http(
+    clubs_client, seeded, make_internal_token, caller_accounts
+):
+
+    token = make_internal_token("clubs", scope="clubs/s2s", act_sub="all", sub="any-integration-caller")
+
+    async def roundtrip() -> None:
+        integration = ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token))
+        async with service_client(
+            caller_accounts, integration, "clubs", ClubsClient, transport=httpx.ASGITransport(app=clubs_client.app)
+        ) as adapter:
+            club = (await list_all_clubs(adapter))[seeded]
+            assert club.title == "Approved"
+            assert club.slug == "approved"
+
+    clubs_client.portal.call(roundtrip)

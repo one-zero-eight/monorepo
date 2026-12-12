@@ -10,7 +10,7 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from nanoid import generate
 from pymongo.errors import DuplicateKeyError
 
-from src.dependencies import INH_TOKEN_AUTH
+from src.auth import UserDep
 from src.forms.modules.links.repository import link_repository
 from src.forms.modules.links.schemas import (
     CreateLink,
@@ -22,7 +22,6 @@ from src.forms.modules.links.schemas import (
     ViewResolvedLink,
 )
 from src.forms.modules.links.signature import sign_payload, verify_signature
-from src.inh_accounts_sdk import inh_accounts
 
 router = APIRouter(
     prefix="/links",
@@ -76,11 +75,11 @@ def _build_prefilled_url(base_url: str, payload: SignaturePayload, signature: st
 
 
 @router.post("", responses={200: {"description": "Short link created"}})
-async def create_link(link: CreateLink, auth: INH_TOKEN_AUTH) -> ViewLink:
+async def create_link(link: CreateLink, auth: UserDep) -> ViewLink:
     normalized_url = _validate_yandex_forms_url(link.form_url)
 
     existing_link = await link_repository.read_by_owner_and_form_url(
-        owner_innohassle_id=auth.innohassle_id,
+        owner_innohassle_id=auth.user.uid,
         form_url=normalized_url,
     )
     if existing_link is not None:
@@ -92,12 +91,12 @@ async def create_link(link: CreateLink, auth: INH_TOKEN_AUTH) -> ViewLink:
             await link_repository.create(
                 link=CreateLink(form_url=normalized_url),
                 slug=slug,
-                owner_innohassle_id=auth.innohassle_id,
+                owner_innohassle_id=auth.user.uid,
             )
             return ViewLink(slug=slug, short_path=f"/links/{slug}")
         except DuplicateKeyError:
             existing_link = await link_repository.read_by_owner_and_form_url(
-                owner_innohassle_id=auth.innohassle_id,
+                owner_innohassle_id=auth.user.uid,
                 form_url=normalized_url,
             )
             if existing_link is not None:
@@ -108,37 +107,27 @@ async def create_link(link: CreateLink, auth: INH_TOKEN_AUTH) -> ViewLink:
 
 
 @router.get("", responses={200: {"description": "Current user links"}})
-async def get_links(auth: INH_TOKEN_AUTH) -> list[ViewLinksItem]:
-    links = await link_repository.read_all_by_owner(owner_innohassle_id=auth.innohassle_id)
+async def get_links(auth: UserDep) -> list[ViewLinksItem]:
+    links = await link_repository.read_all_by_owner(owner_innohassle_id=auth.user.uid)
     return [ViewLinksItem(slug=link.slug, form_url=link.form_url, created_at=link.created_at) for link in links]
 
 
 @router.delete("/{slug}", responses={200: {"description": "Link deleted"}})
-async def delete_link(slug: str, auth: INH_TOKEN_AUTH) -> None:
-    deleted = await link_repository.delete_by_slug_and_owner(slug=slug, owner_innohassle_id=auth.innohassle_id)
+async def delete_link(slug: str, auth: UserDep) -> None:
+    deleted = await link_repository.delete_by_slug_and_owner(slug=slug, owner_innohassle_id=auth.user.uid)
     if not deleted:
         raise HTTPException(status_code=404, detail="Link not found")
 
 
 @router.get("/{slug}", responses={200: {"description": "Resolved signed Yandex form URL"}})
-async def resolve_link(slug: str, auth: INH_TOKEN_AUTH) -> ViewResolvedLink:
+async def resolve_link(slug: str, auth: UserDep) -> ViewResolvedLink:
     link = await link_repository.read_by_slug(slug)
     if link is None:
         raise HTTPException(status_code=404, detail="Link not found")
 
-    user = await inh_accounts.get_user(innohassle_id=auth.innohassle_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    email = auth.email or ""
-    fio = ""
-    telegram = ""
-
-    if user.innopolis_info is not None:
-        email = user.innopolis_info.email or email
-        fio = user.innopolis_info.name or ""
-    if user.telegram_info is not None and user.telegram_info.username:
-        telegram = f"@{user.telegram_info.username}"
+    email = auth.user.email
+    fio = auth.user.name or ""
+    telegram = f"@{auth.user.telegram_username}" if auth.user.telegram_username else ""
 
     payload = SignaturePayload(email=email, fio=fio, telegram=telegram)
     signature = sign_payload(payload)

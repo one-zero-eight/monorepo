@@ -1,61 +1,48 @@
+from dataclasses import dataclass
 from typing import Annotated
 
-from beanie import PydanticObjectId
 from fastapi import Depends, HTTPException
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from src.clubs.config import settings
-from src.clubs.modules.clubs import clubs_repo
+from src.auth import Accept, Auth, NoToken, ServiceJWT, UserDep, UserJWT
 from src.clubs.modules.users import users_repo
-from src.clubs.mongo import Club, User, UserRole
-from src.dependencies import INH_TOKEN_AUTH, IncorrectCredentialsException
-from src.logging_ import logger
+from src.clubs.mongo import Club, UserRole
 
-bearer_scheme = HTTPBearer(auto_error=False)
+User = UserJWT()
+AiTools = ServiceJWT("clubs/ai-tools", act_sub="uid")
+S2S = ServiceJWT("clubs/s2s", act_sub="all")
 
-
-def ensure_clubs_service_api_key(
-    bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
-) -> str:
-    """Check that the request comes from an authorized service using the API key."""
-    if bearer is None or not bearer.credentials:
-        raise IncorrectCredentialsException(no_credentials=True)
-    expected = settings.api_key.get_secret_value() if settings.api_key is not None else None
-    if expected is None or bearer.credentials != expected:
-        raise IncorrectCredentialsException(no_credentials=False)
-    return bearer.credentials
+PublicOrAiDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))]
+S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 
 
-CLUBS_SERVICE_API_KEY = Annotated[str, Depends(ensure_clubs_service_api_key)]
+@dataclass(frozen=True)
+class ClubAccess:
+    user_id: str | None
+    is_admin: bool
 
+    def can_manage(self, club: Club) -> bool:
+        return self.is_admin or (self.user_id is not None and self.user_id == club.leader_innohassle_id)
 
-async def ensure_clubs_admin(auth: INH_TOKEN_AUTH):
-    clubs_user = await users_repo.read_by_innohassle_id(auth.innohassle_id)
-    if not clubs_user or clubs_user.role != UserRole.ADMIN:
-        logger.warning(
-            f"User {auth.innohassle_id} ({auth.email}) is not an admin in clubs service, but tried to access admin-only endpoint"
-        )
-        raise HTTPException(status_code=403, detail="You are not an admin in clubs service")
-    return clubs_user
-
-
-async def ensure_club_leader_or_admin(id: PydanticObjectId, auth: INH_TOKEN_AUTH) -> Club:
-    club = await clubs_repo.read(id)
-    if not club:
-        raise HTTPException(status_code=404, detail="Club not found")
-
-    clubs_user = await users_repo.read_by_innohassle_id(auth.innohassle_id)
-    if clubs_user and clubs_user.role == UserRole.ADMIN:
+    def require(self, club: Club | None, detail: str) -> Club:
+        if club is None:
+            raise HTTPException(404, "Club not found")
+        if not self.can_manage(club):
+            raise HTTPException(403, detail)
         return club
 
-    if club.leader_innohassle_id == auth.innohassle_id:
-        return club
 
-    logger.warning(
-        f"User {auth.innohassle_id} ({auth.email}) is not a leader or admin for club {id}, but tried to upload description image"
-    )
-    raise HTTPException(status_code=403, detail="Only club leader or admin can upload description images")
+async def club_access(auth: Auth | None) -> ClubAccess:
+    # Only a direct user session can preview changes as a leader or administrator.
+    if auth is None or auth.via_ai:
+        return ClubAccess(None, False)
+    user = await users_repo.read_by_innohassle_id(auth.user.uid)
+    return ClubAccess(auth.user.uid, user is not None and user.role == UserRole.ADMIN)
 
 
-CLUBS_ADMIN_AUTH = Annotated[User, Depends(ensure_clubs_admin)]
-CLUB_LEADER_OR_ADMIN = Annotated[Club, Depends(ensure_club_leader_or_admin)]
+async def ensure_clubs_admin(auth: UserDep) -> Auth:
+    if not (await club_access(auth)).is_admin:
+        raise HTTPException(403, "You are not an admin in clubs service")
+    return auth
+
+
+ClubsAdminDep = Annotated[Auth, Depends(ensure_clubs_admin)]

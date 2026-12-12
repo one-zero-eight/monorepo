@@ -1,5 +1,4 @@
 import httpx
-import pytest
 import respx
 from fastapi.testclient import TestClient
 
@@ -107,7 +106,7 @@ def test_hide_rejects_group_outside_favorites_and_predefined(
 
 
 def test_set_moodle(schedule_client: TestClient, user_headers: dict[str, str]):
-    schedule_client.get("/users/me", headers=user_headers)
+    assert schedule_client.get("/users/me", headers=user_headers).json()["has_moodle_token"] is False
     set_response = schedule_client.post(
         "/users/me/set-moodle",
         params={"moodle_userid": 42, "moodle_calendar_authtoken": "secret-token"},
@@ -118,7 +117,8 @@ def test_set_moodle(schedule_client: TestClient, user_headers: dict[str, str]):
     me_response = schedule_client.get("/users/me", headers=user_headers)
     body = me_response.json()
     assert body["moodle_userid"] == 42
-    assert body["moodle_calendar_authtoken"] == "secret-token"
+    assert body["has_moodle_token"] is True
+    assert "moodle_calendar_authtoken" not in body
 
 
 def test_hide_ai_calendar(schedule_client: TestClient, user_headers: dict[str, str]):
@@ -171,19 +171,11 @@ def test_schedule_access_key_flow(schedule_client: TestClient, user_headers: dic
 def test_virtual_favorite_is_persisted_by_alias(
     schedule_client: TestClient,
     user_headers: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+    schedule_assistant,
 ):
-    from src.schedule.config import root_settings, settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
-
     api_url = "https://assistant.test"
-    monkeypatch.setattr(
-        settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url),
-    )
     with respx.mock(assert_all_called=True) as mock:
-        route = mock.get(f"{api_url}/integration/event-groups").mock(
+        route = mock.get(f"{api_url}/s2s/event-groups").mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -206,7 +198,7 @@ def test_virtual_favorite_is_persisted_by_alias(
             headers=user_headers,
         )
 
-    service_token = root_settings.accounts.api_jwt_token.get_secret_value()
-    assert route.calls[0].request.headers["authorization"] == f"Bearer {service_token}"
+    local_credential = "local-test-token"
+    assert route.calls[0].request.headers["authorization"] == f"Bearer {local_credential}"
     assert response.status_code == 200
     assert response.json()["favorite_event_groups"] == ["virtual-favorite"]

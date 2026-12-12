@@ -14,11 +14,32 @@ class Environment(StrEnum):
     PRODUCTION = "production"
 
 
+DEFAULT_GATEWAY = "https://api.innohassle.ru"
+DEFAULT_ACCOUNTS_API_URL = f"{DEFAULT_GATEWAY}/accounts/v0"
+
+
+class AccountsSettings(BaseSchema):
+    api_url: str = Field(default=DEFAULT_ACCOUNTS_API_URL, min_length=1)
+    "Accounts endpoint for this process."
+    api_key: SecretStr | None = None
+
+
+class ServiceToServiceSettings(BaseSchema):
+    api_url: str | None = Field(default=None, min_length=1)
+    "Override the gateway URL, for example to run the target service locally."
+    local_token: SecretStr | None = None
+    "Internal JWT for a local service in development"
+
+
+class OptionalServiceToServiceSettings(ServiceToServiceSettings):
+    enabled: bool = True
+
+
 class ServiceSettingsBase(BaseSchema):
     """Common application settings for all services."""
 
-    environment: Environment = Environment.DEVELOPMENT
-    "App environment flag"
+    accounts: AccountsSettings = Field(default_factory=AccountsSettings)
+    "This service’s own Accounts credential; never shared across services"
     app_root_path: str = ""
     'Prefix for the API path (e.g. "/api/v0")'
     cors_allow_origin_regex: str = ".*"

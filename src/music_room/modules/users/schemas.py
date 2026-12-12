@@ -1,8 +1,8 @@
-__all__ = ["CreateUser", "FillUserProfile", "SyncTelegramAliasRequest", "UserStatus", "ViewUser"]
+__all__ = ["CreateUser", "FillUserProfile", "UserStatus", "ViewUser"]
 
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 
 class UserStatus(StrEnum):
@@ -50,12 +50,6 @@ class CreateUser(BaseModel):
 
 class FillUserProfile(BaseModel):
     name: str
-    alias: str
-
-
-class SyncTelegramAliasRequest(BaseModel):
-    telegram_id: int
-    username: str = Field(min_length=1)
 
 
 class ViewUser(BaseModel):
@@ -63,7 +57,7 @@ class ViewUser(BaseModel):
     name: str | None = None
     alias: str | None = None
     email: str
-    telegram_id: int
+    telegram_id: int | None
     status: UserStatus
     is_using_music_room: bool
 

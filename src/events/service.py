@@ -1,4 +1,4 @@
-"""Shared business logic: draft access, status, submission guardrails, conversions."""
+"""Check draft access and prepare events for publication."""
 
 import datetime as dtm
 import json
@@ -9,7 +9,8 @@ from urllib.parse import quote_plus
 from beanie import PydanticObjectId
 from fastapi import HTTPException
 
-from src.events.clubs_client import ClubInfo, clubs_client
+from src.clients.clubs import ClubsClient, PublicClub
+from src.events.clubs_client import list_all_clubs
 from src.events.config import settings
 from src.events.mongo import (
     Enrollment,
@@ -23,8 +24,16 @@ from src.events.mongo import (
     SubmissionData,
     SubmissionLocale,
 )
-from src.events.schemas import DraftStatus, PublicHost, ResolvedLocation, RestoreSource, RestoreSourceItem, UserRoles
-from src.inh_accounts_sdk import inh_accounts
+from src.events.schemas import (
+    DraftStatus,
+    EventViewer,
+    PublicHost,
+    ResolvedLocation,
+    RestoreSource,
+    RestoreSourceItem,
+    UserRoles,
+)
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.maps.maps_repo import get_all_scenes
 
 
@@ -69,23 +78,32 @@ def is_empty_description(description: str | None) -> bool:
     return not _tiptap_node_has_text(doc)
 
 
+def managed_club_ids(viewer: EventViewer, clubs: dict[str, PublicClub]) -> set[str]:
+    return {
+        club_id
+        for club_id, club in clubs.items()
+        if viewer.is_club_moderator or club.leader_innohassle_id == viewer.innohassle_id
+    }
+
+
+def can_edit(event: Event, viewer: EventViewer | None, clubs: dict[str, PublicClub]) -> bool:
+    if viewer is None:
+        return False
+    return can_edit_draft(event, viewer.innohassle_id, managed_club_ids(viewer, clubs))
+
+
 def owned_club_ids(roles: UserRoles) -> set[str]:
     return {club.club_id for club in roles.clubs}
 
 
 def can_view_draft(event: Event, roles: UserRoles) -> bool:
-    if event.creator_id == roles.innohassle_id:
-        return True
     owned = owned_club_ids(roles)
-    if owned & set(event.invitations):
-        return True
-    return any(host.type == HostType.CLUB and host.club_id in owned for host in event.draft.data.hosts)
+    return can_edit_draft(event, roles.innohassle_id, owned) or bool(owned.intersection(event.invitations))
 
 
-def can_edit_draft(event: Event, roles: UserRoles) -> bool:
-    if event.creator_id == roles.innohassle_id:
+def can_edit_draft(event: Event, user_id: str, owned: set[str]) -> bool:
+    if event.creator_id == user_id:
         return True
-    owned = owned_club_ids(roles)
     return any(host.type == HostType.CLUB and host.club_id in owned for host in event.draft.data.hosts)
 
 
@@ -102,7 +120,7 @@ async def get_viewable_draft(id: PydanticObjectId, roles: UserRoles, detail: str
 
 async def get_editable_draft(id: PydanticObjectId, roles: UserRoles, detail: str = "Draft not found") -> Event:
     event = await Event.get(id)
-    if event is None or not can_edit_draft(event, roles):
+    if event is None or not can_edit_draft(event, roles.innohassle_id, owned_club_ids(roles)):
         raise HTTPException(status_code=404, detail=detail)
     return event
 
@@ -123,8 +141,8 @@ def pick_event_name(locales: dict[str, Locale] | dict[str, SubmissionLocale]) ->
     return None
 
 
-async def resolve_invited_by_name(creator_id: str) -> str:
-    user = await inh_accounts.get_user(innohassle_id=creator_id)
+async def resolve_invited_by_name(accounts: InNoHassleAccounts, creator_id: str) -> str:
+    user = await accounts.get_user(innohassle_id=creator_id)
     if user is None:
         return creator_id
     name = (user.innopolis_info.name or "").strip()
@@ -184,8 +202,7 @@ def can_be_restored_from(event: Event) -> list[RestoreSourceItem]:
     return items
 
 
-def eligibility_reasons(event: Event, roles: UserRoles) -> list[str]:
-    del roles  # roles no longer gate host ownership at submit time
+def eligibility_reasons(event: Event) -> list[str]:
     reasons: list[str] = []
     for code, locale in event.draft.data.locales.items():
         name_empty = not (locale.name or "").strip()
@@ -235,7 +252,7 @@ def build_submission_data(data: EventData) -> SubmissionData:
     )
 
 
-def to_public_host(host: Host, clubs: dict[str, ClubInfo]) -> PublicHost:
+def to_public_host(host: Host, clubs: dict[str, PublicClub]) -> PublicHost:
     """Map stored Host to the public display shape."""
     if host.type == HostType.EXTERNAL:
         return PublicHost(id=host.id, display_name=cast(str, host.name), link=host.url)
@@ -250,15 +267,11 @@ def to_public_host(host: Host, clubs: dict[str, ClubInfo]) -> PublicHost:
     )
 
 
-def to_public_hosts(hosts: list[Host], clubs: dict[str, ClubInfo]) -> list[PublicHost]:
+def to_public_hosts(hosts: list[Host], clubs: dict[str, PublicClub]) -> list[PublicHost]:
     return [to_public_host(host, clubs) for host in hosts]
 
 
-async def load_clubs_for_hosts(hosts: list[Host]) -> dict[str, ClubInfo]:
-    club_ids = {host.club_id for host in hosts if host.type == HostType.CLUB and host.club_id}
-    return await clubs_client.get_clubs(club_ids)
-
-
-async def resolve_public_hosts(hosts: list[Host]) -> list[PublicHost]:
-    clubs = await load_clubs_for_hosts(hosts)
-    return to_public_hosts(hosts, clubs)
+async def load_clubs_for_hosts(hosts: list[Host], *, clubs_client: ClubsClient) -> dict[str, PublicClub]:
+    if not any(host.type == HostType.CLUB for host in hosts):
+        return {}
+    return await list_all_clubs(clubs_client)

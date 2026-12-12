@@ -81,6 +81,15 @@ async def slot_id(client: AsyncClient) -> str:
 
 
 @pytest.mark.asyncio
+async def test_review_hides_room_booking_errors(authenticated_client, bookings_repo, mock_booking_client):
+    _seed(bookings_repo, courses=_occurrence_courses())
+    mock_booking_client.get_rooms.side_effect = ApiError(403, "private upstream details")
+    response = await authenticated_client.get(f"{TERM}/bookings/review")
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Room Booking request failed with status 403"}
+
+
+@pytest.mark.asyncio
 async def test_book_job_ends_when_outlook_has_the_bookings(
     authenticated_client: AsyncClient,
     bookings_repo: ScheduleConfigRepository,
@@ -123,7 +132,7 @@ async def test_check_follows_the_rooms_answers_after_the_job(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     mock_booking_client.create_bookings.side_effect = created
-    make_job("answers", 4)
+    make_job("answers", 4, mock_booking_client=mock_booking_client)
     await wait_job(authenticated_client, "answers")
     answers = {"id-op-0": "Accept", "id-op-1": "Tentative", "id-op-2": "NoResponseReceived", "id-op-3": None}
     mock_booking_client.booking_status.side_effect = lambda ids: [
@@ -164,7 +173,7 @@ async def test_room_booking_failure_marks_items_and_job_ends(
     assert "Check the calendar" in job["items"][0]["error"]
 
 
-def make_job(job_id: str, count: int) -> None:
+def make_job(job_id: str, count: int, *, mock_booking_client: AsyncMock) -> None:
     items = [
         BookingJobItem(
             index=index,
@@ -176,7 +185,7 @@ def make_job(job_id: str, count: int) -> None:
         )
         for index in range(count)
     ]
-    jobs.create_job(job_id, JobKind.BOOK, items, "test@test.com")
+    jobs.create_job(job_id, JobKind.BOOK, items, "test@test.com", booking_client=mock_booking_client)
 
 
 @pytest.mark.asyncio
@@ -192,7 +201,7 @@ async def test_stop_skips_queued_items_and_frees_the_next_job(
         return created(requests)
 
     mock_booking_client.create_bookings.side_effect = slow_create
-    make_job("first", jobs.SEND_CHUNK + 3)
+    make_job("first", jobs.SEND_CHUNK + 3, mock_booking_client=mock_booking_client)
     await asyncio.sleep(0.05)
 
     second = await authenticated_client.post(f"{TERM}/bookings/jobs/book", json={"slot_ids": ["any"]})
@@ -207,7 +216,7 @@ async def test_stop_skips_queued_items_and_frees_the_next_job(
     assert job["counts"]["booked"] == jobs.SEND_CHUNK
     assert job["counts"]["skipped"] == 3
     assert mock_booking_client.create_bookings.await_count == 1
-    make_job("next", 1)
+    make_job("next", 1, mock_booking_client=mock_booking_client)
     assert (await wait_job(authenticated_client, "next"))["status"] == "done"
 
 
@@ -256,14 +265,14 @@ async def test_restart_sends_the_interrupted_chunk_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(jobs, "_spawn", lambda coroutine: coroutine.close())
-    make_job("interrupted", 2)
+    make_job("interrupted", 2, mock_booking_client=mock_booking_client)
     job = jobs.get_job("interrupted")
     assert job is not None
     job.items[0].state = job.items[1].state = JobItemState.SENDING
     jobs._save(job)
     mock_booking_client.create_bookings.side_effect = created
 
-    await jobs.run_job("interrupted")
+    await jobs.run_job("interrupted", booking_client=mock_booking_client)
 
     done = jobs.get_job("interrupted")
     assert done is not None
@@ -280,14 +289,14 @@ async def test_stop_after_restart_does_not_skip_or_resend_an_unconfirmed_write(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(jobs, "_spawn", lambda coroutine: coroutine.close())
-    make_job("interrupted-stop", 2)
+    make_job("interrupted-stop", 2, mock_booking_client=mock_booking_client)
     job = jobs.get_job("interrupted-stop")
     assert job is not None
     job.items[0].state = JobItemState.SENDING
     jobs._save(job)
     jobs.request_stop(job.job_id)
 
-    await jobs.run_job(job.job_id)
+    await jobs.run_job(job.job_id, booking_client=mock_booking_client)
 
     stopped = jobs.get_job(job.job_id)
     assert stopped is not None
@@ -311,7 +320,7 @@ async def test_throttled_chunk_waits_for_exchange_and_is_sent_again(
         return reply(requests)
 
     mock_booking_client.create_bookings.side_effect = create
-    make_job("throttled", 2)
+    make_job("throttled", 2, mock_booking_client=mock_booking_client)
     paused: dict = {}
     for _ in range(100):
         paused = (await authenticated_client.get("/bookings/jobs/throttled")).json()
@@ -336,7 +345,7 @@ async def test_stop_ends_a_paused_job_without_sending_more(
     mock_booking_client: AsyncMock,
 ) -> None:
     mock_booking_client.create_bookings.side_effect = throttled("300")
-    make_job("paused", 3)
+    make_job("paused", 3, mock_booking_client=mock_booking_client)
     for _ in range(100):
         if (await authenticated_client.get("/bookings/jobs/paused")).json()["paused_until"]:
             break
@@ -350,7 +359,7 @@ async def test_stop_ends_a_paused_job_without_sending_more(
     assert mock_booking_client.create_bookings.await_count == 1
 
 
-def make_update_job(job_id: str) -> None:
+def make_update_job(job_id: str, *, mock_booking_client: AsyncMock) -> None:
     later = dtm.timedelta(days=60)
     hour = dtm.timedelta(hours=1)
     now = dtm.datetime.now(dtm.UTC).replace(microsecond=0)
@@ -375,7 +384,7 @@ def make_update_job(job_id: str) -> None:
         )
         for index in range(2)
     ]
-    jobs.create_job(job_id, JobKind.UPDATE, items, "test@test.com")
+    jobs.create_job(job_id, JobKind.UPDATE, items, "test@test.com", booking_client=mock_booking_client)
 
 
 @pytest.mark.asyncio
@@ -388,7 +397,7 @@ async def test_release_check_reads_the_vacated_room_times(
     mock_booking_client.update_bookings.side_effect = lambda requests: [
         BmpUpdated(booking_id=request.booking_id, updated=True) for request in requests
     ]
-    make_update_job("moved")
+    make_update_job("moved", mock_booking_client=mock_booking_client)
     job = await wait_job(authenticated_client, "moved")
     assert [item["release"] for item in job["items"]] == ["pending", "pending"]
     assert [item["answer"] for item in job["items"]] == ["waiting", "waiting"]

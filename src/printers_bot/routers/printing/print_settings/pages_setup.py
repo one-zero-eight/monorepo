@@ -6,7 +6,7 @@ from aiogram.filters.callback_data import CallbackData
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersUserApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_states import PrintWork
 from src.printers_bot.routers.printing.printing_tools import (
@@ -99,7 +99,11 @@ def sub(integers: map) -> int:
 
 @router.callback_query(PrintWork.setup_pages, PagesActionCallback.filter())
 async def handle_pages_action(
-    callback: CallbackQuery, callback_data: PagesActionCallback, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery,
+    callback_data: PagesActionCallback,
+    state: PrinterFSMContext,
+    bot: Bot,
+    api: PrintersUserApi,
 ):
     await callback.answer()
 
@@ -109,7 +113,7 @@ async def handle_pages_action(
     if callback_data.action == "reset":
         data = await state.update_data(page_ranges=None)
         assert "confirmation_message_id" in data
-        printer_status = await api_client.get_printer_status(state.key.user_id, data.get("printer"))
+        printer_status = await api.get_printer_status(data.get("printer"))
         caption, markup = format_configure_message(data, printer_status)
         await bot.edit_message_caption(
             caption=caption,
@@ -120,7 +124,7 @@ async def handle_pages_action(
 
 
 @router.message(PrintWork.setup_pages)
-async def change_settings_pages(message: Message, state: PrinterFSMContext, bot: Bot):
+async def change_settings_pages(message: Message, state: PrinterFSMContext, bot: Bot, api: PrintersUserApi):
     await message.delete()
     data = await state.get_data()
     if message.text == "all":
@@ -153,7 +157,7 @@ async def change_settings_pages(message: Message, state: PrinterFSMContext, bot:
     await discard_job_settings_message(data, message, state, bot)
     data = await state.update_data(data)
     assert "confirmation_message_id" in data
-    printer_status = await api_client.get_printer_status(state.key.user_id, data.get("printer"))
+    printer_status = await api.get_printer_status(data.get("printer"))
     caption, markup = format_configure_message(data, printer_status)
     await state.set_state(PrintWork.settings_menu)
     await bot.edit_message_caption(

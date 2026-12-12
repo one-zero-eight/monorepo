@@ -3,38 +3,28 @@ from urllib.parse import quote
 import icalendar
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 
 from tests.events.helpers import create_and_publish, create_draft, future_iso
 
 EMAIL = "plain-user@innopolis.university"
-PATH = f"/users/integrations/schedule/{quote(EMAIL, safe='')}/events.ics"
-HEADERS = {"Authorization": "Bearer test-events-api-key"}
+PATH = f"/s2s/users/{quote(EMAIL, safe='')}/events.ics"
+
+
+@pytest.fixture
+def service_headers(make_service_token):
+    return {"Authorization": f"Bearer {make_service_token('events/s2s')}"}
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong-key"}])
-def test_schedule_feed_requires_service_key(events_client: TestClient, headers: dict[str, str]):
+def test_schedule_feed_requires_service_grant(events_client: TestClient, headers: dict[str, str]):
     response = events_client.get(PATH, headers=headers)
     assert response.status_code == 401
-    assert response.headers["www-authenticate"] == "Bearer"
-    assert response.json()["detail"] == "Invalid service API key"
+    assert response.json()["detail"] in {"Credentials not provided", "Unable to verify credentials"}
 
 
 def test_schedule_feed_rejects_user_jwt(events_client: TestClient, plain_user_headers: dict[str, str]):
     response = events_client.get(PATH, headers=plain_user_headers)
-    assert response.status_code == 401
-
-
-@pytest.mark.parametrize("key", [None, SecretStr("")])
-def test_schedule_feed_disabled_without_key(
-    events_client: TestClient, monkeypatch: pytest.MonkeyPatch, key: SecretStr | None
-):
-    from src.events.config import settings
-
-    monkeypatch.setattr(settings, "api_key", key)
-    response = events_client.get(PATH, headers=HEADERS)
-    assert response.status_code == 503
-    assert response.json()["detail"] == "Schedule integration is not configured"
+    assert response.status_code == 403
 
 
 def test_schedule_feed_matches_enrolled_user_feed(
@@ -42,6 +32,7 @@ def test_schedule_feed_matches_enrolled_user_feed(
     user_headers: dict[str, str],
     superadmin_headers: dict[str, str],
     plain_user_headers: dict[str, str],
+    service_headers,
 ):
     enrolled = create_and_publish(events_client, user_headers, superadmin_headers, starts_at=future_iso(2))
     create_and_publish(events_client, user_headers, superadmin_headers, starts_at=future_iso(3))
@@ -52,7 +43,7 @@ def test_schedule_feed_matches_enrolled_user_feed(
         assert response.status_code == 200
     assert events_client.delete(f"/events/{unpublished['id']}", headers=superadmin_headers).status_code == 200
 
-    response = events_client.get(PATH, headers=HEADERS)
+    response = events_client.get(PATH, headers=service_headers)
     personal = events_client.get("/users/me/events.ics", headers=plain_user_headers)
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/calendar")
@@ -63,7 +54,7 @@ def test_schedule_feed_matches_enrolled_user_feed(
     assert EMAIL.encode() not in events[0].to_ical()
 
 
-def test_schedule_feed_unknown_email_is_empty(events_client: TestClient):
-    response = events_client.get("/users/integrations/schedule/unknown%40example.test/events.ics", headers=HEADERS)
+def test_schedule_feed_unknown_email_is_empty(events_client: TestClient, service_headers):
+    response = events_client.get("/s2s/users/unknown%40innopolis.university/events.ics", headers=service_headers)
     assert response.status_code == 200
     assert icalendar.Calendar.from_ical(response.content).walk("VEVENT") == []

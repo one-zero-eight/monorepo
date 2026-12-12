@@ -53,11 +53,11 @@ def test_creator_generates_distinct_uuid4_invitations(
 @pytest.mark.parametrize(
     ("user_id", "permissions"),
     [
-        ("test-user-1", []),
-        ("test-user-1", [TimerPermission.UPDATE, TimerPermission.DELETE]),
-        ("joined-user", []),
-        ("joined-user", [TimerPermission.INVITE]),
-        ("joined-user", list(TimerPermission)),
+        ("507f1f77bcf86cd799439050", []),
+        ("507f1f77bcf86cd799439050", [TimerPermission.UPDATE, TimerPermission.DELETE]),
+        ("507f1f77bcf86cd799439052", []),
+        ("507f1f77bcf86cd799439052", [TimerPermission.INVITE]),
+        ("507f1f77bcf86cd799439052", list(TimerPermission)),
     ],
 )
 def test_invitation_requires_creator_and_invite_permission(
@@ -91,7 +91,7 @@ def test_other_creator_cannot_invite_to_timer(timer_client: TestClient, auth_hea
     )
     assert other.status_code == 201
     response = timer_client.post(
-        f"/timers/{created_timer['id']}/invitations", headers=headers, params={"user_id": "test-user-1"}
+        f"/timers/{created_timer['id']}/invitations", headers=headers, params={"user_id": "507f1f77bcf86cd799439050"}
     )
     assert response.status_code == 404
     assert response.json()["detail"] == "Timer not found"

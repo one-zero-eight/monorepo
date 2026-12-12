@@ -1,11 +1,15 @@
 from io import BytesIO
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from tests.events.conftest import CLUB_SLUG, CLUB_TITLE
+from tests.events.conftest import CLUB_ID, CLUB_ID_2, CLUB_SLUG, CLUB_TITLE, CLUB_TITLE_2
 from tests.events.helpers import (
+    add_club_host,
     add_external_host,
+    approve,
     assert_resolved_location,
     create_and_publish,
     create_draft,
@@ -88,7 +92,7 @@ def test_get_event_optional_auth(
     response = events_client.get(f"/events/{draft['id']}")
     assert response.status_code == 200
     event = response.json()
-    assert event["creator_id"] == "test-user-1"
+    assert event["creator_id"] == "507f1f77bcf86cd799439050"
     assert event["enrolled_count"] == 0
     assert event.get("enrolled") is None
     assert event.get("enrolled_emails") is None
@@ -145,6 +149,28 @@ def test_events_host_resolves_club(
     assert listed_host["link"] == expected["link"]
 
 
+def test_club_hosts_and_edit_access_use_one_catalog_request(
+    events_client,
+    club_moderator_headers,
+    club_leader_headers,
+    superadmin_headers,
+    mock_clubs_service,
+):
+    event_id = create_draft(events_client, club_moderator_headers)["id"]
+    for club_id in (CLUB_ID, CLUB_ID_2):
+        add_club_host(events_client, event_id, club_moderator_headers, club_id)
+    fill_locales(events_client, event_id, club_moderator_headers)
+    submit(events_client, event_id, club_moderator_headers)
+    approve(events_client, event_id, superadmin_headers)
+
+    before = len(mock_clubs_service.calls)
+    response = events_client.get(f"/events/{event_id}", headers=club_leader_headers)
+    assert response.status_code == 200
+    assert response.json()["can_edit_draft"] is True
+    assert [host["display_name"] for host in response.json()["data"]["hosts"]] == [CLUB_TITLE, CLUB_TITLE_2]
+    assert len(mock_clubs_service.calls) == before + 1
+
+
 def test_enroll_and_unenroll(events_client: TestClient, user_headers: dict[str, str], superadmin_headers):
     draft = create_and_publish(events_client, user_headers, superadmin_headers)
 
@@ -161,6 +187,31 @@ def test_enroll_and_unenroll(events_client: TestClient, user_headers: dict[str, 
     assert unenrolled.status_code == 200
     assert unenrolled.json()["enrolled"] is False
     assert unenrolled.json()["enrolled_count"] == 0
+
+
+@pytest.mark.parametrize("host", ["external", "club"])
+def test_enrollment_survives_clubs_outage(
+    events_client,
+    user_headers,
+    club_leader_headers,
+    superadmin_headers,
+    plain_user_headers,
+    host,
+    monkeypatch,
+    mock_clubs_service,
+):
+    author = club_leader_headers if host == "club" else user_headers
+    draft = create_and_publish(events_client, author, superadmin_headers, host=host)
+    path = f"/events/{draft['id']}"
+    before = len(mock_clubs_service.calls)
+    monkeypatch.setattr(mock_clubs_service["catalog"], "side_effect", httpx.ConnectError("Clubs offline"))
+    for method, suffix, enrolled in [("GET", "", False), ("POST", "/enroll", True), ("POST", "/unenroll", False)]:
+        response = events_client.request(method, path + suffix, headers=plain_user_headers)
+        assert response.status_code == 200
+        assert response.json()["enrolled"] is enrolled
+        assert response.json()["can_edit_draft"] is False
+        assert len(response.json()["data"]["hosts"]) == (0 if host == "club" else 1)
+    assert len(mock_clubs_service.calls) == before + (3 if host == "club" else 0)
 
 
 def test_enroll_respects_capacity(
@@ -258,3 +309,26 @@ def test_event_image_redirect(
     no_image = create_and_publish(events_client, user_headers, superadmin_headers)
     missing = events_client.get(f"/events/{no_image['id']}/image", follow_redirects=False)
     assert missing.status_code == 404
+
+
+@pytest.mark.parametrize("capacity", [1, 2])
+def test_concurrent_enrollment_is_atomic(events_client, user_headers, plain_user_headers, superadmin_headers, capacity):
+    from concurrent.futures import ThreadPoolExecutor
+
+    event = create_and_publish(
+        events_client, user_headers, superadmin_headers, enrollment={"type": "internal", "capacity": capacity}
+    )
+    path = f"/events/{event['id']}"
+
+    def post_concurrently(action):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            requests = [
+                pool.submit(events_client.post, f"{path}/{action}", headers=h)
+                for h in (user_headers, plain_user_headers)
+            ]
+            return sorted(request.result().status_code for request in requests)
+
+    assert post_concurrently("enroll") == ([200, 400] if capacity == 1 else [200, 200])
+    assert events_client.get(path).json()["enrolled_count"] == capacity
+    assert post_concurrently("unenroll") == [200, 200]
+    assert events_client.get(path).json()["enrolled_count"] == 0

@@ -7,6 +7,7 @@ import httpx
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
@@ -15,22 +16,28 @@ from src.common_fastapi import (
 )
 from src.logging_ import logger
 
-from .config import settings
+from .config import root_settings, settings
 
 _OMNIDESK_TIMEOUT_S = 30.0
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.inh_accounts_sdk import inh_accounts
 
-    await inh_accounts.update_key_set()
-    app.state.httpx_client = httpx.AsyncClient(timeout=_OMNIDESK_TIMEOUT_S)
-    try:
-        yield
-    finally:
-        await inh_accounts.aclose()
-        await app.state.httpx_client.aclose()
+    async with accounts_lifespan(
+        app,
+        service_name="student-affairs",
+        environment=root_settings.environment,
+        api_url=settings.accounts.api_url,
+        api_key=settings.accounts.api_key,
+        local_signing_key=root_settings.local_signing_key,
+        logger=logger,
+    ):
+        app.state.httpx_client = httpx.AsyncClient(timeout=_OMNIDESK_TIMEOUT_S)
+        try:
+            yield
+        finally:
+            await app.state.httpx_client.aclose()
 
 
 app = FastAPI(
@@ -55,7 +62,7 @@ This is the API for Student Affairs project developed by one-zero-eight communit
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="student_affairs")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="student_affairs")
 
 
 # CORS settings

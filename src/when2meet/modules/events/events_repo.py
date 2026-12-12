@@ -3,6 +3,8 @@ import re
 import secrets
 
 from beanie import PydanticObjectId
+from beanie.odm.queries.update import UpdateResponse
+from fastapi import HTTPException
 
 from src.when2meet.mongo import Event, Participant
 
@@ -61,16 +63,26 @@ def _merge_availability_with_hidden_slots(
 async def update_participant(event: Event, data: ParticipantUpdate, user_id: str) -> Event:
     """Update or add participant availability."""
     participant = _find_participant(event, user_id)
-    if participant:
-        participant.availability = _merge_availability_with_hidden_slots(
-            existing_availability=participant.availability,
-            new_availability=data.availability,
-            visible_slots=event.slots,
+    if participant is None:
+        added = await Event.find_one(Event.id == event.id, {"participants.user_id": {"$ne": user_id}}).update(
+            {"$push": {"participants": Participant(user_id=user_id, availability=data.availability)}},
+            response_type=UpdateResponse.NEW_DOCUMENT,
         )
-    else:
-        event.participants.append(Participant(user_id=user_id, availability=data.availability))
+        if added is not None:
+            return added
+        # A concurrent request may have just added this participant.
 
-    return await event.save()
+    availability = _merge_availability_with_hidden_slots(
+        existing_availability=participant.availability if participant else [],
+        new_availability=data.availability,
+        visible_slots=event.slots,
+    )
+    updated = await Event.find_one(Event.id == event.id, {"participants.user_id": user_id}).update(
+        {"$set": {"participants.$.availability": availability}}, response_type=UpdateResponse.NEW_DOCUMENT
+    )
+    if updated is None:
+        raise HTTPException(404, "Meeting or participant not found")
+    return updated
 
 
 def _status_filter(meeting_status: MeetingStatus, now: dtm.datetime) -> dict[str, object]:
@@ -110,26 +122,45 @@ async def get_participating_events(
     )
 
 
+def booking_unlocked(now: dtm.datetime) -> dict:
+    return {"$or": [{"room_booking_lock_until": None}, {"room_booking_lock_until": {"$lte": now}}]}
+
+
+def booking_lock_owned(event: Event) -> dict:
+    return {"room_booking_lock_until": {"$eq": event.room_booking_lock_until, "$gt": dtm.datetime.now(dtm.UTC)}}
+
+
 async def update_event(event: Event, data: EventUpdate) -> Event:
     """Update event details."""
     for field_name in data.model_fields_set:
         setattr(event, field_name, getattr(data, field_name))
     event.archive_after = calculate_archive_after(event.slots, event.selected_time)
-    return await event.save()
+    updated = await Event.find_one(Event.id == event.id, booking_unlocked(dtm.datetime.now(dtm.UTC))).update(
+        {"$set": {**data.model_dump(exclude_unset=True), "archive_after": event.archive_after}},
+        response_type=UpdateResponse.NEW_DOCUMENT,
+    )
+    if updated is None:
+        raise HTTPException(409, "Room booking is already being changed for this meeting")
+    return updated
 
 
 async def archive_event(event: Event, archived_at: dtm.datetime) -> Event:
     """Manually archive an active event."""
-    event.manually_archived_at = archived_at
-    return await event.save()
+    return await event.set({Event.manually_archived_at: archived_at})
 
 
 async def delete_event(event: Event) -> None:
     """Delete an event."""
-    await event.delete()
+    result = await Event.find_one(Event.id == event.id, booking_lock_owned(event)).delete()
+    if not result or not result.deleted_count:
+        raise HTTPException(409, "Room booking lock expired")
 
 
 async def delete_participant(event: Event, user_id: str) -> Event:
     """Remove a participant from an event."""
-    event.participants = [p for p in event.participants if p.user_id != user_id]
-    return await event.save()
+    updated = await Event.find_one(Event.id == event.id, {"participants.user_id": user_id}).update(
+        {"$pull": {"participants": {"user_id": user_id}}}, response_type=UpdateResponse.NEW_DOCUMENT
+    )
+    if updated is None:
+        raise HTTPException(404, "Participant not found")
+    return updated

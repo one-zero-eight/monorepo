@@ -5,6 +5,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
+from src.auth.service_to_service import service_client
+from src.clients.clubs import ClubsClient
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
@@ -15,33 +18,36 @@ from src.common_fastapi import (
 )
 from src.logging_ import logger
 
-from .config import settings
+from .config import root_settings, settings
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from src.common_minio import setup_minio
-    from src.events.clubs_client import clubs_client
     from src.events.images_repo import images_repo
     from src.events.mongo import document_models
-    from src.inh_accounts_sdk import inh_accounts
 
-    await inh_accounts.update_key_set()
-
-    beanie_store = await setup_beanie(settings.mongo.uri, "events", document_models)
-    minio_store = setup_minio(settings.minio)
-
-    app.state.beanie_store = beanie_store
-    app.state.minio_store = minio_store
-
-    images_repo.post_init(minio_store)
-
-    try:
-        yield
-    finally:
-        await clubs_client.aclose()
-        await inh_accounts.aclose()
-        await beanie_store.close()
+    async with (
+        accounts_lifespan(
+            app,
+            service_name="events",
+            environment=root_settings.environment,
+            api_url=settings.accounts.api_url,
+            api_key=settings.accounts.api_key,
+            local_signing_key=root_settings.local_signing_key,
+            logger=logger,
+        ) as accounts,
+        service_client(accounts, settings.clubs_integration, "clubs", ClubsClient) as clubs,
+    ):
+        beanie_store = await setup_beanie(settings.mongo.uri, "events", document_models)
+        try:
+            app.state.beanie_store = beanie_store
+            app.state.minio_store = setup_minio(settings.minio)
+            images_repo.post_init(app.state.minio_store)
+            app.state.clubs = clubs
+            yield
+        finally:
+            await beanie_store.close()
 
 
 app = FastAPI(
@@ -70,7 +76,7 @@ publish them, and any authenticated user can view published events and enroll.
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="events")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="events")
 
 # CORS settings
 app.add_middleware(
@@ -84,6 +90,7 @@ app.add_middleware(
 import src.events.modules.drafts.routes  # noqa: E402
 import src.events.modules.events.routes  # noqa: E402
 import src.events.modules.locales.routes  # noqa: E402
+import src.events.modules.s2s.routes  # noqa: E402
 import src.events.modules.submissions.routes  # noqa: E402
 import src.events.modules.users.routes  # noqa: E402
 
@@ -98,3 +105,5 @@ app.include_router(src.events.modules.users.routes.router)
 popule_openapi_tags(app, src.events.modules.users.routes)
 app.include_router(src.events.modules.locales.routes.router)
 popule_openapi_tags(app, src.events.modules.locales.routes)
+app.include_router(src.events.modules.s2s.routes.router)
+popule_openapi_tags(app, src.events.modules.s2s.routes)

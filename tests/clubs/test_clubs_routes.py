@@ -58,7 +58,7 @@ def test_create_club(clubs_client: TestClient, make_user_token, superadmin_heade
     )
     assert promote_response.status_code == 200
 
-    admin_token = make_user_token(uid="test-user-1", email="test-user-1@innopolis.university")
+    admin_token = make_user_token(uid="507f1f77bcf86cd799439050", email="test-user-1@innopolis.university")
     create_response = clubs_client.post(
         "/clubs/",
         json={
@@ -67,14 +67,14 @@ def test_create_club(clubs_client: TestClient, make_user_token, superadmin_heade
             "short_description": "club for integration tests",
             "description": "integration test club",
             "type": "tech",
-            "leader_innohassle_id": "test-user-1",
+            "leader_innohassle_id": "507f1f77bcf86cd799439050",
         },
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert create_response.status_code == 200
     payload = create_response.json()
     assert payload["slug"] == "test-club"
-    assert payload["leader_innohassle_id"] == "test-user-1"
+    assert payload["leader_innohassle_id"] == "507f1f77bcf86cd799439050"
 
 
 def test_clubs_list_and_read_endpoints(
@@ -127,7 +127,7 @@ def test_club_leader_edit_creates_pending_update(
     admin_headers = _admin_headers(clubs_client, superadmin_headers, user_headers)
     create_response = clubs_client.post(
         "/clubs/",
-        json={**_club_payload(f"leader-edit-{route_kind}"), "leader_innohassle_id": "test-user-1"},
+        json={**_club_payload(f"leader-edit-{route_kind}"), "leader_innohassle_id": "507f1f77bcf86cd799439050"},
         headers=admin_headers,
     )
     assert create_response.status_code == 200
@@ -299,7 +299,7 @@ def test_edit_club_sets_new_leader_by_id(
         headers=admin_headers,
     )
     assert update_response.status_code == 200
-    assert update_response.json()["leader_innohassle_id"] == "test-user-1"
+    assert update_response.json()["leader_innohassle_id"] == "507f1f77bcf86cd799439050"
 
 
 def test_edit_club_sets_new_leader_by_slug(
@@ -317,7 +317,7 @@ def test_edit_club_sets_new_leader_by_slug(
         headers=admin_headers,
     )
     assert update_response.status_code == 200
-    assert update_response.json()["leader_innohassle_id"] == "test-user-1"
+    assert update_response.json()["leader_innohassle_id"] == "507f1f77bcf86cd799439050"
 
 
 def test_delete_club_returns_404_for_missing_club(

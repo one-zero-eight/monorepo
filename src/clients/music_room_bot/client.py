@@ -18,7 +18,6 @@ from src.clients.music_room_bot.exceptions import (
 from src.clients.music_room_bot.http_methods import HttpMethods
 from src.clients.music_room_bot.models import BookingInfo, HTTPValidationError
 from src.clients.music_room_bot.serialization import (
-    apply_security,
     merge_headers,
     serialize_json_body,
     set_header,
@@ -58,12 +57,10 @@ class MusicRoomBotClient:
         timeout: float | None = None,
     ) -> Any:
         try:
-            path = "/booking/notify"
+            path = "/s2s/booking/notify"
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
 
             body_arguments: dict[str, Any] = {}
             body_arguments["json"] = serialize_json_body(
@@ -97,8 +94,14 @@ class MusicRoomBotClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)

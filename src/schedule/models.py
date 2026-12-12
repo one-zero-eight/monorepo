@@ -126,6 +126,10 @@ class User(Base, IdMixin):
     moodle_userid: Mapped[int | None] = mapped_column(nullable=True)
     moodle_calendar_authtoken: Mapped[str | None] = mapped_column(nullable=True)
 
+    @property
+    def has_moodle_token(self) -> bool:
+        return self.moodle_calendar_authtoken is not None
+
 
 class UserScheduleKeys(Base, IdMixin):
     __tablename__ = "user_schedule_keys"
