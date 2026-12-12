@@ -20,13 +20,13 @@ from src.clients.music_room.exceptions import (
 from src.clients.music_room.http_methods import HttpMethods
 from src.clients.music_room.models import (
     AuthIsUserExistsParams,
-    AuthRegistrationParams,
     BookingsDailyBookingsParams,
     BookingsFormScheduleParams,
     CalendarDate,
     CreateBooking,
     FillUserProfile,
     HTTPValidationError,
+    SyncTelegramAliasRequest,
     UserStatus,
     UsersGetListOfAllUsersParams,
     UsersGetRemainingDailyHoursParams,
@@ -120,6 +120,12 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(bool).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -135,23 +141,16 @@ class MusicRoomClient:
 
     async def auth_registration(
         self,
-        telegram_id: int,
         *,
         timeout: float | None = None,
-    ) -> ViewUser | None:
+    ) -> ViewUser:
         try:
             path = "/auth/registration"
-
-            params = AuthRegistrationParams(
-                telegram_id=telegram_id,
-            )
-            query: list[tuple[str, str]] = []
-            query.extend(serialize_query("telegram_id", params.telegram_id))
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
 
-            apply_security(self._credentials, [("Bearer",)], headers, query, {})
+            apply_security(self._credentials, [("Bearer",)], headers, [], {})
 
         except ClientError:
             raise
@@ -162,7 +161,6 @@ class MusicRoomClient:
             response = await self._client.request(
                 method=HttpMethods.POST,
                 url=f"{self._base_url}{path}",
-                params=tuple(query),
                 headers=headers,
                 timeout=self._timeout if timeout is None else timeout,
             )
@@ -173,9 +171,18 @@ class MusicRoomClient:
 
         try:
             if response.status_code == 200:
-                return TypeAdapter(ViewUser | None).validate_python(response.json())
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
+                return ViewUser.model_validate(response.json())
+            if response.status_code == 400:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 409:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -230,6 +237,15 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(ViewBooking | str).validate_python(response.json())
+            if response.status_code == 400:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 409:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -415,6 +431,9 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(list[ViewBooking]).validate_python(response.json())
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -460,6 +479,12 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(bool).validate_python(response.json())
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 404:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -547,6 +572,12 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(list[ViewUser]).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -562,7 +593,23 @@ class MusicRoomClient:
         as_bot: bool = False,
         *,
         timeout: float | None = None,
-    ) -> None:
+    ) -> bytes:
+        async with self.stream_users_get_list_of_all_users(
+            as_bot=as_bot,
+            timeout=timeout,
+        ) as stream:
+
+            if isinstance(stream, BinaryStream):
+                return b"".join([chunk async for chunk in stream.iter_bytes()])
+            return stream
+
+    @asynccontextmanager
+    async def stream_users_get_list_of_all_users(
+        self,
+        as_bot: bool = False,
+        *,
+        timeout: float | None = None,
+    ) -> AsyncIterator[BinaryStream]:
         try:
             path = "/users/export"
 
@@ -573,7 +620,9 @@ class MusicRoomClient:
             query.extend(serialize_query("as_bot", params.as_bot))
 
             headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
+            set_header(
+                headers, "Accept", "application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/json", default=True
+            )
 
             apply_security(self._credentials, [("Bearer",)], headers, query, {})
 
@@ -582,34 +631,52 @@ class MusicRoomClient:
         except Exception as error:
             raise RequestValidationError(error) from error
 
-        try:
-            response = await self._client.request(
-                method=HttpMethods.GET,
-                url=f"{self._base_url}{path}",
-                params=tuple(query),
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
+        async with AsyncExitStack() as response_stack:
+            try:
+                response_context = self._client.stream(
+                    method=HttpMethods.GET,
+                    url=f"{self._base_url}{path}",
+                    params=tuple(query),
+                    headers=headers,
+                    timeout=self._timeout if timeout is None else timeout,
+                )
+                response = await response_stack.enter_async_context(response_context)
+            except ClientError:
+                raise
+            except Exception as error:
+                raise TransportError(error) from error
 
-        try:
-            if response.status_code == 200:
-                return None
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
+            try:
+                stream_result: Any = None
+                if response.status_code == 200:
+                    response_content_type = response.headers.get("Content-Type", "")
+                    response_content_type = response_content_type.split(";", 1)[0].strip().lower()
+                    if response_content_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+                        stream_result = BinaryStream(response, response_content_type)
+                    else:
+                        raise ValueError(f"unsupported response Content-Type: {response_content_type}")
+                else:
+                    await response.aread()
+                    if response.status_code == 401:
+                        detail = None
+                        raise ApiError(response.status_code, response.text, detail, response)
+                    if response.status_code == 403:
+                        detail = None
+                        raise ApiError(response.status_code, response.text, detail, response)
+                    if response.status_code == 422:
+                        detail = HTTPValidationError.model_validate(response.json())
+                        raise ApiError(response.status_code, response.text, detail, response)
+                    raise ApiError(response.status_code, response.text, response=response)
 
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
+            except ClientError:
+                raise
+            except Exception as error:
+                validation_error = ResponseValidationError(
+                    response.status_code, response, error
+                )
+                raise validation_error from error
+
+            yield stream_result
 
     async def users_get_user(
         self,
@@ -661,6 +728,12 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return ViewUser.model_validate(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -727,6 +800,12 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(Any).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -773,6 +852,9 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return ViewUser.model_validate(response.json())
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -826,6 +908,9 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return ViewUser.model_validate(response.json())
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -881,6 +966,9 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(float).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -936,6 +1024,9 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(float).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -1005,6 +1096,74 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(Any).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 422:
+                detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+
+            raise ApiError(response.status_code, response.text, response=response)
+        except ClientError:
+            raise
+        except Exception as error:
+            validation_error = ResponseValidationError(
+                response.status_code, response, error
+            )
+            raise validation_error from error
+
+    async def users_sync_telegram_alias(
+        self,
+        body: SyncTelegramAliasRequest,
+        *,
+        timeout: float | None = None,
+    ) -> int | None:
+        try:
+            path = "/users/sync_telegram_alias"
+
+            headers = dict(self._headers)
+            set_header(headers, "Accept", "application/json", default=True)
+
+            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+
+            body_arguments: dict[str, Any] = {}
+            body_arguments["json"] = serialize_json_body(
+                body, SyncTelegramAliasRequest
+            )
+            if body_arguments["json"] is None:
+                body_arguments = {"content": b"null"}
+            set_header(headers, "Content-Type", "application/json", default=True)
+
+        except ClientError:
+            raise
+        except Exception as error:
+            raise RequestValidationError(error) from error
+
+        try:
+            response = await self._client.request(
+                method=HttpMethods.POST,
+                url=f"{self._base_url}{path}",
+                headers=headers,
+                **body_arguments,
+                timeout=self._timeout if timeout is None else timeout,
+            )
+        except ClientError:
+            raise
+        except Exception as error:
+            raise TransportError(error) from error
+
+        try:
+            if response.status_code == 200:
+                return TypeAdapter(int | None).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -1068,6 +1227,12 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(int | None).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
@@ -1116,6 +1281,12 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return response.text
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)

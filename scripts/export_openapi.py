@@ -6,13 +6,21 @@ import json
 import os
 from pathlib import Path
 
-SERVICES = ("clubs", "events", "room_booking", "schedule_assistant")
+SERVICES = {
+    "clubs": "src.clubs.app",
+    "events": "src.events.app",
+    "room_booking": "src.room_booking.app",
+    "schedule_assistant": "src.schedule_assistant.app",
+    "music_room": "src.music_room.app",
+    "music_room_bot": "src.music_room_bot.webserver",
+    "printers": "src.printers.app",
+}
 
 
 def export_schema(service: str) -> str:
     # Codegen uses public placeholder settings, never developer credentials.
     os.environ["SETTINGS_PATH"] = str(Path(__file__).absolute().parent.parent / "settings.example.yaml")
-    app = importlib.import_module(f"src.{service}.app").app
+    app = importlib.import_module(SERVICES[service]).app
     return json.dumps(app.openapi(), indent=2, ensure_ascii=False) + "\n"
 
 

@@ -705,3 +705,9 @@ $RECYCLE.BIN/
 *.lnk
 
 # End of https://www.toptal.com/developers/gitignore/api/python,linux,windows,vs,jetbrains+all,macos
+
+# Printers auto-crop model, see scripts/printers/download_auto_crop_model.py
+/models/
+# Music Room bot translations are compiled catalogs kept in git
+!src/music_room_bot/locales/**/*.mo
+!src/music_room_bot/locales/*.pot

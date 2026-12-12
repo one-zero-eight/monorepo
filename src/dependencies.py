@@ -1,17 +1,22 @@
 __all__ = [
     "INH_TOKEN_AUTH",
     "OPTIONAL_INH_TOKEN_AUTH",
+    "BotTokenAuth",
     "get_innohassle_token_auth",
     "get_optional_innohassle_token_auth",
     "has_service_scope",
+    "parse_bot_token",
     "service_token_scopes",
 ]
 
+import secrets
+from dataclasses import dataclass
 from typing import Annotated, ClassVar
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from joserfc.errors import JoseError
+from pydantic import SecretStr
 
 from src.inh_accounts_sdk import UserTokenData, inh_accounts
 from src.logging_ import logger
@@ -59,6 +64,38 @@ class NotAdminException(HTTPException):
         super().__init__(status_code=status.HTTP_403_FORBIDDEN, detail=self.responses[403]["description"])
 
     responses: ClassVar = {403: {"description": "You are not an admin, not allowed to access this endpoint"}}
+
+
+@dataclass(frozen=True)
+class BotTokenAuth:
+    """Request authenticated with a Telegram bot token, optionally on behalf of a Telegram user."""
+
+    telegram_id: int | None
+
+
+def parse_bot_token(token: str, bot_token: SecretStr) -> BotTokenAuth | None:
+    """
+    Recognize `<bot_token>` and `<telegram_id>:<bot_token>` Bearer credentials of a service's own Telegram bot.
+
+    Returns None when `token` is not a bot token, so callers can try other credentials.
+    A bot token with a malformed Telegram ID prefix is rejected.
+    """
+    expected = bot_token.get_secret_value().encode()
+    if secrets.compare_digest(token.encode(), expected):
+        return BotTokenAuth(telegram_id=None)
+    prefix, separator, rest = token.partition(":")
+    if not separator or not secrets.compare_digest(rest.encode(), expected):
+        return None
+    if not prefix.isascii() or not prefix.isdigit():
+        raise IncorrectCredentialsException(no_credentials=False)
+    try:
+        telegram_id = int(prefix)
+    except ValueError as error:
+        raise IncorrectCredentialsException(no_credentials=False) from error
+    # Music Room persists Telegram IDs as PostgreSQL BIGINT. Out-of-range IDs are invalid credentials.
+    if telegram_id > 2**63 - 1:
+        raise IncorrectCredentialsException(no_credentials=False)
+    return BotTokenAuth(telegram_id=telegram_id)
 
 
 def service_token_scopes(token: str) -> list[str] | None:
