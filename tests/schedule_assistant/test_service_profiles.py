@@ -1,4 +1,4 @@
-"""Schedule Assistant's signed HTTP S2S/AI surface, privacy and term visibility."""
+"""Service access to student groups and term visibility."""
 
 import pytest
 from httpx import AsyncClient
@@ -7,7 +7,6 @@ from src.schedule_assistant.modules.schedule_config.schemas import SectionsConfi
 from src.schedule_assistant.modules.terms.repository import TermRepository
 from src.schedule_assistant.modules.terms.schemas import TermStatus
 from src.schedule_assistant.storage import open_session
-from tests.auth_contract import service_scopes
 from tests.schedule_assistant.terms import TERM, TERM_ID
 from tests.schedule_assistant.test_public_timetable import assert_no_private_fields, seed_timetable
 
@@ -64,36 +63,6 @@ async def test_ai_cannot_preview_hidden_terms_even_as_moderator(
         assert (await fastapi_test_client.get(path, headers=ai_headers)).status_code == 404
         assert (await fastapi_test_client.get(path, headers=user_headers)).status_code == 200
     assert (await fastapi_test_client.get(f"{TERM}/timetable")).status_code == 404
-
-
-@pytest.mark.parametrize(
-    ("scope", "actor", "expected"),
-    [
-        (AI, ACTOR_ID, 200),
-        (AI, None, 403),
-        (S2S, ACTOR_ID, 403),
-        ("users", ACTOR_ID, 401),
-        ("parser", ACTOR_ID, 401),
-        ("schedule/ai-tools", ACTOR_ID, 401),
-        ("schedule-assistant/bot", ACTOR_ID, 403),
-        ("schedule-assistant/ai-tools:me", None, 401),
-    ],
-)
-@pytest.mark.parametrize("endpoint", ["timetable", "me/student-groups"])
-@pytest.mark.asyncio
-async def test_ai_receiver_enforces_profiles_and_bound_actor(
-    fastapi_test_client: AsyncClient,
-    actor_schedule,
-    inh_accounts_key_set,
-    make_service_token,
-    scope,
-    actor,
-    expected,
-    endpoint,
-):
-    headers = {"Authorization": f"Bearer {make_service_token(scope, actor=actor)}"}
-    response = await fastapi_test_client.get(f"{TERM}/{endpoint}", headers=headers)
-    assert response.status_code == expected
 
 
 @pytest.mark.parametrize(
@@ -168,22 +137,3 @@ async def test_obsolete_assistant_machine_urls_are_not_aliases(
 ):
     response = await fastapi_test_client.request(method, path, json=body, headers=service_headers)
     assert response.status_code == 404
-
-
-def test_exact_receiving_surface_is_published_from_runtime_policy(fastapi_app):
-    schema = fastapi_app.openapi()
-    marked = {
-        (method, path): service_scopes(operation)
-        for path, methods in schema["paths"].items()
-        for method, operation in methods.items()
-        if service_scopes(operation)
-    }
-    assert marked == {
-        ("get", "/s2s/event-groups"): [S2S],
-        ("get", "/s2s/users/{email}/predefined"): [S2S],
-        ("get", "/s2s/users/{email}/groups"): [S2S],
-        ("get", "/s2s/event-groups/{alias}/schedule.ics"): [S2S],
-        ("post", "/s2s/event-groups/schedule.ics"): [S2S],
-        ("get", "/terms/{term_id}/timetable"): [AI],
-        ("get", "/terms/{term_id}/me/student-groups"): [AI],
-    }

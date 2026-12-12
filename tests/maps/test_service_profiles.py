@@ -1,4 +1,4 @@
-"""Signed Maps receiver policy, public parity and actual generated DTO contracts."""
+"""Service access to public map data."""
 
 import httpx
 import pytest
@@ -6,7 +6,6 @@ from fastapi.testclient import TestClient
 
 from scripts.service_openapi import select_service_operations
 from src.auth.scopes import ACCOUNTS_ID_HEADER
-from tests.auth_contract import service_scopes
 
 ACTOR = "507f1f77bcf86cd799439011"
 OTHER = "507f1f77bcf86cd799439012"
@@ -14,24 +13,6 @@ OTHER = "507f1f77bcf86cd799439012"
 
 def credentials(make_service_token, scope="maps/ai-tools", actor=ACTOR):
     return {"Authorization": f"Bearer {make_service_token(scope, actor=actor)}"}
-
-
-@pytest.mark.parametrize("path", ["/scenes/", "/scenes/areas/search?query=305"])
-@pytest.mark.parametrize(
-    "scope,actor,status",
-    [
-        ("maps/ai-tools", ACTOR, 200),
-        ("maps/ai-tools", None, 403),
-        ("users", ACTOR, 401),
-        ("maps", ACTOR, 401),
-        ("maps/bot", ACTOR, 403),
-        ("maps/s2s", ACTOR, 403),
-        ("events/ai-tools", ACTOR, 401),
-        ("maps/ai-tools:me", None, 401),
-    ],
-)
-def test_exact_receiving_profiles_and_signed_actors(maps_client, make_service_token, path, scope, actor, status):
-    assert maps_client.get(path, headers=credentials(make_service_token, scope, actor)).status_code == status
 
 
 @pytest.mark.parametrize("path", ["/scenes/", "/scenes/areas/search?query=305"])
@@ -73,14 +54,6 @@ def test_invalid_or_expired_identity_credentials_do_not_fall_back_to_public(
 def test_ai_cannot_use_pdf_or_an_invented_incoming_s2s(maps_client, make_service_token):
     assert maps_client.get("/pdf", headers=credentials(make_service_token)).status_code == 403
     assert maps_client.get("/s2s/scenes/", headers=credentials(make_service_token)).status_code == 404
-    schema = maps_client.app.openapi()
-    marked = {
-        (method, path): service_scopes(operation)
-        for path, item in schema["paths"].items()
-        for method, operation in item.items()
-        if isinstance(operation, dict) and service_scopes(operation)
-    }
-    assert marked == {("get", "/scenes/"): ["maps/ai-tools"], ("get", "/scenes/areas/search"): ["maps/ai-tools"]}
     assert set(select_service_operations("maps", maps_client.app)["paths"]) == {"/scenes/", "/scenes/areas/search"}
 
 

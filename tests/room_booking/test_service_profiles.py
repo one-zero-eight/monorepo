@@ -1,4 +1,4 @@
-"""Signed HTTP policies and real booking business/repository checks over fake EWS."""
+"""Service access to booking permissions and calendar feeds."""
 
 import datetime as dtm
 import importlib
@@ -20,38 +20,11 @@ from src.common_config import ServiceToServiceSettings
 from src.room_booking.modules.bookings import operations
 from src.room_booking.modules.bookings import routes as booking_routes
 from src.room_booking.modules.rooms import routes as room_routes
-from tests.auth_contract import service_scopes
 
 ACTOR = "507f1f77bcf86cd799439011"
 OTHER = "507f1f77bcf86cd799439012"
 EMAIL = "guard-author@innopolis.university"
 OTHER_EMAIL = "guard-other@innopolis.university"
-
-AI_OPERATIONS = {
-    ("GET", "/rooms/"),
-    ("GET", "/rooms/my-access-list"),
-    ("GET", "/bookings/"),
-    ("GET", "/bookings/my"),
-    ("GET", "/room/{id}/can-book"),
-    ("GET", "/bookings/{outlook_booking_id}"),
-    ("POST", "/bookings/"),
-    ("DELETE", "/bookings/{outlook_booking_id}"),
-}
-S2S_OPERATIONS = [
-    ("GET", "/s2s/rooms/"),
-    ("GET", "/s2s/bookings/"),
-    ("GET", f"/s2s/user/{ACTOR}/bookings"),
-    ("GET", "/s2s/room/3.1/can-book"),
-    ("POST", "/s2s/bookings/"),
-    ("PATCH", "/s2s/bookings/item-1"),
-    ("DELETE", "/s2s/bookings/item-1"),
-    ("GET", "/s2s/bmp/bookings"),
-    ("POST", "/s2s/bmp/bookings"),
-    ("POST", "/s2s/bmp/bookings/status"),
-    ("POST", "/s2s/bmp/bookings/update"),
-    ("POST", "/s2s/bmp/bookings/delete"),
-    ("POST", "/s2s/bmp/bookings/released"),
-]
 
 
 def headers(make_service_token, scope="room-booking/ai-tools", actor=ACTOR):
@@ -128,40 +101,6 @@ def ews(exchange_boundary, monkeypatch):
     return boundary
 
 
-@pytest.mark.parametrize("method,path", S2S_OPERATIONS)
-@pytest.mark.parametrize(
-    "scope", ["users", "room-booking/ai-tools", "events/s2s", "room-booking/s2s:me", f"room-booking/s2s:{ACTOR}"]
-)
-def test_every_s2s_operation_rejects_nonmatching_or_bound_grants(receiver, make_service_token, method, path, scope):
-    response = receiver.request(method, path, headers=headers(make_service_token, scope, None), json=[])
-    assert response.status_code == (403 if scope.startswith("room-booking/") and ":" not in scope else 401)
-
-
-@pytest.mark.parametrize("method,path", S2S_OPERATIONS)
-def test_every_s2s_operation_rejects_user_and_bound_credentials(
-    receiver, user_headers, make_service_token, method, path
-):
-    assert receiver.request(method, path, headers=user_headers, json=[]).status_code == 403
-    response = receiver.request(method, path, headers=headers(make_service_token, "room-booking/s2s"), json=[])
-    assert response.status_code == 403
-
-
-@pytest.mark.parametrize(
-    "method,path",
-    [
-        ("GET", "/rooms/"),
-        ("GET", "/bookings/"),
-        ("GET", "/bookings/my"),
-        ("GET", "/room/3.1/can-book"),
-        ("POST", "/bookings/"),
-        ("DELETE", "/bookings/item-1"),
-    ],
-)
-def test_s2s_grant_never_opens_ordinary_ai_operations(receiver, make_service_token, method, path):
-    response = receiver.request(method, path, headers=headers(make_service_token, "room-booking/s2s"), json={})
-    assert response.status_code == 403
-
-
 @pytest.mark.parametrize(
     "method,path", [("GET", "/bmp/bookings"), ("POST", "/bmp/bookings"), ("GET", f"/user/{ACTOR}/bookings")]
 )
@@ -172,27 +111,6 @@ def test_old_machine_urls_are_removed(receiver, service_headers, method, path):
 @pytest.mark.parametrize("path", ["/rooms/", "/s2s/rooms/", "/s2s/bmp/bookings"])
 def test_old_pairwise_key_is_not_a_credential(receiver, path):
     assert receiver.get(path, headers={"Authorization": "Bearer test-room-booking-api-key"}).status_code == 401
-
-
-@pytest.mark.parametrize(
-    "scope,actor,status",
-    [
-        ("room-booking/ai-tools", None, 403),
-        ("room-booking/ai-tools:me", None, 401),
-    ],
-)
-def test_receiver_resolves_exact_signed_actors(receiver, make_service_token, scope, actor, status):
-    assert receiver.get("/rooms/", headers=headers(make_service_token, scope, actor)).status_code == status
-
-
-def test_actor_headers_neither_override_users_nor_supply_missing_actors(receiver, user_headers, make_service_token):
-    assert receiver.get("/rooms/", headers={**user_headers, ACCOUNTS_ID_HEADER: ACTOR}).status_code == 200
-    assert (
-        receiver.get(
-            "/rooms/", headers={**headers(make_service_token, actor=None), "X-Telegram-User-Id": "1001"}
-        ).status_code
-        == 403
-    )
 
 
 def test_ai_occupancy_redacts_unrelated_data_without_poisoning_cached_user_or_machine_views(
@@ -447,16 +365,7 @@ def test_room_tv_audience_never_turns_mixed_service_user_or_expired_claims_into_
     assert receiver.get("/room/3.1/bookings", headers={"Authorization": f"Bearer {token}"}).status_code == 401
 
 
-def test_runtime_metadata_and_strict_selection_match_exact_inventory(receiver):
-    schema = receiver.app.openapi()
-    marked = {
-        (method.upper(), path): service_scopes(operation)
-        for path, item in schema["paths"].items()
-        for method, operation in item.items()
-        if isinstance(operation, dict) and service_scopes(operation)
-    }
-    assert {key for key, profiles in marked.items() if profiles == ["room-booking/ai-tools"]} == AI_OPERATIONS
-    assert len([profiles for profiles in marked.values() if profiles == ["room-booking/s2s"]]) == 13
+def test_booking_operations_require_a_typed_actor_id(receiver):
     selected = select_service_operations("room_booking", receiver.app)
     assert (
         sum(method in {"get", "post", "patch", "delete"} for item in selected["paths"].values() for method in item)

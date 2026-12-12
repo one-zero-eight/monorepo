@@ -54,6 +54,11 @@ def app(internal_signing_key):
         ("music-room/ai-tools", UID, 200),
         ("music-room/bot music-room/ai-tools", UID, 200),
         ("music-room/bot", None, 403),
+        ("music-room/ai-tools", None, 403),
+        ("music-room/ai-tools:me", UID, 401),
+        ("music-room/bot", "not-an-id", 401),
+        ("users", UID, 401),
+        ("music-room", UID, 401),
         ("music-room/s2s", UID, 403),
         ("music-room/bot-extra", UID, 403),
         ("music-room/bot:" + UID, UID, 401),
@@ -80,6 +85,8 @@ def test_missing_is_not_invalid(app, make_service_token):
     auth = ("Authorization", "Bearer " + make_service_token("music-room/bot", actor=UID))
     assert client.get("/profile", headers=[auth, auth]).status_code == 401
     assert client.get("/s2s/all").status_code == 401
+    expired = make_service_token(AI.scope, actor=UID, expires_in_seconds=-1)
+    assert client.get("/profile", headers={"Authorization": f"Bearer {expired}"}).status_code == 401
 
 
 def test_owner_only_on_opted_in_routes(app, make_service_token, make_internal_token):
@@ -87,6 +94,9 @@ def test_owner_only_on_opted_in_routes(app, make_service_token, make_internal_to
     for token, expected in [
         (make_internal_token("music-room", uid=UID), [403, 403, 403]),
         (make_service_token(S2S.scope), [200, 200, 200]),
+        (make_service_token(AI.scope, actor=UID), [403, 403, 403]),
+        (make_service_token(S2S.scope + ":me"), [401, 401, 401]),
+        (make_internal_token("music-room", scope="clubs/s2s", act_sub="all"), [401, 401, 401]),
         (make_service_token(S2S.scope, actor=UID), [403, 200, 403]),
     ]:
         assert [
@@ -144,3 +154,22 @@ def test_verification_outage_is_not_an_invalid_token(app, monkeypatch):
     monkeypatch.setattr(app.state.inh_accounts, "verify", unavailable)
     response = TestClient(app).get("/profile", headers={"Authorization": "Bearer token"})
     assert response.status_code == 503
+
+
+def test_equivalent_dependencies_verify_once(app, make_internal_token, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src.auth import UserDep
+
+    sdk = app.state.inh_accounts
+    verify = AsyncMock(wraps=sdk.verify)
+    monkeypatch.setattr(sdk, "verify", verify)
+
+    @app.get("/twice")
+    def twice(first: UserDep, second: Annotated[Auth, Depends(Accept(UserJWT()))]):
+        return first.user.uid == second.user.uid
+
+    token = make_internal_token("music-room", uid=UID)
+    response = TestClient(app).get("/twice", headers={"Authorization": f"Bearer {token}"})
+    assert response.json() is True
+    verify.assert_awaited_once_with(token)

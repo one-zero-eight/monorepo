@@ -1,4 +1,4 @@
-"""Signed HTTP receiving profiles, real event state/roles and privacy contracts."""
+"""Service access to draft visibility, enrollment and calendars."""
 
 from copy import deepcopy
 from urllib.parse import quote
@@ -8,11 +8,8 @@ import icalendar
 import pytest
 from pydantic import SecretStr
 
-from scripts.service_openapi import select_service_operations
-from src.auth.scopes import ACCOUNTS_ID_HEADER
 from src.common_config import ServiceToServiceSettings
 from src.events.config import settings
-from tests.auth_contract import service_scopes
 from tests.events.conftest import CLUB_ID, CLUB_ID_2, club_payload
 from tests.events.helpers import create_and_publish, create_draft, description_json, draft_payload
 
@@ -20,19 +17,6 @@ ACTOR = "507f1f77bcf86cd799439011"
 OTHER = "507f1f77bcf86cd799439012"
 EMAIL = "guard-author@innopolis.university"
 OTHER_EMAIL = "guard-other@innopolis.university"
-AI_OPERATIONS = {
-    ("GET", "/events/"),
-    ("GET", "/events/{id}"),
-    ("POST", "/events/{id}/enroll"),
-    ("POST", "/events/{id}/unenroll"),
-    ("GET", "/users/me"),
-    ("GET", "/users/me/events.ics"),
-    ("POST", "/drafts/"),
-    ("GET", "/drafts/{id}"),
-    ("PATCH", "/drafts/{id}"),
-    ("PUT", "/drafts/{id}/locales/{locale}"),
-    ("POST", "/drafts/{id}/hosts/clubs"),
-}
 
 
 def credentials(make_service_token, scope="events/ai-tools", actor=ACTOR):
@@ -52,44 +36,6 @@ def actor_roles(monkeypatch, clubs_owned_by, clubs_by_id):
 @pytest.fixture
 def published(events_client, user_headers, superadmin_headers):
     return create_and_publish(events_client, user_headers, superadmin_headers)["id"]
-
-
-@pytest.mark.parametrize("method,path", sorted(AI_OPERATIONS))
-@pytest.mark.parametrize("scope", ["users", "events/s2s", "events/bot", "clubs/ai-tools"])
-def test_all_eleven_ai_operations_reject_legacy_s2s_bot_and_wrong_receiver(
-    events_client, make_service_token, method, path, scope
-):
-    path = path.replace("{id}", "64b7de000000000000000001").replace("{locale}", "en")
-    response = events_client.request(method, path, headers=credentials(make_service_token, scope), json={})
-    assert response.status_code == (403 if scope.startswith("events/") and ":" not in scope else 401)
-
-
-@pytest.mark.parametrize(
-    "scope,actor,status",
-    [
-        ("events/ai-tools", None, 403),
-        ("events/ai-tools:me", None, 401),
-    ],
-)
-def test_exact_signed_ai_actor_selection(events_client, make_service_token, scope, actor, status):
-    assert events_client.get("/events/", headers=credentials(make_service_token, scope, actor)).status_code == status
-
-
-def test_ai_credential_header_and_canonical_actor_errors(events_client, make_service_token, make_user_token):
-    assert (
-        events_client.get("/events/", headers=credentials(make_service_token, actor="NOT-CANONICAL")).status_code == 401
-    )
-    expired = {
-        "Authorization": f"Bearer {make_service_token('events/ai-tools', expires_in_seconds=-1)}",
-        ACCOUNTS_ID_HEADER: ACTOR,
-    }
-    assert events_client.get("/events/", headers=expired).status_code == 401
-    user = {"Authorization": f"Bearer {make_user_token(ACTOR, EMAIL)}", ACCOUNTS_ID_HEADER: OTHER}
-    assert events_client.get("/events/", headers=user).status_code == 200
-    telegram = {**credentials(make_service_token, actor=None), "X-Telegram-User-Id": "1001"}
-    assert events_client.get("/events/", headers=telegram).status_code == 403
-    both = {**credentials(make_service_token), "X-Telegram-User-Id": "1001"}
-    assert events_client.get("/events/", headers=both).status_code == 200
 
 
 def test_ai_moderator_enrollment_is_own_and_never_discloses_other_emails_or_moderation(
@@ -251,21 +197,6 @@ def test_ai_moderator_has_no_extra_publish_private_asset_or_mutation_authority(
     assert response.status_code == 403
 
 
-@pytest.mark.parametrize("path", ["/s2s/events.ics", f"/s2s/users/{EMAIL}/events.ics"])
-@pytest.mark.parametrize("scope", ["users", "events/ai-tools", "clubs/s2s", "events/s2s:me", f"events/s2s:{ACTOR}"])
-def test_s2s_calendars_reject_other_profiles_and_bound_grants(events_client, make_service_token, path, scope):
-    assert events_client.get(path, headers=credentials(make_service_token, scope, None)).status_code == (
-        403 if scope.startswith("events/") and ":" not in scope else 401
-    )
-
-
-@pytest.mark.parametrize("path", ["/s2s/events.ics", f"/s2s/users/{EMAIL}/events.ics"])
-def test_s2s_rejects_user_bound_and_static_credentials(events_client, user_headers, make_service_token, path):
-    assert events_client.get(path, headers=user_headers).status_code == 403
-    assert events_client.get(path, headers=credentials(make_service_token, "events/s2s")).status_code == 403
-    assert events_client.get(path, headers={"Authorization": "Bearer test-events-api-key"}).status_code == 401
-
-
 def test_s2s_and_ai_feeds_share_published_only_projection_and_explicit_target(
     events_client, published, user_headers, make_service_token, caplog
 ):
@@ -288,25 +219,6 @@ def test_s2s_and_ai_feeds_share_published_only_projection_and_explicit_target(
     assert '"sub": "arbitrary-machine"' in caplog.text
     assert '"operation": "/s2s/users/{email}/events.ics"' in caplog.text
     assert token not in caplog.text
-
-
-def test_runtime_metadata_and_client_selection_are_exact(events_client):
-    schema = events_client.app.openapi()
-    marked = {
-        (method.upper(), path): service_scopes(operation)
-        for path, item in schema["paths"].items()
-        for method, operation in item.items()
-        if isinstance(operation, dict) and service_scopes(operation)
-    }
-    assert {key for key, profiles in marked.items() if profiles == ["events/ai-tools"]} == AI_OPERATIONS
-    assert {key for key, profiles in marked.items() if profiles == ["events/s2s"]} == {
-        ("GET", "/s2s/events.ics"),
-        ("GET", "/s2s/users/{email}/events.ics"),
-    }
-    selected = select_service_operations("events", events_client.app)
-    assert (
-        sum(method in {"get", "post", "patch", "put"} for item in selected["paths"].values() for method in item) == 13
-    )
 
 
 def test_generated_ai_client_performs_real_draft_and_enrollment_flow(

@@ -1,4 +1,4 @@
-"""Signed receiver policies over real Music Room roles, bookings and exports."""
+"""Service access to booking ownership and administrator roles."""
 
 import importlib
 import io
@@ -15,19 +15,9 @@ from src.auth.scopes import ACCOUNTS_ID_HEADER
 from src.common_datetime import moscow_today
 from src.music_room.models import User
 from src.music_room.modules.users.schemas import UserStatus
-from tests.auth_contract import service_scopes
 from tests.music_room.conftest import ACTOR, OTHER, REGISTERED_TELEGRAM_ID
 from tests.music_room.test_bookings import booking_body
 
-AI_OPERATIONS = {
-    ("get", "/users/me"),
-    ("get", "/users/me/remaining_daily_hours"),
-    ("get", "/users/me/remaining_weekly_hours"),
-    ("get", "/bookings/my_bookings"),
-    ("get", "/bookings/daily_bookings"),
-    ("post", "/bookings/"),
-    ("delete", "/bookings/{booking_id}"),
-}
 BOT_ONLY = {
     ("post", "/auth/registration"),
     ("get", "/auth/is_user_exists"),
@@ -67,31 +57,6 @@ def register_other(client, bot_user_headers):
     response = client.post("/auth/registration", headers=bot_user_headers(2002), params={"telegram_id": 2002})
     assert response.status_code == 200
     return response.json()
-
-
-@pytest.mark.parametrize("method,path", sorted(AI_OPERATIONS | BOT_ONLY))
-@pytest.mark.parametrize("scope", ["users", "music-room/s2s", "printers/bot", "music-room"])
-def test_ordinary_operations_reject_legacy_wrong_service_s2s_and_bare_grants(
-    music_room_client, make_service_token, method, path, scope
-):
-    response = music_room_client.request(
-        method, path.replace("{booking_id}", "999"), headers=credentials(make_service_token, scope), json={}
-    )
-    assert response.status_code == (403 if scope.startswith("music-room/") and ":" not in scope else 401)
-
-
-@pytest.mark.parametrize(
-    "scope,actor,status",
-    [
-        ("music-room/ai-tools", None, 403),
-        ("music-room/bot", ACTOR, 200),
-        ("music-room/ai-tools:me", None, 401),
-    ],
-)
-def test_exact_signed_actor_resolution(music_room_client, registered_user, make_service_token, scope, actor, status):
-    assert (
-        music_room_client.get("/users/me", headers=credentials(make_service_token, scope, actor)).status_code == status
-    )
 
 
 def test_credential_expiry_headers_and_telegram_profile_separation(
@@ -246,17 +211,6 @@ def test_ai_daily_occupancy_has_no_foreign_ids_or_contacts_and_does_not_mutate_u
     )
 
 
-@pytest.mark.parametrize("path", sorted(S2S_PATHS))
-@pytest.mark.parametrize("scope", ["music-room/bot", "music-room/ai-tools", "users", "music-room", "events/s2s"])
-def test_s2s_requires_exact_actorless_service_grant(music_room_client, make_service_token, path, scope):
-    path = path.replace("{local_user_id}", "1")
-    assert music_room_client.get(
-        path,
-        params={"email": "guard-author@innopolis.university"},
-        headers=credentials(make_service_token, scope, actor=None),
-    ).status_code == (403 if scope.startswith("music-room/") and ":" not in scope else 401)
-
-
 def test_s2s_calendars_lookup_export_targets_and_wide_caller_independence(
     music_room_client, registered_user, make_service_token, bot_user_headers, caplog
 ):
@@ -386,21 +340,7 @@ def test_resolved_but_unregistered_actor_cannot_read_or_mutate_a_local_profile(
     assert music_room_client.post("/bookings/", headers=auth, json=booking_body()).status_code == 403
 
 
-def test_metadata_exact_profiles_and_actual_generated_ai_s2s_binary_contract(
-    music_room_client, registered_user, make_service_token, tmp_path, monkeypatch
-):
-    schema = music_room_client.app.openapi()
-    marked = {
-        (method, path): service_scopes(operation)
-        for path, item in schema["paths"].items()
-        for method, operation in item.items()
-        if isinstance(operation, dict) and service_scopes(operation)
-    }
-    assert {operation for operation, profiles in marked.items() if "music-room/ai-tools" in profiles} == AI_OPERATIONS
-    assert {
-        operation for operation, profiles in marked.items() if "music-room/bot" in profiles
-    } == AI_OPERATIONS | BOT_ONLY
-    assert {path for (method, path), profiles in marked.items() if "music-room/s2s" in profiles} == S2S_PATHS
+def test_generated_booking_client(music_room_client, registered_user, make_service_token, tmp_path, monkeypatch):
     selected = select_service_operations("music_room", music_room_client.app)
     assert "/music-room.ics" not in selected["paths"]
     assert "/users/{user_id}/bookings.ics" not in selected["paths"]

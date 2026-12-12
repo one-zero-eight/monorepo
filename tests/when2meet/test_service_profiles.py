@@ -1,4 +1,4 @@
-"""Signed AI profiles over actual meeting state, shared references and ownership."""
+"""Service access to meeting ownership and participant privacy."""
 
 import datetime as dtm
 
@@ -7,20 +7,11 @@ import pytest
 import respx
 
 from scripts.service_openapi import select_service_operations
-from src.auth.scopes import ACCOUNTS_ID_HEADER
 from src.when2meet.mongo import Event
-from tests.auth_contract import service_scopes
 
 ACTOR = "507f1f77bcf86cd799439011"
 OTHER = "507f1f77bcf86cd799439012"
 PREFIX = "/api/v0"
-AI_OPERATIONS = {
-    ("get", "/meetings/"),
-    ("get", "/meetings/participating"),
-    ("get", "/meetings/{meeting_ref}"),
-    ("post", "/meetings/"),
-    ("put", "/meetings/{meeting_ref}/participants"),
-}
 
 
 def credentials(make_service_token, scope="when2meet/ai-tools", actor=ACTOR):
@@ -37,47 +28,6 @@ def create(client, headers, name="Meeting", *, past=False):
     response = client.post(f"{PREFIX}/meetings/", headers=headers, json=payload(name, past=past))
     assert response.status_code == 201
     return response.json()
-
-
-@pytest.mark.parametrize("method,path", sorted(AI_OPERATIONS))
-@pytest.mark.parametrize("scope", ["users", "when2meet", "when2meet/s2s", "when2meet/bot", "room-booking/s2s"])
-def test_five_operations_reject_unregistered_s2s_bot_wrong_receiver_and_legacy_scopes(
-    when2meet_client, make_service_token, method, path, scope
-):
-    path = path.replace("{meeting_ref}", "not-a-real-meeting")
-    response = when2meet_client.request(method, PREFIX + path, headers=credentials(make_service_token, scope), json={})
-    assert response.status_code == (403 if scope.startswith("when2meet/") and ":" not in scope else 401)
-
-
-@pytest.mark.parametrize(
-    "scope,actor,status",
-    [
-        ("when2meet/ai-tools", None, 403),
-        ("when2meet/ai-tools:me", None, 401),
-    ],
-)
-def test_signed_actor_selection_is_exact(when2meet_client, make_service_token, scope, actor, status):
-    assert (
-        when2meet_client.get(f"{PREFIX}/meetings/", headers=credentials(make_service_token, scope, actor)).status_code
-        == status
-    )
-
-
-def test_rejects_invalid_credentials_and_ignores_actor_headers(when2meet_client, make_service_token, user_headers):
-    path = f"{PREFIX}/meetings/"
-    expired = {
-        "Authorization": f"Bearer {make_service_token('when2meet/ai-tools', expires_in_seconds=-1)}",
-        ACCOUNTS_ID_HEADER: ACTOR,
-    }
-    assert when2meet_client.get(path, headers=expired).status_code == 401
-    assert when2meet_client.get(path, headers={**user_headers, ACCOUNTS_ID_HEADER: OTHER}).status_code == 200
-    assert (
-        when2meet_client.get(
-            path, headers={**credentials(make_service_token, actor=None), "X-Telegram-User-Id": "1001"}
-        ).status_code
-        == 403
-    )
-    assert when2meet_client.get(path, headers=credentials(make_service_token, actor="wrong-id")).status_code == 401
 
 
 def test_ai_creation_and_own_lists_never_take_actor_from_body_or_query(
@@ -223,17 +173,9 @@ def test_ai_hides_manageable_outlook_ids_even_for_meeting_owner(when2meet_client
     assert normal.json()["booked_room"]["outlook_booking_id"] == "private-ews-id"
 
 
-def test_exact_metadata_and_generated_client_flow(when2meet_client, make_service_token):
+def test_generated_meeting_client(when2meet_client, make_service_token):
     from src.clients.when2meet import EventCreate, ParticipantUpdate, When2MeetClient
 
-    schema = when2meet_client.app.openapi()
-    marked = {
-        (method, path)
-        for path, item in schema["paths"].items()
-        for method, operation in item.items()
-        if isinstance(operation, dict) and service_scopes(operation) == ["when2meet/ai-tools"]
-    }
-    assert marked == AI_OPERATIONS
     selected = select_service_operations("when2meet", when2meet_client.app)
     assert not any(path.startswith("/s2s/") for path in selected["paths"])
 

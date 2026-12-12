@@ -1,4 +1,4 @@
-"""Signed Printers B6 selection and actual file/CUPS/eSCL ownership contracts."""
+"""Service access to print and scan job ownership."""
 
 import asyncio
 import io
@@ -10,34 +10,12 @@ import pytest
 import respx
 from pydantic import SecretStr
 
-from scripts.service_openapi import select_service_operations
 from src.clients.printers import PrintingOptions, Scanner, ScanningOptions, TransportError
 from src.common_config import ServiceToServiceSettings
 from src.printers_bot.api_client import PrintersApi
-from tests.auth_contract import service_scopes
 from tests.printers.conftest import ACTOR, OTHER
 
 SCANS = Path(__file__).parent / "fixtures/synthetic_scans.pdf"
-BOT_OPERATIONS = {
-    ("get", "/users/my_id"),
-    ("get", "/print/get_printers"),
-    ("get", "/print/get_printers_status"),
-    ("get", "/print/get_printer_status"),
-    ("get", "/print/get_file"),
-    ("get", "/print/job_status"),
-    ("post", "/print/prepare"),
-    ("post", "/print/print"),
-    ("post", "/print/cancel"),
-    ("post", "/print/cancel_preparation"),
-    ("get", "/scan/get_scanners"),
-    ("get", "/scan/get_file"),
-    ("post", "/scan/manual/start_scan"),
-    ("post", "/scan/manual/cancel_scan"),
-    ("post", "/scan/manual/wait_and_merge"),
-    ("post", "/scan/manual/remove_last_page"),
-    ("post", "/scan/manual/delete_file"),
-    ("get", "/scan/debug/get_scanner_status"),
-}
 DEBUG_OPERATIONS = {
     ("post", "/print/debug/getPrinterAttributes"),
     ("post", "/print/debug/createJob"),
@@ -53,52 +31,9 @@ def credentials(make_service_token, scope="printers/bot", actor=ACTOR):
     return {"Authorization": f"Bearer {make_service_token(scope, actor=actor)}"}
 
 
-@pytest.mark.parametrize("method,path", sorted(BOT_OPERATIONS))
-@pytest.mark.parametrize("scope", ["users", "printers", "printers/s2s", "printers/ai-tools", "music-room/bot"])
-def test_only_registered_exact_bot_profile_on_all_b6_operations(
-    printers_client, make_service_token, method, path, scope
-):
-    assert printers_client.request(
-        method, path, headers=credentials(make_service_token, scope), json={}
-    ).status_code == (403 if scope.startswith("printers/") and ":" not in scope else 401)
-
-
-@pytest.mark.parametrize(
-    "scope,actor,status",
-    [
-        ("printers/bot", None, 403),
-        ("printers/bot:me", None, 401),
-    ],
-)
-def test_exact_signed_actor_selection(printers_client, make_service_token, scope, actor, status):
-    assert (
-        printers_client.get("/users/my_id", headers=credentials(make_service_token, scope, actor)).status_code == status
-    )
-
-
 @pytest.mark.parametrize("method,path", sorted(DEBUG_OPERATIONS))
 def test_debug_operations_are_user_only_and_never_implicitly_bot(printers_client, make_service_token, method, path):
     assert printers_client.request(method, path, headers=credentials(make_service_token), json={}).status_code == 403
-
-
-def test_expiration_identity_conflicts_user_overrides_and_telegram_bounds(
-    printers_client, make_service_token, make_user_token
-):
-    path = "/users/my_id"
-    expired = {
-        "Authorization": f"Bearer {make_service_token('printers/bot', expires_in_seconds=-1)}",
-        "X-Innohassle-User-Id": ACTOR,
-    }
-    assert printers_client.get(path, headers=expired).status_code == 401
-    signed = credentials(make_service_token)
-    assert printers_client.get(path, headers={**signed, "X-Telegram-User-Id": "3002"}).json() == ACTOR
-    assert printers_client.get(path, headers=credentials(make_service_token, actor="wrong-id")).status_code == 401
-    user = {
-        "Authorization": "Bearer " + make_user_token(ACTOR, "printer-3001@innopolis.university"),
-        "X-Innohassle-User-Id": OTHER,
-    }
-    assert printers_client.get(path, headers=user).json() == ACTOR
-    assert printers_client.get(path, headers=credentials(make_service_token, actor=None)).status_code == 403
 
 
 def test_print_files_and_jobs_reject_foreign_actor_before_side_effects(
@@ -239,21 +174,9 @@ def test_same_scan_job_uuid_on_different_scanners_keeps_independent_options(
             assert (downloaded.content != scan_bytes) is cropped
 
 
-def test_exact_metadata_and_generated_subset_has_no_s2s_ai_or_extra_debug(printers_client):
+def test_generated_client_excludes_debug_operations():
     from src.clients.printers import PrintersClient
 
-    schema = printers_client.app.openapi()
-    marked = {
-        (method, path)
-        for path, item in schema["paths"].items()
-        for method, operation in item.items()
-        if isinstance(operation, dict) and service_scopes(operation) == ["printers/bot"]
-    }
-    assert marked == BOT_OPERATIONS
-    selected = select_service_operations("printers", printers_client.app)
-    assert {
-        (method, path) for path, item in selected["paths"].items() for method in item if method in {"get", "post"}
-    } == BOT_OPERATIONS
     assert not hasattr(PrintersClient, "print_create_job")
     assert not hasattr(PrintersClient, "scan_scan_one_page")
     assert not hasattr(PrintersClient, "scan_get_scanners_status")

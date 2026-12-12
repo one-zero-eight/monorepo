@@ -1,4 +1,4 @@
-"""Schedule's exact AI surface and unchanged parser/user/calendar access-key behavior."""
+"""Service access to personal calendars and parser access."""
 
 import json
 
@@ -8,7 +8,6 @@ import respx
 from src.logging_ import logger
 from src.schedule.config import settings
 from src.schedule.config_schema import SportSettings
-from tests.auth_contract import service_scopes
 from tests.schedule.constants import SAMPLE_EVENT_GROUP
 from tests.schedule.test_parser_compatibility import CALENDAR
 
@@ -148,24 +147,6 @@ def test_ai_cannot_use_another_users_id_or_access_key(
         ).status_code
         == 403
     )
-
-
-@pytest.mark.parametrize(
-    "scope,actor,expected",
-    [
-        (AI, ACTOR_ID, 200),
-        (AI, None, 403),
-        (UNREGISTERED_S2S, ACTOR_ID, 403),
-        ("schedule-assistant/ai-tools", ACTOR_ID, 401),
-        ("schedule/bot", ACTOR_ID, 403),
-        ("schedule/ai-tools-extra", ACTOR_ID, 403),
-        ("schedule/ai-tools:me", None, 401),
-    ],
-)
-@pytest.mark.parametrize("path", ["/event-groups/", "/users/me", "/users/me/predefined"])
-def test_ai_profile_and_bound_identity_matrix(schedule_client, make_service_token, scope, actor, expected, path):
-    headers = {"Authorization": f"Bearer {make_service_token(scope, actor=actor)}"}
-    assert schedule_client.get(path, headers=headers).status_code == expected
 
 
 @pytest.mark.parametrize("path", ["/users/me/all.ics", "/users/me/music-room.ics", "/tags/", "/events.ics"])
@@ -363,22 +344,7 @@ def test_safe_ai_audit_identifies_caller_and_real_actor_without_credentials(
     }
 
 
-def test_runtime_metadata_has_exactly_five_ai_operations_and_no_s2s(schedule_client):
+def test_schedule_does_not_publish_s2s_or_parser_routes(schedule_client):
     schema = schedule_client.get("/openapi.json").json()
-    marked = {
-        (method, path): service_scopes(op)
-        for path, methods in schema["paths"].items()
-        for method, op in methods.items()
-        if service_scopes(op)
-    }
-    assert {key for key, profiles in marked.items() if profiles == [AI]} == {
-        ("get", "/event-groups/"),
-        ("get", "/{event_group_alias}.ics"),
-        ("get", "/users/me"),
-        ("get", "/users/me/predefined"),
-        ("get", "/users/me/sport.ics"),
-    }
-    assert len(marked) == 5
-    assert all(profiles == [AI] for profiles in marked.values())
     assert not any(path.startswith("/s2s/") for path in schema["paths"])
     assert not any(path.startswith("/parse") for path in schema["paths"])

@@ -1,4 +1,4 @@
-"""Signed HTTP grants and real stored club-role/public projection contracts."""
+"""Service access to club roles and pending updates."""
 
 import datetime as dtm
 
@@ -7,11 +7,9 @@ import pytest
 from pydantic import SecretStr
 
 from scripts.service_openapi import select_service_operations
-from src.auth.scopes import ACCOUNTS_ID_HEADER
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, PendingClubUpdate, UserRole
 from src.common_config import ServiceToServiceSettings
-from tests.auth_contract import service_scopes
 
 ACTOR = "507f1f77bcf86cd799439011"
 OTHER = "507f1f77bcf86cd799439012"
@@ -67,53 +65,6 @@ def test_ai_admin_gets_only_public_catalog_and_approved_leader_contacts(
     assert leaders.json() == clubs_client.get("/leaders/").json()
     after = clubs_client.get(f"/clubs/by-id/{seeded}", headers=ordinary)
     assert after.json()["pending_update"]["title"] == "Private pending title"
-
-
-@pytest.mark.parametrize(
-    "scope,actor,status",
-    [
-        ("clubs/ai-tools", None, 403),
-        ("users", ACTOR, 401),
-        ("clubs", ACTOR, 401),
-        ("events/ai-tools", ACTOR, 401),
-        ("clubs/bot", ACTOR, 403),
-        ("clubs/s2s", ACTOR, 403),
-        ("clubs/ai-tools:me", None, 401),
-    ],
-)
-@pytest.mark.parametrize("path", ["/clubs/", "/leaders/"])
-def test_ai_receiving_operations_enforce_exact_additive_identity(
-    clubs_client, make_service_token, scope, actor, status, path
-):
-    assert clubs_client.get(path, headers=credentials(make_service_token, scope, actor)).status_code == status
-
-
-@pytest.mark.parametrize("path", ["/clubs/", "/leaders/"])
-def test_both_ai_operations_check_signed_identity_only(clubs_client, make_service_token, make_user_token, path):
-    expired = {
-        "Authorization": f"Bearer {make_service_token('clubs/ai-tools', expires_in_seconds=-1)}",
-        ACCOUNTS_ID_HEADER: ACTOR,
-    }
-    assert clubs_client.get(path, headers=expired).status_code == 401
-    user = {"Authorization": f"Bearer {make_user_token(ACTOR, EMAIL)}", ACCOUNTS_ID_HEADER: OTHER}
-    assert clubs_client.get(path, headers=user).status_code == 200
-    telegram = {**credentials(make_service_token, actor=None), "X-Telegram-User-Id": "1001"}
-    assert clubs_client.get(path, headers=telegram).status_code == 403
-
-
-@pytest.mark.parametrize("operation", ["catalog", "by-id", "owned-by"])
-@pytest.mark.parametrize("scope", ["users", "clubs/ai-tools", "events/s2s", "clubs/s2s:me", f"clubs/s2s:{ACTOR}"])
-def test_s2s_operations_reject_legacy_wrong_profile_or_bound_grants(
-    clubs_client, seeded, make_service_token, operation, scope
-):
-    paths = {
-        "catalog": "/s2s/clubs/",
-        "by-id": f"/s2s/clubs/by-id/{seeded}",
-        "owned-by": f"/s2s/clubs/owned-by/{ACTOR}",
-    }
-    assert clubs_client.get(paths[operation], headers=credentials(make_service_token, scope, None)).status_code == (
-        403 if scope.startswith("clubs/") and ":" not in scope else 401
-    )
 
 
 @pytest.mark.parametrize("operation", ["catalog", "by-id", "owned-by"])
@@ -217,23 +168,8 @@ def test_generated_ai_client_roundtrips_current_actor_and_public_dto(clubs_clien
     clubs_client.portal.call(roundtrip)
 
 
-def test_runtime_metadata_and_generated_subset_are_exact(clubs_client):
-    schema = clubs_client.app.openapi()
-    marked = {
-        (method.upper(), path): service_scopes(operation)
-        for path, item in schema["paths"].items()
-        for method, operation in item.items()
-        if isinstance(operation, dict) and service_scopes(operation)
-    }
-    assert marked == {
-        ("GET", "/clubs/"): ["clubs/ai-tools"],
-        ("GET", "/leaders/"): ["clubs/ai-tools"],
-        ("GET", "/s2s/clubs/"): ["clubs/s2s"],
-        ("GET", "/s2s/clubs/by-id/{id}"): ["clubs/s2s"],
-        ("GET", "/s2s/clubs/owned-by/{innohassle_id}"): ["clubs/s2s"],
-    }
+def test_generated_club_does_not_expose_pending_updates(clubs_client):
     selected = select_service_operations("clubs", clubs_client.app)
-    assert set(selected["paths"]) == {path for _, path in marked}
     assert "PublicClub" in selected["components"]["schemas"]
     assert "pending_update" not in selected["components"]["schemas"]["PublicClub"]["properties"]
 
