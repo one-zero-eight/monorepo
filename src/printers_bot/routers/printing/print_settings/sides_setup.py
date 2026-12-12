@@ -61,7 +61,7 @@ async def apply_settings_sides(
     data = await state.update_data(sides=callback_data.sides)
     await discard_job_settings_message(data, callback_message(callback), state, bot)
     assert "confirmation_message_id" in data
-    printer_status = await api_client.get_printer_status(callback_message(callback).chat.id, data.get("printer"))
+    printer_status = await api_client.get_printer_status(state.key.user_id, data.get("printer"))
     caption, markup = format_configure_message(data, printer_status)
     await state.set_state(PrintWork.settings_menu)
     await bot.edit_message_caption(

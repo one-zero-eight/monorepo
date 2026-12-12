@@ -53,13 +53,13 @@ async def command_scan_handler(message: Message, state: PrinterFSMContext, bot: 
     data = await state.update_data(quality="300", scan_sides="false", crop="false")
     if "mode" not in data:
         data = await state.update_data(mode=None)
-    scanner = await api_client.get_scanner(message.chat.id, data.get("scanner"))
+    scanner = await api_client.get_scanner(state.key.user_id, data.get("scanner"))
     if scanner:
         data = await state.update_data(scanner=scanner.name)
     else:
         data.pop("scanner", None)
 
-    scanner_status = await api_client.get_scanner_status(message.chat.id, data.get("scanner"))
+    scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
     text, markup = format_configure_message(data, scanner_status)
     msg = await message.answer(text, reply_markup=markup if all((data.get("scanner"), data.get("mode"))) else None)
     data = await state.update_data(confirmation_message_id=msg.message_id)
@@ -105,7 +105,7 @@ async def continue_scan_handler(
     edited = await edit_message_text_anyway(message, text)
     assert isinstance(edited, Message)
     message = edited
-    scanner_status = await api_client.get_scanner_status(message.chat.id, data.get("scanner"))
+    scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
     assert scanner_status is not None
     scanning_options = ScanningOptions(
         sides="false" if data["mode"] == "manual" else data.get("scan_sides", "false"),
@@ -116,7 +116,7 @@ async def continue_scan_handler(
 
     # start scanning
     try:
-        scan_job_id = await api_client.start_manual_scan(message.chat.id, scanner_status.scanner, scanning_options)
+        scan_job_id = await api_client.start_manual_scan(state.key.user_id, scanner_status.scanner, scanning_options)
         data = await state.update_data(scan_job_id=scan_job_id)
     except ApiError as e:
         if e.status_code == 503:
@@ -133,7 +133,7 @@ async def continue_scan_handler(
 
     scanning_result = asyncio.create_task(
         api_client.wait_and_merge_manual_scan(
-            message.chat.id, scanner_status.scanner, scan_job_id, data.get("scan_server_name")
+            state.key.user_id, scanner_status.scanner, scan_job_id, data.get("scan_server_name")
         )
     )
 
@@ -152,12 +152,12 @@ async def continue_scan_handler(
             await ensure_same_structural_message(message, "confirmation_message_id", state)
         except TelegramBadRequest:
             await scanning_result
-            await api_client.cancel_manual_scan(message.chat.id, scanner_status.scanner, data["scan_job_id"])
+            await api_client.cancel_manual_scan(state.key.user_id, scanner_status.scanner, data["scan_job_id"])
             return
         # Return if the job was canceled
         if (await state.get_state()) == default_state:
             await scanning_result
-            await api_client.cancel_manual_scan(message.chat.id, scanner_status.scanner, data["scan_job_id"])
+            await api_client.cancel_manual_scan(state.key.user_id, scanner_status.scanner, data["scan_job_id"])
             return
 
         text = format_scanning_message(data, scanner_status, "scanning", iteration)
@@ -183,14 +183,14 @@ async def continue_scan_handler(
         await edit_message_text_anyway(message, text, markup)
         return
 
-    await api_client.cancel_manual_scan(message.chat.id, scanner_status.scanner, data["scan_job_id"])
+    await api_client.cancel_manual_scan(state.key.user_id, scanner_status.scanner, data["scan_job_id"])
     data = await state.update_data(
         scan_server_name=scanning_result.filename,
         scan_result_pages_count=scanning_result.page_count,
     )
 
     # update the confirmation message
-    file = await api_client.get_scanned_file(message.chat.id, scanning_result.filename)
+    file = await api_client.get_scanned_file(state.key.user_id, scanning_result.filename)
     display_filename = data.get("scan_name") or "scan.pdf"
     input_file = BufferedInputFile(file, filename=display_filename)
     text, markup = format_scanning_paused_message(data, scanner_status)
@@ -205,7 +205,7 @@ async def send_new_started_scan_confirmation_message_handler(
     callback: CallbackQuery, state: PrinterFSMContext, bot: Bot
 ):
     data = await state.update_data(scan_server_name=None, scan_result_pages_count=None, scan_name=None)
-    scanner_status = await api_client.get_scanner_status(callback_message(callback).chat.id, data.get("scanner"))
+    scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
     caption, markup = format_scanning_paused_message(data, scanner_status, is_finished=True)
     await edit_message_text_anyway(accessible_message(callback), caption, markup)
     text = format_scanning_message(data, scanner_status, "starting")
@@ -230,7 +230,7 @@ async def scanning_paused_remove_last_handler(
     if not prev_filename:
         await callback_message(callback).answer("No scanned files found")
         return
-    scanning_result = await api_client.remove_last_page_manual_scan(callback_message(callback).chat.id, prev_filename)
+    scanning_result = await api_client.remove_last_page_manual_scan(state.key.user_id, prev_filename)
     data = await state.update_data(
         scan_server_name=scanning_result.filename,
         scan_result_pages_count=scanning_result.page_count,
@@ -238,10 +238,10 @@ async def scanning_paused_remove_last_handler(
     assert "confirmation_message_id" in data
 
     # Send file
-    file = await api_client.get_scanned_file(callback_message(callback).chat.id, scanning_result.filename)
+    file = await api_client.get_scanned_file(state.key.user_id, scanning_result.filename)
     display_filename = data.get("scan_name") or "scan.pdf"
     input_file = BufferedInputFile(file, filename=display_filename)
-    scanner_status = await api_client.get_scanner_status(callback_message(callback).chat.id, data.get("scanner"))
+    scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
     text, markup = format_scanning_paused_message(data, scanner_status)
     await make_expiring(accessible_message(callback))
     await accessible_message(callback).edit_media(
@@ -259,9 +259,9 @@ async def scanning_paused_finish_handler(callback: CallbackQuery, state: Printer
     assert "confirmation_message_id" in data
     if "scan_server_name" in data:
         assert data["scan_server_name"] is not None
-        await api_client.delete_scanned_file(callback_message(callback).chat.id, data["scan_server_name"])
+        await api_client.delete_scanned_file(state.key.user_id, data["scan_server_name"])
 
-    scanner_status = await api_client.get_scanner_status(callback_message(callback).chat.id, data.get("scanner"))
+    scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
     caption, markup = format_scanning_paused_message(data, scanner_status, is_finished=True)
     await go_to_default_state(callback, state)
     await edit_message_text_anyway(accessible_message(callback), caption, markup)

@@ -25,7 +25,7 @@ async def start_scanner_setup(callback_or_message: CallbackQuery | Message, stat
     message = (
         callback_message(callback_or_message) if isinstance(callback_or_message, CallbackQuery) else callback_or_message
     )
-    scanners = await api_client.get_scanners_list(message.chat.id)
+    scanners = await api_client.get_scanners_list(state.key.user_id)
     msg = await message.answer(f"🖨📠 Choose {html.bold('the scanner')}", reply_markup=scanners_keyboard(scanners))
     await state.update_data(job_settings_message_id=msg.message_id)
 
@@ -36,7 +36,7 @@ async def update_scanner_statuses(job_settings_message: Message, scanners: list[
     scanners_or_statuses: dict[str, ScannerStatus | Scanner] = {}
     for elem in scanners:
         scanners_or_statuses[elem.name] = elem
-    tasks = [api_client.get_scanner_status(job_settings_message.chat.id, scanner.name) for scanner in scanners]
+    tasks = [api_client.get_scanner_status(state.key.user_id, scanner.name) for scanner in scanners]
     for task in asyncio.as_completed(tasks):
         await ensure_same_structural_message(job_settings_message, "job_settings_message_id", state)
         status = await task
@@ -78,7 +78,7 @@ async def apply_settings_scanner(
     from src.printers_bot.routers.scanning.scanning_tools import format_configure_message
 
     await callback.answer()
-    scanner = await api_client.get_scanner(callback_message(callback).chat.id, callback_data.name)
+    scanner = await api_client.get_scanner(state.key.user_id, callback_data.name)
     data = await state.get_data()
     await discard_job_settings_message(data, callback_message(callback), state, bot)
     if scanner is None:
@@ -87,7 +87,7 @@ async def apply_settings_scanner(
 
     data = await state.update_data(scanner=scanner.name)
     assert "confirmation_message_id" in data
-    scanner_status = await api_client.get_scanner_status(callback_message(callback).chat.id, data.get("scanner"))
+    scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
     text, markup = format_configure_message(data, scanner_status)
     if data.get("mode") is not None:
         await state.set_state(ScanWork.settings_menu)

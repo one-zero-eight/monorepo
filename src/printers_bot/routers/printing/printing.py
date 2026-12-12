@@ -72,7 +72,7 @@ async def document_handler(message: Message, state: PrinterFSMContext, bot: Bot)
     await ensure_same_structural_message(msg, "confirmation_message_id", state)
     await msg.edit_text("Converting document to PDF...")
     try:
-        result = await api_client.prepare_document(message.chat.id, file_telegram_name, file)
+        result = await api_client.prepare_document(state.key.user_id, file_telegram_name, file)
     except ApiError as e:
         if e.status_code not in (400, 500):
             raise
@@ -96,8 +96,8 @@ async def document_handler(message: Message, state: PrinterFSMContext, bot: Bot)
     data = await state.update_data(
         pages=result.pages, filename=result.filename, copies="1", page_ranges=None, sides="one-sided", number_up="1"
     )
-    printer = await api_client.get_printer(message.chat.id, data.get("printer"))
-    printer_status = await api_client.get_printer_status(message.chat.id, printer.cups_name) if printer else None
+    printer = await api_client.get_printer(state.key.user_id, data.get("printer"))
+    printer_status = await api_client.get_printer_status(state.key.user_id, printer.cups_name) if printer else None
 
     await ensure_same_structural_message(msg, "confirmation_message_id", state)
     caption, markup = format_configure_message(data, printer_status, status_of_document="Uploading...")
@@ -108,7 +108,7 @@ async def document_handler(message: Message, state: PrinterFSMContext, bot: Bot)
         await start_printer_setup(message, state, bot)
 
     # Attach document to the message
-    document = await api_client.get_prepared_document(message.chat.id, data["filename"])
+    document = await api_client.get_prepared_document(state.key.user_id, data["filename"])
     input_file = BufferedInputFile(document, filename=file_telegram_name[: file_telegram_name.rfind(".")] + ".pdf")
     caption, markup = format_configure_message(data, printer_status)
     await ensure_same_structural_message(msg, "confirmation_message_id", state)
@@ -137,7 +137,7 @@ async def cancel_print_configuration_handler(callback: CallbackQuery, state: Pri
     await discard_job_settings_message(data, callback_message(callback), state, bot)
     assert "filename" in data
     try:
-        await api_client.cancel_not_started_job(callback_message(callback).chat.id, data["filename"])
+        await api_client.cancel_not_started_job(state.key.user_id, data["filename"])
     except ApiError as e:
         if e.status_code != 404:
             raise
@@ -168,7 +168,7 @@ async def start_print_handler(callback: CallbackQuery, state: PrinterFSMContext,
     assert "sides" in data
     assert "pages" in data
 
-    printer = await api_client.get_printer(callback_message(callback).chat.id, data["printer"])
+    printer = await api_client.get_printer(state.key.user_id, data["printer"])
 
     if printer is None:
         await callback.answer("Printer not found")
@@ -183,7 +183,7 @@ async def start_print_handler(callback: CallbackQuery, state: PrinterFSMContext,
 
     # Start the print job
     job_id = await api_client.begin_job(
-        callback_message(callback).chat.id,
+        state.key.user_id,
         data["filename"],
         printer.cups_name,
         printing_options,
@@ -227,7 +227,7 @@ async def start_print_handler(callback: CallbackQuery, state: PrinterFSMContext,
 
         # Get job attributes
         try:
-            job_attributes = await api_client.check_job(callback_message(callback).chat.id, job_id)
+            job_attributes = await api_client.check_job(state.key.user_id, job_id)
         except ApiError as e:
             logger.warning(f"Failed to get job attributes for job {job_id}: {e}")
             await asyncio.sleep(1)
@@ -255,8 +255,8 @@ async def start_print_handler(callback: CallbackQuery, state: PrinterFSMContext,
 
     # Handle timeout case
     else:
-        await api_client.cancel_job(callback_message(callback).chat.id, job_id)
-        job_attributes = await api_client.check_job(callback_message(callback).chat.id, job_id)
+        await api_client.cancel_job(state.key.user_id, job_id)
+        job_attributes = await api_client.check_job(state.key.user_id, job_id)
         caption = format_printing_message(data, printer, job_attributes, timed_out=True)
         await shared_messages.go_to_default_state(callback, state)
         await accessible_message(callback).edit_caption(caption=caption)
@@ -270,11 +270,11 @@ async def cancel_print_handler(
 ):
     job_id = callback_data.job_id
     data = await state.get_data()
-    job_attributes = await api_client.check_job(callback_message(callback).chat.id, job_id)
-    await api_client.cancel_job(callback_message(callback).chat.id, job_id)
+    job_attributes = await api_client.check_job(state.key.user_id, job_id)
+    await api_client.cancel_job(state.key.user_id, job_id)
     await shared_messages.go_to_default_state(callback, state)
 
-    printer = await api_client.get_printer(callback_message(callback).chat.id, data.get("printer"))
+    printer = await api_client.get_printer(state.key.user_id, data.get("printer"))
     caption = format_printing_message(data, printer, job_attributes, canceled_manually=True)
     await accessible_message(callback).edit_caption(caption=caption)
 

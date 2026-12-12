@@ -47,7 +47,7 @@ async def gracefully_interrupt_printing_state(
     ):
         await discard_job_settings_message(data, message, state, bot)
         if "confirmation_message_id" in data:
-            printer_status = await api_client.get_printer_status(message.chat.id, data["printer"])
+            printer_status = await api_client.get_printer_status(state.key.user_id, data["printer"])
             text, _ = format_configure_message(data, printer_status)
             await edit_message_text_anyway(
                 data["confirmation_message_id"],
@@ -58,17 +58,17 @@ async def gracefully_interrupt_printing_state(
             )
         if "filename" in data:
             try:
-                await api_client.cancel_not_started_job(message.chat.id, data["filename"])
+                await api_client.cancel_not_started_job(state.key.user_id, data["filename"])
             except ApiError as e:
                 if e.status_code != 404:
                     raise
                 logger.warning(f"Failed to find a file to delete: {e}")
     elif current_state == PrintWork.printing:
         if "job_id" in data:
-            job_attributes = await api_client.check_job(message.chat.id, data["job_id"])
-            await api_client.cancel_job(message.chat.id, data["job_id"])
+            job_attributes = await api_client.check_job(state.key.user_id, data["job_id"])
+            await api_client.cancel_job(state.key.user_id, data["job_id"])
             if "printer" in data and "confirmation_message_id" in data:
-                printer = await api_client.get_printer(message.chat.id, data["printer"])
+                printer = await api_client.get_printer(state.key.user_id, data["printer"])
                 try:
                     caption = format_printing_message(data, printer, job_attributes, canceled_manually=True)
                     await bot.edit_message_caption(

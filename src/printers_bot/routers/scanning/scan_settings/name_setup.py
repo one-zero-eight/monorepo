@@ -62,9 +62,9 @@ async def apply_settings_name(message: Message, state: PrinterFSMContext, bot: B
     assert "scan_server_name" in data
     assert data["scan_server_name"] is not None
 
-    file = await api_client.get_scanned_file(message.chat.id, data["scan_server_name"])
+    file = await api_client.get_scanned_file(state.key.user_id, data["scan_server_name"])
     input_file = BufferedInputFile(file, filename=new_scan_name)
-    scanner_status = await api_client.get_scanner_status(message.chat.id, data.get("scanner"))
+    scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
     text, markup = format_scanning_paused_message(data, scanner_status)
 
     await state.set_state(ScanWork.pause_menu)

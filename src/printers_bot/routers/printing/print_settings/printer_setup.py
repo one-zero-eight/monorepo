@@ -35,7 +35,7 @@ async def start_printer_setup(callback_or_message: CallbackQuery | Message, stat
     message = (
         callback_message(callback_or_message) if isinstance(callback_or_message, CallbackQuery) else callback_or_message
     )
-    printers = await api_client.get_printers_list(message.chat.id)
+    printers = await api_client.get_printers_list(state.key.user_id)
     msg = await message.answer(text, reply_markup=printers_keyboard(printers))
     await state.update_data(job_settings_message_id=msg.message_id)
 
@@ -52,7 +52,7 @@ async def update_printer_statuses(job_settings_message: Message, printers: list[
     printers_or_statuses: dict[str, PrinterStatus | Printer] = {}
     for elem in printers:
         printers_or_statuses[elem.cups_name] = elem
-    tasks = [api_client.get_printer_status(job_settings_message.chat.id, printer.cups_name) for printer in printers]
+    tasks = [api_client.get_printer_status(state.key.user_id, printer.cups_name) for printer in printers]
     for task in asyncio.as_completed(tasks):
         await ensure_same_structural_message(job_settings_message, "job_settings_message_id", state)
         status = await task
@@ -92,7 +92,7 @@ async def apply_settings_printer(
     callback: CallbackQuery, callback_data: PrinterCallback, state: PrinterFSMContext, bot: Bot
 ):
     printer_cups_name = callback_data.cups_name
-    printer = await api_client.get_printer(callback_message(callback).chat.id, printer_cups_name)
+    printer = await api_client.get_printer(state.key.user_id, printer_cups_name)
     data = await state.get_data()
     await discard_job_settings_message(data, callback_message(callback), state, bot)
     if printer is None:  # Wrong callback.data, no such printer exist now
@@ -101,7 +101,7 @@ async def apply_settings_printer(
     data = await state.update_data(printer=printer.cups_name)
     assert "printer" in data
     assert "confirmation_message_id" in data
-    printer_status = await api_client.get_printer_status(callback_message(callback).chat.id, data.get("printer"))
+    printer_status = await api_client.get_printer_status(state.key.user_id, data.get("printer"))
     caption, markup = format_configure_message(data, printer_status)
     await state.set_state(PrintWork.settings_menu)
     await bot.edit_message_caption(

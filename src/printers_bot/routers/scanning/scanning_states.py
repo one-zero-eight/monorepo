@@ -47,7 +47,7 @@ async def gracefully_interrupt_scanning_state(
     ):
         await discard_job_settings_message(data, message, state, bot)
         assert "confirmation_message_id" in data
-        scanner_status = await api_client.get_scanner_status(message.chat.id, data["scanner"])
+        scanner_status = await api_client.get_scanner_status(state.key.user_id, data["scanner"])
         text, _ = format_configure_message(data, scanner_status)
         await edit_message_text_anyway(
             data["confirmation_message_id"],
@@ -58,15 +58,15 @@ async def gracefully_interrupt_scanning_state(
         )
     elif current_state == ScanWork.scanning:
         assert "confirmation_message_id" in data
-        scanner_status = await api_client.get_scanner_status(message.chat.id, data.get("scanner"))
+        scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
         text = format_scanning_message(data, scanner_status, "cancelled")
         await edit_message_text_anyway(data["confirmation_message_id"], text, None, message.chat.id, bot)
     elif current_state == ScanWork.pause_menu:
         assert "confirmation_message_id" in data
-        scanner_status = await api_client.get_scanner_status(message.chat.id, data.get("scanner"))
+        scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
         assert scanner_status is not None
         if scanner_status.scanner and "scan_job_id" in data:
-            await api_client.cancel_manual_scan(message.chat.id, scanner_status.scanner, data["scan_job_id"])
+            await api_client.cancel_manual_scan(state.key.user_id, scanner_status.scanner, data["scan_job_id"])
         caption, markup = format_scanning_paused_message(data, scanner_status, is_finished=True)
         try:
             await bot.edit_message_caption(
