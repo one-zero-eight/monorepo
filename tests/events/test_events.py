@@ -154,9 +154,7 @@ def test_club_hosts_and_edit_access_use_one_catalog_request(
     club_moderator_headers,
     club_leader_headers,
     superadmin_headers,
-    clubs_by_id,
     mock_clubs_service,
-    monkeypatch,
 ):
     event_id = create_draft(events_client, club_moderator_headers)["id"]
     for club_id in (CLUB_ID, CLUB_ID_2):
@@ -164,7 +162,6 @@ def test_club_hosts_and_edit_access_use_one_catalog_request(
     fill_locales(events_client, event_id, club_moderator_headers)
     submit(events_client, event_id, club_moderator_headers)
     approve(events_client, event_id, superadmin_headers)
-    monkeypatch.setitem(clubs_by_id[CLUB_ID], "leader_innohassle_id", "507f1f77bcf86cd799439053")
 
     before = len(mock_clubs_service.calls)
     response = events_client.get(f"/events/{event_id}", headers=club_leader_headers)
@@ -312,3 +309,26 @@ def test_event_image_redirect(
     no_image = create_and_publish(events_client, user_headers, superadmin_headers)
     missing = events_client.get(f"/events/{no_image['id']}/image", follow_redirects=False)
     assert missing.status_code == 404
+
+
+@pytest.mark.parametrize("capacity", [1, 2])
+def test_concurrent_enrollment_is_atomic(events_client, user_headers, plain_user_headers, superadmin_headers, capacity):
+    from concurrent.futures import ThreadPoolExecutor
+
+    event = create_and_publish(
+        events_client, user_headers, superadmin_headers, enrollment={"type": "internal", "capacity": capacity}
+    )
+    path = f"/events/{event['id']}"
+
+    def post_concurrently(action):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            requests = [
+                pool.submit(events_client.post, f"{path}/{action}", headers=h)
+                for h in (user_headers, plain_user_headers)
+            ]
+            return sorted(request.result().status_code for request in requests)
+
+    assert post_concurrently("enroll") == ([200, 400] if capacity == 1 else [200, 200])
+    assert events_client.get(path).json()["enrolled_count"] == capacity
+    assert post_concurrently("unenroll") == [200, 200]
+    assert events_client.get(path).json()["enrolled_count"] == 0

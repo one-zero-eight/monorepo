@@ -1,6 +1,5 @@
 """Events app client, per-test Mongo/MinIO isolation, and Clubs service mock."""
 
-import re
 from typing import cast
 
 import httpx
@@ -20,7 +19,9 @@ CLUB_SLUG_2 = "other-club"
 CLUB_TITLE_2 = "Other Club"
 
 
-def club_payload(club_id: str = CLUB_ID, slug: str = CLUB_SLUG, title: str = CLUB_TITLE) -> dict:
+def club_payload(
+    club_id: str = CLUB_ID, slug: str = CLUB_SLUG, title: str = CLUB_TITLE, *, leader: str | None = None
+) -> dict:
     """A complete persisted club response from the Clubs API."""
     return {
         "id": club_id,
@@ -31,16 +32,10 @@ def club_payload(club_id: str = CLUB_ID, slug: str = CLUB_SLUG, title: str = CLU
         "description": "Club activities and events",
         "logo_file_id": None,
         "type": "hobby",
-        "leader_innohassle_id": None,
+        "leader_innohassle_id": leader,
         "links": [],
         "sport_id": None,
     }
-
-
-@pytest.fixture(scope="session")
-def clubs_owned_by() -> dict[str, list[dict]]:
-    """Mapping innohassle_id → list of owned clubs served by the mocked Clubs API."""
-    return {}
 
 
 @pytest.fixture(scope="session")
@@ -50,11 +45,7 @@ def clubs_by_id() -> dict[str, dict]:
 
 
 @pytest.fixture(scope="session")
-def mock_clubs_service(clubs_owned_by: dict[str, list[dict]], clubs_by_id: dict[str, dict]):
-    def owned_by_handler(request: httpx.Request) -> httpx.Response:
-        innohassle_id = request.url.path.rsplit("/", 1)[-1]
-        return httpx.Response(200, json=clubs_owned_by.get(innohassle_id, []))
-
+def mock_clubs_service(clubs_by_id: dict[str, dict]):
     def all_clubs_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=list(clubs_by_id.values()))
 
@@ -64,7 +55,6 @@ def mock_clubs_service(clubs_owned_by: dict[str, list[dict]], clubs_by_id: dict[
     assert api_url is not None
 
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as respx_mock:
-        respx_mock.get(url__regex=rf"{re.escape(api_url)}/s2s/clubs/owned-by/.+").mock(side_effect=owned_by_handler)
         respx_mock.get(f"{api_url}/s2s/clubs/", name="catalog").mock(side_effect=all_clubs_handler)
         yield respx_mock
 
@@ -126,30 +116,26 @@ def _ensure_mock_user(inh_accounts_mock_users: dict, uid: str, email: str, name:
 @pytest.fixture
 def club_leader_headers(
     auth_header_factory,
-    clubs_owned_by: dict[str, list[dict]],
     clubs_by_id: dict[str, dict],
     inh_accounts_mock_users: dict,
 ):
     _ensure_mock_user(
         inh_accounts_mock_users, "507f1f77bcf86cd799439053", "club-leader@innopolis.university", "Club Leader One"
     )
-    clubs_owned_by["507f1f77bcf86cd799439053"] = [{"club_id": CLUB_ID, "title": CLUB_TITLE}]
-    clubs_by_id[CLUB_ID] = club_payload()
+    clubs_by_id[CLUB_ID] = club_payload(leader="507f1f77bcf86cd799439053")
     return auth_header_factory("507f1f77bcf86cd799439053", "club-leader@innopolis.university")
 
 
 @pytest.fixture
 def other_club_leader_headers(
     auth_header_factory,
-    clubs_owned_by: dict[str, list[dict]],
     clubs_by_id: dict[str, dict],
     inh_accounts_mock_users: dict,
 ):
     _ensure_mock_user(
         inh_accounts_mock_users, "507f1f77bcf86cd799439054", "club-leader-2@innopolis.university", "Club Leader Two"
     )
-    clubs_owned_by["507f1f77bcf86cd799439054"] = [{"club_id": CLUB_ID_2, "title": CLUB_TITLE_2}]
-    clubs_by_id[CLUB_ID_2] = club_payload(CLUB_ID_2, CLUB_SLUG_2, CLUB_TITLE_2)
+    clubs_by_id[CLUB_ID_2] = club_payload(CLUB_ID_2, CLUB_SLUG_2, CLUB_TITLE_2, leader="507f1f77bcf86cd799439054")
     return auth_header_factory("507f1f77bcf86cd799439054", "club-leader-2@innopolis.university")
 
 
@@ -162,8 +148,8 @@ def club_moderator_headers(
     _ensure_mock_user(
         inh_accounts_mock_users, "507f1f77bcf86cd799439056", "club-moderator@innopolis.university", "Club Moderator One"
     )
-    clubs_by_id[CLUB_ID] = club_payload()
-    clubs_by_id[CLUB_ID_2] = club_payload(CLUB_ID_2, CLUB_SLUG_2, CLUB_TITLE_2)
+    clubs_by_id[CLUB_ID] = club_payload(leader="507f1f77bcf86cd799439053")
+    clubs_by_id[CLUB_ID_2] = club_payload(CLUB_ID_2, CLUB_SLUG_2, CLUB_TITLE_2, leader="507f1f77bcf86cd799439054")
     return auth_header_factory("507f1f77bcf86cd799439056", "club-moderator@innopolis.university")
 
 

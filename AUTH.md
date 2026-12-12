@@ -49,16 +49,16 @@ S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 - Read the current user’s name, email and Telegram details from `auth.user`. Use Accounts lookups only for other people.
   Pass only needed fields or permissions to business logic.
 - On routes accepting `ai-tools`, the signed actor sees the same data as an ordinary user, including other
-  participants' details and the actor's linked calendar settings. AI does not inherit elevated roles such as
-  administrator or moderator. Resolve permissions in service dependencies, not response builders.
+  participants' details and the actor's linked calendar settings. AI does not inherit administrator or
+  moderator roles. Resolve permissions in service dependencies, not response builders.
+- Schedule never returns the Moodle token in a profile. For linked ICS exports, request an `access_key`
+  for the exact `/users/{user_id}/linked/{linked_alias}.ics` path via `POST /users/me/get-schedule-access-key`.
 - `auth.via_ai` and `auth.via_bot` reflect the matched alternative. Neither implies unrestricted service access.
 - Share a route when callers need the same result: `Accept(User, Bot, S2S)`. The path is not a permission.
-  Reserve `/s2s/` for distinct service behavior. `act_sub="all"` has no user. For owner-bound S2S, check
-  `auth.require_owner(target_uid)` or filter results to the owner. Never authorize by the caller's `sub`.
-  Only Clubs ownership and Schedule Assistant personal groups accept owner-bound `OwnerBoundS2S`: these
-  operations can check a single target. Clubs compares the signed Accounts UID. Schedule Assistant
-  compares the signed university email case-insensitively because term rosters and instructor records
-  store email addresses, not Accounts UIDs.
+  Reserve `/s2s/` for distinct service behavior. `act_sub="all"` has no user.
+- Schedule Assistant accepts owner-bound S2S for personal groups only. It compares the signed
+  university email with the requested email because rosters store emails, not Accounts UIDs.
+- Events uses the approved Clubs catalog for both host display and leadership.
 - Music Room identifies the local profile by signed university email. A Telegram relink changes contact
   information, not profile ownership. The bot reads `/users/me` rather than submitting an alias.
 - After changing `Accept`, review `x-accepts` in OpenAPI and update [the route table](tests/auth_routes.txt).

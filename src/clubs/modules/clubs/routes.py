@@ -2,6 +2,7 @@
 
 import datetime as dtm
 from io import BytesIO
+from typing import cast
 
 import beanie.exceptions
 import filetype
@@ -14,8 +15,8 @@ from starlette import status
 from starlette.responses import RedirectResponse
 
 from src.accounts_runtime import AccountsDep
-from src.auth import Auth, PublicDep, UserDep
-from src.clubs.dependencies import ClubAccess, ClubsAdminDep, PublicOrAiDep, club_access, require_club_access
+from src.auth import Auth, UserDep
+from src.clubs.dependencies import ClubAccess, ClubsAdminDep, PublicOrAiDep, club_access
 from src.clubs.modules.clubs.schemas import ClubView
 from src.clubs.mongo import Club, PendingClubUpdate
 from src.common_pydantic import BaseSchema
@@ -67,7 +68,7 @@ async def create_club(club_info: clubs_repo.CreateClub, _: ClubsAdminDep) -> Clu
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def get_club_info(id: PydanticObjectId, auth: PublicDep) -> ClubView:
+async def get_club_info(id: PydanticObjectId, auth: PublicOrAiDep) -> ClubView:
     """Public club info; normal authenticated leaders/admins can preview pending changes."""
     return _club_view(await clubs_repo.read(id), await club_access(auth))
 
@@ -79,7 +80,7 @@ async def get_club_info(id: PydanticObjectId, auth: PublicDep) -> ClubView:
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def get_club_info_by_slug(slug: str, auth: PublicDep) -> ClubView:
+async def get_club_info_by_slug(slug: str, auth: PublicOrAiDep) -> ClubView:
     """Public club info; normal authenticated leaders/admins can preview pending changes."""
     return _club_view(await clubs_repo.read_by_slug(slug), await club_access(auth))
 
@@ -109,7 +110,8 @@ async def edit_club_info_by_slug(
 async def _edit_club(
     target: Club | None, changes: clubs_repo.UpdateClub, auth: Auth, accounts: InNoHassleAccounts
 ) -> Club:
-    club, is_admin = await require_club_access(target, auth, "Only admin or leader can change club info")
+    access = await club_access(auth)
+    club = access.require(target, "Only admin or leader can change club info")
     if changes.new_leader_email:
         leader = await accounts.get_user(email=changes.new_leader_email)
         if leader is None:
@@ -117,7 +119,7 @@ async def _edit_club(
         changes.leader_innohassle_id = leader.id
         changes.new_leader_email = None
 
-    if not is_admin:
+    if not access.is_admin:
         club.pending_update = PendingClubUpdate(
             submitted_at=dtm.datetime.now(dtm.UTC),
             **changes.model_dump(exclude={"new_leader_email", "pending_update", "slug", "is_active"}),
@@ -125,10 +127,8 @@ async def _edit_club(
         await club.save()
         return club
 
-    if club.id is None:
-        raise HTTPException(500, "Stored club is missing its document ID")
     try:
-        updated = await clubs_repo.update(club.id, changes.to_club_schema())
+        updated = await clubs_repo.update(cast(PydanticObjectId, club.id), changes.to_club_schema())
     except (beanie.exceptions.RevisionIdWasChanged, DuplicateKeyError) as error:
         raise HTTPException(400, "Slug already exists") from error
     if updated is None:
@@ -197,9 +197,8 @@ async def get_pending_club_logo(id: PydanticObjectId, auth: UserDep) -> Redirect
     `pending_update.logo_file_id`. Unapproved content is not public: only the
     club leader and admins can read it.
     """
-    club, _ = await require_club_access(
-        await clubs_repo.read(id), auth, "Only admin or leader can view the pending club logo"
-    )
+    access = await club_access(auth)
+    club = access.require(await clubs_repo.read(id), "Only admin or leader can view the pending club logo")
 
     pending_logo_file_id = club.pending_update.logo_file_id if club.pending_update else None
     if not pending_logo_file_id or pending_logo_file_id == club.logo_file_id:
@@ -219,9 +218,8 @@ async def get_pending_club_logo(id: PydanticObjectId, auth: UserDep) -> Redirect
 )
 async def set_club_logo(id: PydanticObjectId, logo_file: UploadFile, auth: UserDep) -> Club:
     """Set a club logo picture."""
-    club, is_admin = await require_club_access(
-        await clubs_repo.read(id), auth, "Only admin or leader can change club logo"
-    )
+    access = await club_access(auth)
+    club = access.require(await clubs_repo.read(id), "Only admin or leader can change club logo")
 
     bytes_ = await logo_file.read()
     content_type = logo_file.content_type
@@ -250,7 +248,7 @@ async def set_club_logo(id: PydanticObjectId, logo_file: UploadFile, auth: UserD
     logos_repo.put_club_logo(logo_file_id, None, image_bytes, "image/webp")
     logos_repo.put_club_logo(logo_file_id, 512, image_512_bytes, "image/webp")
 
-    if is_admin:
+    if access.is_admin:
         club.logo_file_id = logo_file_id
     else:
         if not club.pending_update:
@@ -301,9 +299,8 @@ async def upload_description_image(
     id: PydanticObjectId,
 ) -> DescriptionImageUploadResponse:
     """Upload an image for use in club description."""
-    await require_club_access(
-        await clubs_repo.read(id), auth, "Only club leader or admin can upload description images"
-    )
+    access = await club_access(auth)
+    access.require(await clubs_repo.read(id), "Only club leader or admin can upload description images")
     bytes_ = await image_file.read()
     content_type = image_file.content_type
     if content_type is None:  # pragma: no cover

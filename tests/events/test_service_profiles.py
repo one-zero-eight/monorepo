@@ -24,13 +24,11 @@ def credentials(make_service_token, scope="events/ai-tools", actor=ACTOR):
 
 
 @pytest.fixture
-def actor_roles(monkeypatch, clubs_owned_by, clubs_by_id):
+def actor_roles(monkeypatch, clubs_by_id):
     monkeypatch.setattr(settings, "event_manager_emails", [*settings.event_manager_emails, EMAIL])
     monkeypatch.setattr(settings, "moderator_emails", [*settings.moderator_emails, EMAIL])
-    monkeypatch.setitem(clubs_owned_by, ACTOR, [{"club_id": CLUB_ID, "title": "Own club"}])
-    monkeypatch.setitem(clubs_owned_by, OTHER, [{"club_id": CLUB_ID_2, "title": "Other club"}])
-    monkeypatch.setitem(clubs_by_id, CLUB_ID, club_payload())
-    monkeypatch.setitem(clubs_by_id, CLUB_ID_2, club_payload(CLUB_ID_2, "other", "Other club"))
+    monkeypatch.setitem(clubs_by_id, CLUB_ID, club_payload(leader=ACTOR))
+    monkeypatch.setitem(clubs_by_id, CLUB_ID_2, club_payload(CLUB_ID_2, "other", "Other club", leader=OTHER))
 
 
 @pytest.fixture

@@ -46,7 +46,7 @@ async def submit_draft(id: PydanticObjectId, auth: UserDep, clubs_client: ClubsD
         data=build_submission_data(event.draft.data),
     )
     event.submission = submission
-    await event.save()
+    await event.set({Event.submission: event.submission})
     return build_submission_out(event, submission)
 
 
@@ -97,16 +97,14 @@ async def approve_submission(id: PydanticObjectId, body: FeedbackBody, moderator
     submission.moderation.status = ModerationStatus.APPROVED
     submission.moderation.feedback = body.feedback
     submission.moderation.updated_at = now
-    previous_enrolled = list(event.public.enrolled_emails) if event.public is not None else []
     event.public = PublicEvent(
         revision=submission.revision,
         submitted_at=submission.submitted_at,
         approved_by=moderator.user.email,
         approved_at=now,
-        enrolled_emails=previous_enrolled,
         data=submission.data,
     )
-    await event.save()
+    await events_repo.publish(id, submission, event.public)
     return build_submission_out(event, submission)
 
 
@@ -118,7 +116,7 @@ async def decline_submission(id: PydanticObjectId, body: DeclineBody, _: Moderat
     submission.moderation.status = ModerationStatus.DECLINED
     submission.moderation.feedback = body.feedback
     submission.moderation.updated_at = now
-    await event.save()
+    await event.set({Event.submission: event.submission})
     return build_submission_out(event, submission)
 
 
@@ -131,4 +129,4 @@ async def delete_submission(id: PydanticObjectId, auth: UserDep) -> None:
     if submission.moderation.status != ModerationStatus.PENDING:
         raise HTTPException(status_code=400, detail="Only pending submissions can be deleted")
     event.submission = None
-    await event.save()
+    await event.set({Event.submission: event.submission})

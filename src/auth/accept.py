@@ -56,12 +56,6 @@ class Auth:
         email = self.user.email.casefold()
         return any(entry.casefold() == email for entry in emails)
 
-    def require_owner(self, uid: str) -> None:
-        if isinstance(self.claims, ServiceClaims) and self.claims.act_sub == "all":
-            return
-        if self.user.uid != uid:
-            raise HTTPException(403, "This key is bound to another user")
-
     def require_owner_email(self, email: str) -> None:
         if isinstance(self.claims, ServiceClaims) and self.claims.act_sub == "all":
             return

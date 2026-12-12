@@ -24,8 +24,3 @@ class PublicClub(BaseSchema):
 class ClubView(PublicClub):
     pending_update: PendingClubUpdate | None = None
     "Visible only to the actual user leader/admin, never to an AI profile."
-
-
-class OwnedClub(BaseSchema):
-    club_id: str
-    title: str

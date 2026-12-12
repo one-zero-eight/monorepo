@@ -20,9 +20,9 @@ from src.events.dependencies import (
     event_viewer,
 )
 from src.events.images_repo import images_repo
-from src.events.mongo import EnrollmentType, Event, HostType, PublicEvent
+from src.events.mongo import Event, HostType, PublicEvent
 from src.events.schemas import EventListItem, EventOut, EventViewer
-from src.events.service import can_edit_draft, load_clubs_for_hosts, to_public_hosts, utcnow
+from src.events.service import can_edit, load_clubs_for_hosts, to_public_hosts, utcnow
 from src.events.time_utils import TZAwareDateTime
 from src.events.views import build_event_list_item, build_event_out
 from src.logging_ import logger
@@ -56,7 +56,7 @@ async def list_events(
     clubs_client: ClubsDep,
 ) -> list[EventListItem]:
     """List published events; defaults to the current month window."""
-    viewer = event_viewer(auth)
+    viewer = event_viewer(auth) if auth else None
     now = utcnow()
     from_dt = from_ if from_ is not None else now
     to_dt = to_ if to_ is not None else now + dtm.timedelta(days=30)
@@ -97,60 +97,42 @@ async def _published_event_out(
         clubs = {}
         hosts = [host for host in hosts if host.type == HostType.EXTERNAL]
 
-    can_edit = False
-    if viewer:
-        owned = {
-            club_id
-            for club_id, club in clubs.items()
-            if viewer.is_club_moderator or club.leader_innohassle_id == viewer.innohassle_id
-        }
-        can_edit = can_edit_draft(event, viewer.innohassle_id, owned)
-    return build_event_out(event, public, to_public_hosts(hosts, clubs), viewer, can_edit=can_edit)
+    return build_event_out(
+        event, public, to_public_hosts(hosts, clubs), viewer, can_edit=can_edit(event, viewer, clubs)
+    )
 
 
 @router.get("/{id}")
 async def get_event(id: PydanticObjectId, auth: PublicOrAiDep, *, clubs_client: ClubsDep) -> EventOut:
     """Get a published event."""
     event, public = await _get_published_or_404(id)
-    return await _published_event_out(event, public, event_viewer(auth), clubs_client)
+    return await _published_event_out(event, public, event_viewer(auth) if auth else None, clubs_client)
 
 
 @router.post("/{id}/enroll")
 async def enroll(id: PydanticObjectId, auth: UserOrAiDep, *, clubs_client: ClubsDep) -> EventOut:
     """Enroll the current user in the event (stores email)."""
-    email = auth.user.email
-    event, public = await _get_published_or_404(id)
-    enrollment = public.data.enrollment
-    if (
-        enrollment.type == EnrollmentType.INTERNAL
-        and enrollment.capacity is not None
-        and email not in public.enrolled_emails
-        and len(public.enrolled_emails) >= enrollment.capacity
-    ):
-        raise HTTPException(status_code=400, detail="Event is at capacity")
-    if email not in public.enrolled_emails:
-        public.enrolled_emails.append(email)
-        await event.save()
-    return await _published_event_out(event, public, event_viewer(auth), clubs_client)
+    event = await events_repo.enroll(id, auth.user.email)
+    if event is None or event.public is None:
+        await _get_published_or_404(id)
+        raise HTTPException(400, "Event is at capacity")
+    return await _published_event_out(event, event.public, event_viewer(auth), clubs_client)
 
 
 @router.post("/{id}/unenroll")
 async def unenroll(id: PydanticObjectId, auth: UserOrAiDep, *, clubs_client: ClubsDep) -> EventOut:
     """Unenroll the current user from the event."""
-    email = auth.user.email
-    event, public = await _get_published_or_404(id)
-    if email in public.enrolled_emails:
-        public.enrolled_emails.remove(email)
-        await event.save()
-    return await _published_event_out(event, public, event_viewer(auth), clubs_client)
+    event = await events_repo.unenroll(id, auth.user.email)
+    if event is None or event.public is None:
+        raise HTTPException(404, "Event not found")
+    return await _published_event_out(event, event.public, event_viewer(auth), clubs_client)
 
 
 @router.delete("/{id}")
 async def unpublish_event(id: PydanticObjectId, _: ModeratorDep) -> None:
     """Unpublish the event by erasing its public data (moderator only)."""
     event, _public = await _get_published_or_404(id)
-    event.public = None
-    await event.save()
+    await event.set({Event.public: None})
 
 
 @router.get("/{id}/image")

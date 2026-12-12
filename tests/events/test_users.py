@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from tests.events.conftest import CLUB_ID, CLUB_ID_2
+from tests.events.conftest import CLUB_ID, CLUB_ID_2, club_payload
 
 
 def test_locales_returns_allowed_list(events_client: TestClient):
@@ -47,11 +47,10 @@ def test_users_me_club_moderator(events_client: TestClient, club_moderator_heade
     ]
 
 
-def test_users_me_clubs_sorted_by_title(events_client: TestClient, make_user_token, clubs_owned_by):
-    clubs_owned_by["507f1f77bcf86cd799439050"] = [
-        {"club_id": CLUB_ID, "title": "Test Club"},
-        {"club_id": CLUB_ID_2, "title": "Other Club"},
-    ]
+def test_users_me_clubs_sorted_by_title(events_client: TestClient, make_user_token, clubs_by_id, monkeypatch):
+    leader = "507f1f77bcf86cd799439050"
+    monkeypatch.setitem(clubs_by_id, CLUB_ID, club_payload(leader=leader))
+    monkeypatch.setitem(clubs_by_id, CLUB_ID_2, club_payload(CLUB_ID_2, "other", "Other Club", leader=leader))
     headers = {
         "Authorization": f"Bearer {make_user_token(uid='507f1f77bcf86cd799439050', email='test-user-1@innopolis.university')}"
     }
@@ -63,9 +62,9 @@ def test_users_me_clubs_sorted_by_title(events_client: TestClient, make_user_tok
     ]
 
 
-def test_users_me_combined_roles(events_client: TestClient, make_user_token, clubs_owned_by):
+def test_users_me_combined_roles(events_client: TestClient, make_user_token, clubs_by_id, monkeypatch):
     # test-user-1 is an event manager by email; give them a club to become a club leader too.
-    clubs_owned_by["507f1f77bcf86cd799439050"] = [{"club_id": CLUB_ID, "title": "Test Club"}]
+    monkeypatch.setitem(clubs_by_id, CLUB_ID, club_payload(leader="507f1f77bcf86cd799439050"))
     headers = {
         "Authorization": f"Bearer {make_user_token(uid='507f1f77bcf86cd799439050', email='test-user-1@innopolis.university')}"
     }

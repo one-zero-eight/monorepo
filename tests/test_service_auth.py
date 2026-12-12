@@ -16,7 +16,7 @@ User = UserJWT()
 Bot = ServiceJWT("music-room/bot", act_sub="uid")
 AI = ServiceJWT("music-room/ai-tools", act_sub="uid")
 S2S = ServiceJWT("music-room/s2s", act_sub="all")
-Dev = ServiceJWT("music-room/s2s", act_sub="uid")
+OwnerBound = ServiceJWT("music-room/s2s", act_sub="uid")
 
 
 @pytest.fixture
@@ -39,10 +39,10 @@ def app(internal_signing_key):
     def all_users(auth: Annotated[Auth, Depends(Accept(S2S))]):
         return auth.caller
 
-    @router.get("/own/{uid}")
-    def own(uid: str, auth: Annotated[Auth, Depends(Accept(S2S, Dev))]):
-        auth.require_owner(uid)
-        return uid
+    @router.get("/own/{email}")
+    def own(email: str, auth: Annotated[Auth, Depends(Accept(S2S, OwnerBound))]):
+        auth.require_owner_email(email)
+        return email
 
     api.include_router(router, prefix="/s2s")
     validate_routes(api, "music-room")
@@ -111,7 +111,7 @@ def test_owner_only_on_opted_in_routes(app, make_service_token, make_internal_to
     ]:
         assert [
             client.get("/s2s/" + path, headers={"Authorization": "Bearer " + token}).status_code
-            for path in ("all", "own/" + UID, "own/" + Other)
+            for path in ("all", "own/guard-author@innopolis.university", "own/other@example.com")
         ] == expected
 
 
@@ -204,14 +204,14 @@ def test_first_accepted_scope_controls_roles(app, make_internal_token):
     assert client.get("/ai").json() == [False, True, ["student"]]
 
 
-def test_user_ownership_requires_matching_uid(app, make_internal_token):
-    @app.get("/user/{uid}")
-    def own(uid: str, auth: Annotated[Auth, Depends(Accept(User, Dev))]):
-        auth.require_owner(uid)
+def test_user_ownership_requires_matching_email(app, make_internal_token):
+    @app.get("/user/{email}")
+    def own(email: str, auth: Annotated[Auth, Depends(Accept(User, OwnerBound))]):
+        auth.require_owner_email(email)
 
-    token = make_internal_token("music-room", uid=UID)
+    token = make_internal_token("music-room", uid=UID, email="self@example.com")
     client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
-    assert client.get(f"/user/{UID}").status_code == 200
+    assert client.get("/user/self@example.com").status_code == 200
     assert client.get("/user/other").status_code == 403
 
 

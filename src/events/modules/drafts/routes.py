@@ -16,7 +16,7 @@ from src.events.clubs_client import ClubsDep
 from src.events.config import settings
 from src.events.dependencies import UserOrAiDep, resolve_user_roles
 from src.events.images_repo import images_repo
-from src.events.mongo import EventData, EventLink, Host, HostType, Locale, ModerationStatus
+from src.events.mongo import Event, EventData, EventLink, Host, HostType, Locale, ModerationStatus
 from src.events.schemas import (
     AddClubHostBody,
     AddExternalHostBody,
@@ -124,7 +124,7 @@ async def patch_draft(id: PydanticObjectId, body: PatchDraft, auth: UserOrAiDep,
     if "enrollment" in body.model_fields_set:
         event.draft.data.enrollment = body.enrollment
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return build_draft_out(event, roles)
 
 
@@ -138,7 +138,7 @@ async def put_locale(
     _validate_locale_codes([locale])
     event.draft.data.locales[locale] = Locale(name=body.name, description=body.description)
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return build_draft_out(event, roles)
 
 
@@ -150,7 +150,7 @@ async def delete_locale(id: PydanticObjectId, locale: str, auth: UserDep, clubs_
     _validate_locale_codes([locale])
     event.draft.data.locales.pop(locale, None)
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return build_draft_out(event, roles)
 
 
@@ -165,7 +165,7 @@ async def add_external_host(
     event = await get_editable_draft(id, roles)
     event.draft.data.hosts.append(Host(id=new_host_id(), type=HostType.EXTERNAL, name=body.name, url=body.url))
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return build_draft_out(event, roles)
 
 
@@ -186,7 +186,7 @@ async def patch_external_host(
     if not (host.name or "").strip():
         raise HTTPException(status_code=400, detail="External host name is required")
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return build_draft_out(event, roles)
 
 
@@ -205,7 +205,7 @@ async def add_club_host(
         event.invitations = [club_id for club_id in event.invitations if club_id != body.club_id]
     event.draft.data.hosts.append(Host(id=new_host_id(), type=HostType.CLUB, club_id=body.club_id))
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft, Event.invitations: event.invitations})
     return build_draft_out(event, roles)
 
 
@@ -220,7 +220,7 @@ async def invite_club(id: PydanticObjectId, body: InviteClubBody, auth: UserDep,
         raise HTTPException(status_code=400, detail="Club is already invited")
     event.invitations.append(body.club_id)
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft, Event.invitations: event.invitations})
     return build_draft_out(event, roles)
 
 
@@ -233,7 +233,7 @@ async def delete_invitation(id: PydanticObjectId, club_id: str, auth: UserDep, c
         raise HTTPException(status_code=404, detail="Invitation not found")
     event.invitations = [item for item in event.invitations if item != club_id]
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft, Event.invitations: event.invitations})
     return build_draft_out(event, roles)
 
 
@@ -247,7 +247,7 @@ async def delete_host(id: PydanticObjectId, host_id: str, auth: UserDep, clubs_c
     if len(event.draft.data.hosts) == before:
         raise HTTPException(status_code=404, detail="Host not found")
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return build_draft_out(event, roles)
 
 
@@ -262,7 +262,7 @@ async def order_hosts(id: PydanticObjectId, body: OrderHostsBody, auth: UserDep,
     by_id = {host.id: host for host in event.draft.data.hosts}
     event.draft.data.hosts = [by_id[host_id] for host_id in body.host_ids]
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return build_draft_out(event, roles)
 
 
@@ -282,7 +282,7 @@ async def add_link(id: PydanticObjectId, body: AddLinkBody, auth: UserDep, clubs
     event = await get_editable_draft(id, roles)
     event.draft.data.links.append(EventLink(id=new_link_id(), url=body.url.strip(), name=body.name))
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return build_draft_out(event, roles)
 
 
@@ -303,7 +303,7 @@ async def patch_link(
     if "name" in body.model_fields_set:
         link.name = body.name
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return build_draft_out(event, roles)
 
 
@@ -317,7 +317,7 @@ async def delete_link(id: PydanticObjectId, link_id: str, auth: UserDep, clubs_c
     if len(event.draft.data.links) == before:
         raise HTTPException(status_code=404, detail="Link not found")
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return build_draft_out(event, roles)
 
 
@@ -332,7 +332,7 @@ async def order_links(id: PydanticObjectId, body: OrderLinksBody, auth: UserDep,
     by_id = {link.id: link for link in event.draft.data.links}
     event.draft.data.links = [by_id[link_id] for link_id in body.link_ids]
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return build_draft_out(event, roles)
 
 
@@ -350,7 +350,7 @@ async def accept_invitation(id: PydanticObjectId, auth: UserDep, clubs_client: C
     if not any(h.type == HostType.CLUB and h.club_id == club_id for h in event.draft.data.hosts):
         event.draft.data.hosts.append(Host(id=new_host_id(), type=HostType.CLUB, club_id=club_id))
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft, Event.invitations: event.invitations})
     return build_draft_out(event, roles)
 
 
@@ -366,7 +366,7 @@ async def decline_invitation(id: PydanticObjectId, auth: UserDep, clubs_client: 
     club_id = next(iter(invited))
     event.invitations = [item for item in event.invitations if item != club_id]
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft, Event.invitations: event.invitations})
     return build_draft_out(event, roles)
 
 
@@ -399,7 +399,7 @@ async def upload_image(
 
     event.draft.data.image_id = image_id
     event.draft.revision = utcnow()
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return ImageUploadResponse(image_id=image_id)
 
 
@@ -425,7 +425,7 @@ async def restore_draft(id: PydanticObjectId, body: RestoreBody, auth: UserDep, 
         raise HTTPException(status_code=400, detail=f"No {body.source} to restore from")
     event.draft.data = EventData(**source.data.model_dump())
     event.draft.revision = source.revision
-    await event.save()
+    await event.set({Event.draft: event.draft})
     return build_draft_out(event, roles)
 
 

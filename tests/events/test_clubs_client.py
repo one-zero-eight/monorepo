@@ -9,8 +9,7 @@ from pydantic import SecretStr
 from src.auth.service_to_service import service_client
 from src.clients.clubs import ApiError, ClubsClient, ResponseValidationError, TransportError
 from src.common_config import ServiceToServiceSettings
-from src.events.clubs_client import list_all_clubs, list_owned_clubs
-from src.events.schemas import OwnedClub
+from src.events.clubs_client import list_all_clubs
 from tests.events.conftest import CLUB_ID, CLUB_ID_2, CLUB_SLUG, CLUB_TITLE, club_payload
 
 API_URL = "https://api.innohassle.ru/clubs/v0"
@@ -38,20 +37,6 @@ async def test_adapter_reads_current_process_credential_without_identity_headers
         assert "X-Innohassle-User-Id" not in request.headers
         assert "X-Telegram-User-Id" not in request.headers
     assert route.call_count == 2
-
-
-@pytest.mark.asyncio
-async def test_list_owned_clubs_preserves_local_dto(
-    caller_accounts, adapter: ClubsClient, respx_mock: respx.MockRouter
-):
-    route = respx_mock.get(f"{API_URL}/s2s/clubs/owned-by/leader").respond(
-        200, json=[{"club_id": CLUB_ID, "title": CLUB_TITLE}]
-    )
-
-    clubs = await list_owned_clubs(adapter, "leader")
-
-    assert clubs == [OwnedClub(club_id=CLUB_ID, title=CLUB_TITLE)]
-    assert route.calls.last.request.headers["Authorization"] == f"Bearer {caller_accounts.api_key_value()}"
 
 
 @pytest.mark.asyncio

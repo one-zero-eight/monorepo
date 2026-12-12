@@ -17,10 +17,10 @@ board_games POST /board-games/{id}/reservations UserJWT
 board_games POST /users/change_role UserJWT
 clubs DELETE /clubs/by-id/{id} UserJWT
 clubs GET /clubs/ UserJWT, ServiceJWT(clubs/ai-tools, act_sub=uid), NoToken
-clubs GET /clubs/by-id/{id} UserJWT, NoToken
+clubs GET /clubs/by-id/{id} UserJWT, ServiceJWT(clubs/ai-tools, act_sub=uid), NoToken
 clubs GET /clubs/by-id/{id}/logo -
 clubs GET /clubs/by-id/{id}/pending-logo UserJWT
-clubs GET /clubs/by-slug/{slug} UserJWT, NoToken
+clubs GET /clubs/by-slug/{slug} UserJWT, ServiceJWT(clubs/ai-tools, act_sub=uid), NoToken
 clubs GET /clubs/description-images/{image_id} -
 clubs GET /clubs/pending-updates UserJWT
 clubs GET /leaders/ UserJWT, ServiceJWT(clubs/ai-tools, act_sub=uid), NoToken
@@ -28,7 +28,6 @@ clubs GET /leaders/by-club-id/{id} -
 clubs GET /leaders/by-club-slug/{slug} -
 clubs GET /s2s/clubs/ ServiceJWT(clubs/s2s, act_sub=all)
 clubs GET /s2s/clubs/by-id/{id} ServiceJWT(clubs/s2s, act_sub=all)
-clubs GET /s2s/clubs/owned-by/{innohassle_id} ServiceJWT(clubs/s2s, act_sub=all), ServiceJWT(clubs/s2s, act_sub=uid)
 clubs GET /users/me UserJWT
 clubs POST /clubs/ UserJWT
 clubs POST /clubs/by-id/{id} UserJWT

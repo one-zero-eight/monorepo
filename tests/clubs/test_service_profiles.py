@@ -12,7 +12,7 @@ from src.clients.clubs import ClubsClient
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, PendingClubUpdate, UserRole
 from src.common_config import ServiceToServiceSettings
-from src.events.clubs_client import list_all_clubs, list_owned_clubs
+from src.events.clubs_client import list_all_clubs
 
 ACTOR = "507f1f77bcf86cd799439011"
 OTHER = "507f1f77bcf86cd799439012"
@@ -61,6 +61,8 @@ def test_ai_admin_gets_only_public_catalog_and_approved_leader_contacts(
     assert public.json() == ai_catalog.json()
     assert ai_catalog.json()[0]["pending_update"] is None
     assert "private-pending-logo" not in ai_catalog.text
+    for path in (f"/clubs/by-id/{seeded}", "/clubs/by-slug/approved"):
+        assert clubs_client.get(path, headers=ai).json() == public.json()[0]
     leaders = clubs_client.get("/leaders/", headers=ai)
     assert leaders.status_code == 200
     assert set(leaders.json()) == {ACTOR}
@@ -70,14 +72,7 @@ def test_ai_admin_gets_only_public_catalog_and_approved_leader_contacts(
     assert after.json()["pending_update"]["title"] == "Private pending title"
 
 
-def test_developer_key_only_reads_its_owners_clubs(clubs_client, seeded, make_service_token):
-    owner = credentials(make_service_token, "clubs/s2s")
-    own = clubs_client.get(f"/s2s/clubs/owned-by/{ACTOR}", headers=owner)
-    assert own.json() == [{"club_id": seeded, "title": "Approved"}]
-    assert clubs_client.get(f"/s2s/clubs/owned-by/{OTHER}", headers=owner).status_code == 403
-
-
-def test_s2s_public_dto_and_explicit_owned_target_never_expose_pending(clubs_client, seeded, make_service_token):
+def test_s2s_catalog_uses_approved_leader_without_pending_updates(clubs_client, seeded, make_service_token):
     auth = credentials(make_service_token, "clubs/s2s", None)
     catalog = clubs_client.get("/s2s/clubs/", headers=auth)
     single = clubs_client.get(f"/s2s/clubs/by-id/{seeded}", headers=auth)
@@ -87,10 +82,7 @@ def test_s2s_public_dto_and_explicit_owned_target_never_expose_pending(clubs_cli
     assert "pending_update" not in single.json()
     assert "Private" not in single.text
     assert "private-pending-logo" not in single.text
-    owned = clubs_client.get(f"/s2s/clubs/owned-by/{ACTOR}", headers=auth)
-    assert owned.status_code == 200
-    assert owned.json() == [{"club_id": seeded, "title": "Approved"}]
-    assert clubs_client.get(f"/s2s/clubs/owned-by/{OTHER}", headers=auth).json() == []
+    assert single.json()["leader_innohassle_id"] == ACTOR
 
 
 def test_ordinary_leader_keeps_pending_preview_but_ai_leader_never_gets_it(
@@ -140,8 +132,6 @@ def test_actual_events_adapter_uses_process_scope_and_target_over_signed_clubs_h
         async with service_client(
             caller_accounts, integration, "clubs", ClubsClient, transport=httpx.ASGITransport(app=clubs_client.app)
         ) as adapter:
-            assert (await list_owned_clubs(adapter, ACTOR))[0].club_id == seeded
-            assert await list_owned_clubs(adapter, OTHER) == []
             club = (await list_all_clubs(adapter))[seeded]
             assert club.title == "Approved"
             assert club.slug == "approved"

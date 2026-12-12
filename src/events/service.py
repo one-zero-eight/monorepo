@@ -24,7 +24,15 @@ from src.events.mongo import (
     SubmissionData,
     SubmissionLocale,
 )
-from src.events.schemas import DraftStatus, PublicHost, ResolvedLocation, RestoreSource, RestoreSourceItem, UserRoles
+from src.events.schemas import (
+    DraftStatus,
+    EventViewer,
+    PublicHost,
+    ResolvedLocation,
+    RestoreSource,
+    RestoreSourceItem,
+    UserRoles,
+)
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.maps.maps_repo import get_all_scenes
 
@@ -68,6 +76,20 @@ def is_empty_description(description: str | None) -> bool:
     except json.JSONDecodeError:
         return True
     return not _tiptap_node_has_text(doc)
+
+
+def managed_club_ids(viewer: EventViewer, clubs: dict[str, PublicClub]) -> set[str]:
+    return {
+        club_id
+        for club_id, club in clubs.items()
+        if viewer.is_club_moderator or club.leader_innohassle_id == viewer.innohassle_id
+    }
+
+
+def can_edit(event: Event, viewer: EventViewer | None, clubs: dict[str, PublicClub]) -> bool:
+    if viewer is None:
+        return False
+    return can_edit_draft(event, viewer.innohassle_id, managed_club_ids(viewer, clubs))
 
 
 def owned_club_ids(roles: UserRoles) -> set[str]:
