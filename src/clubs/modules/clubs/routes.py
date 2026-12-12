@@ -1,6 +1,4 @@
-"""
-Clubs list and management.
-"""
+"""Clubs and membership. Only leaders and administrators can preview pending changes."""
 
 import datetime as dtm
 from io import BytesIO
@@ -15,12 +13,14 @@ from pymongo.errors import DuplicateKeyError
 from starlette import status
 from starlette.responses import RedirectResponse
 
-from src.clubs.dependencies import CLUB_LEADER_OR_ADMIN, CLUBS_ADMIN_AUTH, CLUBS_SERVICE_API_KEY
+from src.accounts_runtime import get_accounts
+from src.clubs.dependencies import CLUB_LEADER_OR_ADMIN, CLUBS_ADMIN_AUTH, PublicAuthDep, PublicOrAiDep
+from src.clubs.modules.clubs import service
+from src.clubs.modules.clubs.schemas import ClubView
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, PendingClubUpdate, UserRole
 from src.common_pydantic import BaseSchema
-from src.dependencies import INH_TOKEN_AUTH, OPTIONAL_INH_TOKEN_AUTH
-from src.inh_accounts_sdk import inh_accounts
+from src.dependencies import INH_TOKEN_AUTH
 
 from . import clubs_repo
 from .description_images_repo import description_images_repo
@@ -33,41 +33,10 @@ router = APIRouter(
 )
 
 
-class OwnedClub(BaseSchema):
-    """Minimal club info for service-to-service integration."""
-
-    club_id: str
-    title: str
-
-
-@router.get(
-    "/owned-by/{innohassle_id}",
-    responses={
-        status.HTTP_200_OK: {"description": "Clubs owned by the given user"},
-        status.HTTP_401_UNAUTHORIZED: {"description": "Invalid service API key"},
-    },
-)
-async def get_clubs_owned_by(innohassle_id: str, _: CLUBS_SERVICE_API_KEY) -> list[OwnedClub]:
-    """Get clubs owned by a user (service-to-service integration)."""
-    clubs = await clubs_repo.read_by_leader_innohassle_id(innohassle_id)
-    return [OwnedClub(club_id=str(club.id), title=club.title) for club in clubs]
-
-
 @router.get("/", responses={status.HTTP_200_OK: {"description": "List of clubs"}})
-async def get_clubs_list(auth: OPTIONAL_INH_TOKEN_AUTH) -> list[Club]:
-    """Get list of clubs."""
-    clubs = await clubs_repo.read_all()
-
-    is_admin = False
-    if auth:
-        clubs_user = await users_repo.read_by_innohassle_id(auth.innohassle_id)
-        is_admin = clubs_user and clubs_user.role == UserRole.ADMIN
-
-    for club in clubs:
-        if not is_admin and (not auth or club.leader_innohassle_id != auth.innohassle_id):
-            club.pending_update = None
-
-    return clubs
+async def get_clubs_list(auth: PublicOrAiDep) -> list[ClubView]:
+    """Catalog with user-only pending previews and a strictly public AI projection."""
+    return await service.catalog(auth)
 
 
 @router.post(
@@ -89,21 +58,9 @@ async def create_club(club_info: clubs_repo.CreateClub, _: CLUBS_ADMIN_AUTH) -> 
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def get_club_info(id: PydanticObjectId, auth: OPTIONAL_INH_TOKEN_AUTH) -> Club:
-    """Get club info."""
-    club = await clubs_repo.read(id)
-    if not club:
-        raise HTTPException(status_code=404, detail="Club not found")
-
-    is_admin = False
-    if auth:
-        clubs_user = await users_repo.read_by_innohassle_id(auth.innohassle_id)
-        is_admin = clubs_user and clubs_user.role == UserRole.ADMIN
-
-    if not is_admin and (not auth or club.leader_innohassle_id != auth.innohassle_id):
-        club.pending_update = None
-
-    return club
+async def get_club_info(id: PydanticObjectId, auth: PublicAuthDep) -> ClubView:
+    """Public club info; normal authenticated leaders/admins can preview pending changes."""
+    return await service.by_id(id, auth)
 
 
 @router.get(
@@ -113,21 +70,9 @@ async def get_club_info(id: PydanticObjectId, auth: OPTIONAL_INH_TOKEN_AUTH) -> 
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def get_club_info_by_slug(slug: str, auth: OPTIONAL_INH_TOKEN_AUTH) -> Club:
-    """Get club info."""
-    club = await clubs_repo.read_by_slug(slug)
-    if not club:
-        raise HTTPException(status_code=404, detail="Club not found")
-
-    is_admin = False
-    if auth:
-        clubs_user = await users_repo.read_by_innohassle_id(auth.innohassle_id)
-        is_admin = clubs_user and clubs_user.role == UserRole.ADMIN
-
-    if not is_admin and (not auth or club.leader_innohassle_id != auth.innohassle_id):
-        club.pending_update = None
-
-    return club
+async def get_club_info_by_slug(slug: str, auth: PublicAuthDep) -> ClubView:
+    """Public club info; normal authenticated leaders/admins can preview pending changes."""
+    return await service.by_slug(slug, auth)
 
 
 @router.post(
@@ -144,15 +89,15 @@ async def edit_club_info(id: PydanticObjectId, club_info: clubs_repo.UpdateClub,
     if not club:
         raise HTTPException(status_code=404, detail="Club not found")
 
-    clubs_user = await users_repo.read_by_innohassle_id(auth.innohassle_id)
+    clubs_user = await users_repo.read_by_innohassle_id(auth.uid)
     is_admin = clubs_user and clubs_user.role == UserRole.ADMIN
-    is_leader = club.leader_innohassle_id == auth.innohassle_id
+    is_leader = club.leader_innohassle_id == auth.uid
 
     if not is_admin and not is_leader:
         raise HTTPException(status_code=403, detail="Only admin or leader can change club info")
 
     if club_info.new_leader_email:
-        new_leader_data = await inh_accounts.get_user(email=club_info.new_leader_email)
+        new_leader_data = await get_accounts("clubs").get_user(email=club_info.new_leader_email)
         if not new_leader_data:
             raise HTTPException(status_code=404, detail="New leader email not found")
         club_info.leader_innohassle_id = new_leader_data.id
@@ -187,15 +132,15 @@ async def edit_club_info_by_slug(slug: str, update_club: clubs_repo.UpdateClub, 
     if not club:
         raise HTTPException(status_code=404, detail="Club not found")
 
-    clubs_user = await users_repo.read_by_innohassle_id(auth.innohassle_id)
+    clubs_user = await users_repo.read_by_innohassle_id(auth.uid)
     is_admin = clubs_user and clubs_user.role == UserRole.ADMIN
-    is_leader = club.leader_innohassle_id == auth.innohassle_id
+    is_leader = club.leader_innohassle_id == auth.uid
 
     if not is_admin and not is_leader:
         raise HTTPException(status_code=403, detail="Only admin or leader can change club info")
 
     if update_club.new_leader_email:
-        new_leader_data = await inh_accounts.get_user(email=update_club.new_leader_email)
+        new_leader_data = await get_accounts("clubs").get_user(email=update_club.new_leader_email)
         if not new_leader_data:
             raise HTTPException(status_code=404, detail="New leader email not found")
         update_club.leader_innohassle_id = new_leader_data.id
@@ -261,7 +206,7 @@ async def _resolve_club_access(club: Club, innohassle_id: str) -> tuple[bool, bo
     },
     response_class=RedirectResponse,
 )
-async def get_club_logo(id: PydanticObjectId) -> RedirectResponse:
+async def get_club_logo(id: PydanticObjectId, _: PublicAuthDep) -> RedirectResponse:
     """Get club info."""
     club = await clubs_repo.read(id)
     if not club:
@@ -295,7 +240,7 @@ async def get_pending_club_logo(id: PydanticObjectId, auth: INH_TOKEN_AUTH) -> R
     if not club:
         raise HTTPException(status_code=404, detail="Club not found")
 
-    is_admin, is_leader = await _resolve_club_access(club, auth.innohassle_id)
+    is_admin, is_leader = await _resolve_club_access(club, auth.uid)
     if not is_admin and not is_leader:
         raise HTTPException(status_code=403, detail="Only admin or leader can view the pending club logo")
 
@@ -321,7 +266,7 @@ async def set_club_logo(id: PydanticObjectId, logo_file: UploadFile, auth: INH_T
     if club is None:
         raise HTTPException(status_code=404, detail="Club not found")
 
-    is_admin, is_leader = await _resolve_club_access(club, auth.innohassle_id)
+    is_admin, is_leader = await _resolve_club_access(club, auth.uid)
 
     if not is_admin and not is_leader:
         raise HTTPException(status_code=403, detail="Only admin or leader can change club logo")
@@ -381,7 +326,7 @@ class DescriptionImageUploadResponse(BaseSchema):
     },
     response_class=RedirectResponse,
 )
-async def get_description_image(image_id: str) -> RedirectResponse:
+async def get_description_image(image_id: str, _: PublicAuthDep) -> RedirectResponse:
     """Get a club description image."""
     if not description_images_repo.exists(image_id):
         raise HTTPException(status_code=404, detail="Image not found")

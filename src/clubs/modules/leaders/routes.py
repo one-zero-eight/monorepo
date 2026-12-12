@@ -1,12 +1,11 @@
-"""
-Club leader information.
-"""
+"""Published contact information for approved club leaders."""
 
 from beanie import PydanticObjectId
 from fastapi import APIRouter, HTTPException
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from starlette import status
 
+from src.clubs.dependencies import PublicAuthDep, PublicOrAiDep
 from src.clubs.modules.clubs import clubs_repo
 from src.clubs.modules.leaders import leaders_repo
 
@@ -23,7 +22,7 @@ router = APIRouter(
         status.HTTP_200_OK: {"description": "Info about all club leaders"},
     },
 )
-async def get_all_leaders() -> dict[str, leaders_repo.Leader | None]:
+async def get_all_leaders(_: PublicOrAiDep) -> dict[str, leaders_repo.Leader | None]:
     """Get all club leaders."""
     clubs = await clubs_repo.read_all()
     return await leaders_repo.read_many_by_innohassle_ids(
@@ -38,7 +37,7 @@ async def get_all_leaders() -> dict[str, leaders_repo.Leader | None]:
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def get_club_leader_by_id(id: PydanticObjectId) -> leaders_repo.Leader | None:
+async def get_club_leader_by_id(id: PydanticObjectId, _: PublicAuthDep) -> leaders_repo.Leader | None:
     """Get club leader info."""
     club = await clubs_repo.read(id)
     if not club:
@@ -57,7 +56,7 @@ async def get_club_leader_by_id(id: PydanticObjectId) -> leaders_repo.Leader | N
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def get_club_leader_by_slug(slug: str) -> leaders_repo.Leader | None:
+async def get_club_leader_by_slug(slug: str, _: PublicAuthDep) -> leaders_repo.Leader | None:
     """Get club leader info."""
     club = await clubs_repo.read_by_slug(slug)
     if not club:
