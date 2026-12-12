@@ -3,9 +3,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.inh_accounts_sdk import UserTokenData
+from src.auth import UserClaims
 from src.room_booking.config_schema import Room
-from src.room_booking.dependencies import AuthContext
+from src.room_booking.dependencies import BookingViewer
 from src.room_booking.modules.bookings import service as bookings_service
 from src.room_booking.modules.bookings.schemas import Attendee, Booking
 from src.room_booking.modules.bookings.service import (
@@ -56,18 +56,17 @@ def test_set_related_to_me_list():
     assert result[1].related_to_me is False
 
 
-def test_apply_related_to_me_service_passthrough():
+def test_apply_related_to_me_room_tv_passthrough():
     bookings = [_booking(attendees=[Attendee(email="me@innopolis.university", status=None, assosiated_room_id=None)])]
-    result = apply_related_to_me(bookings, AuthContext(user=None, room=None, is_service=True))
+    result = apply_related_to_me(bookings, BookingViewer(user=None, room=_room()))
     assert result[0].related_to_me is None
 
 
 def test_apply_related_to_me_user():
     bookings = [_booking(attendees=[Attendee(email="me@innopolis.university", status=None, assosiated_room_id=None)])]
-    auth = AuthContext(
-        user=UserTokenData(innohassle_id="u1", email="me@innopolis.university"),
+    auth = BookingViewer(
+        user=UserClaims(uid="u1", email="me@innopolis.university"),
         room=None,
-        is_service=False,
     )
     result = apply_related_to_me(bookings, auth)
     assert result[0].related_to_me is True

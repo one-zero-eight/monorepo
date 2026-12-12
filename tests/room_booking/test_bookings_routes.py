@@ -107,14 +107,14 @@ def test_bookings_all_rooms_when_no_filter(
 
 def test_bookings_service_auth_skips_related_to_me(
     room_booking_client: TestClient,
-    api_key_headers: dict[str, str],
+    service_headers: dict[str, str],
     mock_get_bookings: AsyncMock,
 ):
     mock_get_bookings.return_value = [_sample_booking()]
     response = room_booking_client.get(
-        "/bookings/",
+        "/s2s/bookings/",
         params=dt_params(room_id="3.1", start=msk(2025, 6, 2, 10), end=msk(2025, 6, 2, 12)),
-        headers=api_key_headers,
+        headers=service_headers,
     )
     assert response.status_code == 200
     assert response.json()[0]["related_to_me"] is None

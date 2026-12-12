@@ -9,7 +9,7 @@ from exchangelib.recurrence import Recurrence
 
 from src.logging_ import logger
 from src.room_booking.config_schema import Room
-from src.room_booking.dependencies import AuthContext
+from src.room_booking.dependencies import BookingViewer
 from src.room_booking.modules.bookings.recurrence import recurrence_to_xml
 from src.room_booking.modules.bookings.schemas import Attendee, Booking, BookingStatus
 from src.room_booking.modules.bookings.tz_utils import to_msk
@@ -168,9 +168,11 @@ def set_related_to_me(bookings: list[Booking] | Booking, user_email: str) -> lis
     return bookings
 
 
-def apply_related_to_me(bookings: list[Booking], auth: AuthContext) -> list[Booking]:
-    if auth.is_service or auth.room is not None:
-        return bookings
+def apply_related_to_me(bookings: list[Booking], auth: BookingViewer) -> list[Booking]:
+    # Exchange caches are shared; a request must not leave another actor's flag behind.
+    projected = [booking.model_copy(deep=True, update={"related_to_me": None}) for booking in bookings]
+    if auth.room is not None:
+        return projected
     if auth.user is None:
         raise RuntimeError("User is not authenticated")
-    return set_related_to_me(bookings, auth.user.email)
+    return set_related_to_me(projected, auth.user.email)

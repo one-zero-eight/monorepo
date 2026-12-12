@@ -2,7 +2,8 @@
 
 The account methods simulate Exchange in memory. An EWS URL on localhost port 1 and an ASGI-only
 HTTP transport prevent accidental production access. This exercises the real booking repositories
-and queue, not Exchange wire behavior or room rules. Use the disposable test Postgres instance.
+and queue plus signed S2S authorization, not Exchange wire behavior or room rules.
+Use the disposable test Postgres instance; the ephemeral signing key/token never leave this process.
 """
 
 # ruff: noqa: S101 — assertions are the soak's verification contract.
@@ -30,12 +31,14 @@ import exchangelib.errors
 import httpx
 import psycopg
 from fastapi import FastAPI
+from joserfc import jwt
+from joserfc.jwk import OKPKey
 from psycopg import sql
 from pydantic import SecretStr
 from sqlalchemy import delete
 
 from src.clients.room_booking import BmpDeleteRequest
-from src.room_booking.dependencies import api_key_dep
+from src.inh_accounts_sdk import InNoHassleAccounts, service_claims
 from src.room_booking.modules.bmp import routes as bmp_routes
 from src.room_booking.modules.bmp.repository import BmpRepository, recurrence_to_xml
 from src.room_booking.modules.rooms.repository import room_repository
@@ -231,6 +234,7 @@ class ExchangeSimulator:
 @contextmanager
 def disposable_database() -> Generator[None]:
     name = f"booking_soak_{uuid.uuid4().hex[:12]}"
+    print(f"Local isolated soak database: {name}", flush=True)
     with psycopg.connect(ADMIN_URL, autocommit=True) as connection:
         connection.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     url = f"postgresql+psycopg://postgres:test@127.0.0.1:35432/{name}"
@@ -342,7 +346,11 @@ async def exercise(
         replayed = await client.create_bookings(payloads[:50])
         assert all(result.existed for result in replayed)
         if count >= 51:
-            oversized = await client.http_client.post(f"{client.url}bmp/bookings", json=payloads[:51])
+            # Deliberately invalid raw request: exercise the receiver batch bound after real signed S2S auth.
+            oversized = await client.http_client.post(
+                f"{client.url}s2s/bmp/bookings",
+                json=payloads[:51],
+            )
             assert oversized.status_code == 422
         assert sim.calls["CreateItem"] == creates
 
@@ -419,8 +427,24 @@ async def run_soak(args: argparse.Namespace) -> int:
     assert len(rooms) > 1
     app = FastAPI()
     app.include_router(bmp_routes.router)
-    app.dependency_overrides[api_key_dep] = lambda: "stand-only"
-    client = BookingClient("http://stand.invalid", "stand-only")
+    key = OKPKey.generate_key("Ed25519", {"kid": "local-soak"})
+    verifier = InNoHassleAccounts(service_name="room-booking", environment="testing")
+    verifier.key_set = {"keys": [key.as_dict(private=False)]}
+    app.state.inh_accounts = verifier
+    sender = InNoHassleAccounts(service_name="schedule-assistant", environment="testing")
+    token = jwt.encode(
+        {"alg": "Ed25519", "kid": key.kid},
+        {
+            **service_claims(sub="local-soak", scope="room-booking/s2s", act_sub="all"),
+            "iss": "innohassle-internal-dev",
+            "aud": "room-booking",
+            "iat": dtm.datetime.now(dtm.UTC),
+            "exp": int(args.until.timestamp()) + 15 * 60,
+        },
+        key,
+        algorithms=["Ed25519"],
+    )
+    client = BookingClient("http://stand.invalid", accounts=lambda: sender)
     client._http_client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app))
     sim = ExchangeSimulator()
     due = args.until
@@ -435,6 +459,7 @@ async def run_soak(args: argparse.Namespace) -> int:
     total = 0
     try:
         with (
+            patch.object(settings.room_booking, "local_token", SecretStr(token)),
             disposable_database(),
             patch.object(bmp_routes, "bmp_repository", sim.repository),
             patch.object(exchangelib.Account, "calendar", property(lambda _account: sim.calendar)),
@@ -467,6 +492,8 @@ async def run_soak(args: argparse.Namespace) -> int:
                 )
     finally:
         await client.aclose()
+        await sender.aclose()
+        await verifier.aclose()
         append_log(
             args.report,
             f"Итог локального прогона: **{succeeded}** циклов прошли, **{failures}** сбоев, **{total}** входных слотов суммарно. Это не число бронирований в боевом Exchange.",

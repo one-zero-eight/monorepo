@@ -1,142 +1,65 @@
-__all__ = [
-    "ApiKeyDep",
-    "AuthContext",
-    "RoomTvDep",
-    "VerifiedDep",
-    "VerifiedOrApiKeyDep",
-    "VerifiedOrApiKeyOrRoomTvDep",
-    "VerifiedOrRoomTvDep",
-]
+"""Room Booking policies: user/AI, explicit S2S actors, and the separate Room TV audience."""
 
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import Depends, HTTPException, Query
 
-from src.dependencies import INH_TOKEN_AUTH, IncorrectCredentialsException, get_innohassle_token_auth
-from src.inh_accounts_sdk import UserTokenData, inh_accounts
-from src.room_booking.config import settings
+from src.accounts_runtime import get_accounts
+from src.auth import Accept, Auth, ServiceJWT, TvClaims, TvJWT, UserClaims, UserJWT
+from src.auth.accept import IncorrectCredentialsException
+from src.auth.scopes import ACCOUNTS_ID_PATTERN
+from src.dependencies import INH_TOKEN_AUTH
 from src.room_booking.config_schema import Room
 from src.room_booking.modules.rooms.repository import room_repository
 
 VerifiedDep = INH_TOKEN_AUTH
+User = UserJWT()
+AiTools = ServiceJWT("room-booking/ai-tools", act_sub="uid")
+S2S = ServiceJWT("room-booking/s2s", act_sub="all")
+
+UserOrAiAuthDep = Annotated[Auth, Depends(Accept(User, AiTools))]
+S2SDep = Annotated[Auth, Depends(Accept(S2S))]
+
+
+def current_user(auth: UserOrAiAuthDep) -> UserClaims:
+    return auth.user
+
+
+UserOrAiDep = Annotated[UserClaims, Depends(current_user)]
+
+
+async def s2s_actor(
+    auth: S2SDep,
+    actor_user_id: Annotated[str, Query(pattern=f"^{ACCOUNTS_ID_PATTERN}$")],
+) -> UserClaims:
+    account = await get_accounts("room-booking").get_user(innohassle_id=actor_user_id)
+    if account is None or account.id != actor_user_id:
+        raise HTTPException(403, "Accounts actor is unavailable")
+    actor = account.user_claims()
+    auth.audit_target("room-booking.actor", {"actor_user_id": actor_user_id}, actor=actor)
+    return actor
+
+
+S2SActorDep = Annotated[UserClaims, Depends(s2s_actor)]
 
 
 @dataclass(frozen=True)
-class AuthContext:
-    user: UserTokenData | None
+class BookingViewer:
+    user: UserClaims | None
     room: Room | None
-    is_service: bool
 
 
-bearer_scheme = HTTPBearer(
-    scheme_name="Bearer",
-    description="Token from [InNoHassle Accounts](https://innohassle.ru/account/token)",
-    bearerFormat="JWT",
-    auto_error=False,
-)
+RoomTvOrUserAuthDep = Annotated[Auth, Depends(Accept(User, TvJWT()))]
 
 
-def api_key_dep(
-    bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
-) -> str:
-    if bearer is None or not bearer.credentials:
-        raise IncorrectCredentialsException(no_credentials=True)
-    token = bearer.credentials
-    if token != settings.api_key.get_secret_value():
-        raise IncorrectCredentialsException(no_credentials=False)
-    return token
-
-
-ApiKeyDep = Annotated[str, Depends(api_key_dep)]
-"""
-Dependency for checking if the request is coming from an authorized external service.
-"""
-
-
-async def room_tv_dep(
-    bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
-) -> AuthContext:
-    if bearer is None:
-        raise IncorrectCredentialsException(no_credentials=True)
-    token = bearer.credentials
-    if not token:
-        raise IncorrectCredentialsException(no_credentials=True)
-    token_data = inh_accounts.decode_room_tv_token(token)
-    if token_data is None:
-        raise IncorrectCredentialsException(no_credentials=False)
-    room = room_repository.get_by_id(token_data.room_id)
+def room_tv_or_user(auth: RoomTvOrUserAuthDep) -> BookingViewer:
+    if not isinstance(auth.claims, TvClaims):
+        return BookingViewer(user=auth.user, room=None)
+    room = room_repository.get_by_id(auth.claims.room_id)
     if room is None:
-        raise IncorrectCredentialsException(no_credentials=False)
-    return AuthContext(user=None, room=room, is_service=False)
+        raise IncorrectCredentialsException()
+    return BookingViewer(user=None, room=room)
 
 
-RoomTvDep = Annotated[str, Depends(room_tv_dep)]
-"""
-Dependency for checking if the request is from public room TV.
-"""
-
-
-async def verify_user_or_api_key(
-    bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
-) -> AuthContext:
-    token = bearer and bearer.credentials
-    if not token:
-        raise IncorrectCredentialsException(no_credentials=True)
-    if token == settings.api_key.get_secret_value():
-        return AuthContext(user=None, room=None, is_service=True)
-
-    token_data = await get_innohassle_token_auth(bearer)
-    return AuthContext(user=token_data, room=None, is_service=False)
-
-
-async def verify_user_or_room_tv(
-    bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
-) -> AuthContext:
-    try:
-        token_data = await get_innohassle_token_auth(bearer)
-        return AuthContext(user=token_data, room=None, is_service=False)
-    except IncorrectCredentialsException as e:
-        user_exception = e
-    try:
-        return await room_tv_dep(bearer)
-    except IncorrectCredentialsException as e:
-        room_exception = e
-
-    if user_exception:
-        raise user_exception
-    raise room_exception
-
-
-async def verify_user_or_api_key_or_room_tv(
-    bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
-) -> AuthContext:
-    try:
-        return await verify_user_or_api_key(bearer)
-    except IncorrectCredentialsException as e:
-        user_or_api_key_exception = e
-    try:
-        return await room_tv_dep(bearer)
-    except IncorrectCredentialsException as e:
-        room_exception = e
-
-    if user_or_api_key_exception:
-        raise user_or_api_key_exception
-    raise room_exception
-
-
-VerifiedOrApiKeyDep = Annotated[AuthContext, Depends(verify_user_or_api_key)]
-"""
-Dependency that accepts either a user JWT or the service api_key.
-"""
-
-VerifiedOrRoomTvDep = Annotated[AuthContext, Depends(verify_user_or_room_tv)]
-"""
-Dependency that accepts either a user JWT or a room TV JWT.
-"""
-
-VerifiedOrApiKeyOrRoomTvDep = Annotated[AuthContext, Depends(verify_user_or_api_key_or_room_tv)]
-"""
-Dependency that accepts either a user JWT or the service api_key or a room TV JWT.
-"""
+VerifiedOrRoomTvDep = Annotated[BookingViewer, Depends(room_tv_or_user)]

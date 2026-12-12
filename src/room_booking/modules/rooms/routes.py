@@ -7,26 +7,20 @@ __all__ = ["router"]
 import datetime as dtm
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
 
-from src.inh_accounts_sdk import inh_accounts
 from src.room_booking.config_schema import AccessToRoom, Room
-from src.room_booking.dependencies import VerifiedDep, VerifiedOrApiKeyDep, VerifiedOrApiKeyOrRoomTvDep
+from src.room_booking.dependencies import UserOrAiAuthDep, UserOrAiDep, VerifiedDep, VerifiedOrRoomTvDep
 from src.room_booking.modules.bookings.exchange_repository import Booking, exchange_booking_repository
+from src.room_booking.modules.bookings.operations import can_book_room
 from src.room_booking.modules.bookings.service import apply_related_to_me
 from src.room_booking.modules.rooms.repository import room_repository
-from src.room_booking.modules.rules.service import can_book
+from src.room_booking.modules.rooms.schemas import CanBookResponse
 
 router = APIRouter(tags=["Rooms"])
 
 
-class CanBookResponse(BaseModel):
-    can_book: bool
-    reason_why_cannot: str
-
-
 @router.get("/rooms/")
-async def rooms(_: VerifiedOrApiKeyDep, include_red: bool = False) -> list[Room]:
+async def rooms(_: UserOrAiAuthDep, include_red: bool = False) -> list[Room]:
     return room_repository.get_all(include_red)
 
 
@@ -36,7 +30,7 @@ async def rooms(_: VerifiedOrApiKeyDep, include_red: bool = False) -> list[Room]
         200: {"description": "Rooms with special access"},
     },
 )
-async def my_access_list(user: VerifiedDep) -> list[Room]:
+async def my_access_list(user: UserOrAiDep) -> list[Room]:
     """
     Get rooms that the user has special access to (f.e. 309A or 108 lecture room).
     """
@@ -48,10 +42,7 @@ async def my_access_list(user: VerifiedDep) -> list[Room]:
 
 @router.get("/rooms/all-access-lists", responses={200: {"description": "All access lists"}})
 async def all_access_lists(user: VerifiedDep) -> dict[str, list[AccessToRoom]]:
-    innohassle_user = await inh_accounts.get_user(innohassle_id=user.innohassle_id)
-    if innohassle_user is None:
-        raise HTTPException(404, "User not found")
-    if not innohassle_user.innohassle_admin:
+    if "innohassle_admin" not in user.roles:
         raise HTTPException(403, "User is not an admin")
     return room_repository.access_lists
 
@@ -80,21 +71,10 @@ async def room_route(id: str, _: VerifiedDep) -> Room:
     },
 )
 async def room_can_book_route(
-    id: str, user: VerifiedDep, start: dtm.datetime, end: dtm.datetime, is_update: bool = False
+    id: str, user: UserOrAiDep, start: dtm.datetime, end: dtm.datetime, is_update: bool = False
 ) -> CanBookResponse:
-    """
-    Check if the user can book a room for the given time range.
-    """
-    room = room_repository.get_by_id(id)
-    if room is None:
-        raise HTTPException(404, "Room not found")
-    innohassle_user = await inh_accounts.get_user(innohassle_id=user.innohassle_id)
-
-    if innohassle_user is None:
-        raise HTTPException(403, "Invalid user")
-
-    can, reason = can_book(user=innohassle_user.innopolis_info, room=room, start=start, end=end, is_update=is_update)
-    return CanBookResponse(can_book=can, reason_why_cannot=reason)
+    """Check normal room access/time rules for the current Accounts actor."""
+    return await can_book_room(id, user, start, end, is_update)
 
 
 @router.get(
@@ -106,7 +86,7 @@ async def room_can_book_route(
     },
 )
 async def room_bookings_route(
-    id: str, auth: VerifiedOrApiKeyOrRoomTvDep, start: dtm.datetime, end: dtm.datetime
+    id: str, auth: VerifiedOrRoomTvDep, start: dtm.datetime, end: dtm.datetime
 ) -> list[Booking]:
     if start >= end:
         raise HTTPException(400, "Start must be before end")

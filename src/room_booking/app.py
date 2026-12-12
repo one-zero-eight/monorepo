@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
 from src.common_config import Environment
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
@@ -21,7 +22,7 @@ from src.common_fastapi import (
     popule_openapi_tags,
     tune_fastapi,
 )
-from src.inh_accounts_sdk import inh_accounts
+from src.config_root_schema import load_root_settings
 from src.logging_ import logger
 
 from .config import settings
@@ -42,57 +43,56 @@ Useful links:
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(app: FastAPI):
     from src.room_booking.modules.bookings.ews_traffic import capture_ews_traffic
     from src.room_booking.modules.bookings.exchange_repository import exchange_booking_repository
 
-    traffic = ExitStack()
-    if settings.exchange.traffic_dir is not None:
-        directory = traffic.enter_context(capture_ews_traffic(Path(settings.exchange.traffic_dir), "room-booking"))
-        logger.warning(f"EWS traffic capture is on: every Outlook request and response is saved to {directory}")
+    async with accounts_lifespan(app, "room-booking", settings):
+        traffic = ExitStack()
+        if settings.exchange.traffic_dir is not None:
+            directory = traffic.enter_context(capture_ews_traffic(Path(settings.exchange.traffic_dir), "room-booking"))
+            logger.warning(f"EWS traffic capture is on: every Outlook request and response is saved to {directory}")
 
-    await inh_accounts.update_key_set()
+        exchange_subscription_task: asyncio.Task[None] | None = None
+        if load_root_settings().environment != Environment.TESTING:
+            await exchange_booking_repository.start_inbox_poller()
 
-    exchange_subscription_task: asyncio.Task[None] | None = None
-    if settings.environment != Environment.TESTING:
-        await exchange_booking_repository.start_inbox_poller()
+            async def print_exchanglelib_status_and_start_subscription():
+                status = await exchange_booking_repository.get_server_status()
+                if status:
+                    logger.info(f"Exchange server status: {status}")
+                else:
+                    logger.error("Failed to get exchange server status")
 
-        async def print_exchanglelib_status_and_start_subscription():
-            status = await exchange_booking_repository.get_server_status()
-            if status:
-                logger.info(f"Exchange server status: {status}")
-            else:
-                logger.error("Failed to get exchange server status")
+                if settings.exchange.ews_callback_url is not None:
+                    logger.info(f"Starting exchange subscription to {settings.exchange.ews_callback_url}")
 
-            if settings.exchange.ews_callback_url is not None:
-                logger.info(f"Starting exchange subscription to {settings.exchange.ews_callback_url}")
+                    while True:
+                        now = tm.monotonic()
+                        if (
+                            exchange_booking_repository.last_callback_time is None
+                            or (now - exchange_booking_repository.last_callback_time) > 60 * 2
+                        ):
+                            subscription = await exchange_booking_repository.push_subscription(
+                                callback_url=settings.exchange.ews_callback_url
+                            )
+                            logger.info(f"Exchange subscription started: {subscription=}")
+                        await asyncio.sleep(60)
 
-                while True:
-                    now = tm.monotonic()
-                    if (
-                        exchange_booking_repository.last_callback_time is None
-                        or (now - exchange_booking_repository.last_callback_time) > 60 * 2
-                    ):
-                        subscription = await exchange_booking_repository.push_subscription(
-                            callback_url=settings.exchange.ews_callback_url
-                        )
-                        logger.info(f"Exchange subscription started: {subscription=}")
-                    await asyncio.sleep(60)
+            exchange_subscription_task = asyncio.create_task(print_exchanglelib_status_and_start_subscription())
 
-        exchange_subscription_task = asyncio.create_task(print_exchanglelib_status_and_start_subscription())
-
-    try:
-        yield
-    finally:
-        if settings.environment != Environment.TESTING:
-            if exchange_subscription_task is not None:
-                exchange_subscription_task.cancel()
-                try:
-                    await exchange_subscription_task
-                except asyncio.CancelledError:
-                    pass
-            await exchange_booking_repository.stop_inbox_poller()
-        traffic.close()
+        try:
+            yield
+        finally:
+            if load_root_settings().environment != Environment.TESTING:
+                if exchange_subscription_task is not None:
+                    exchange_subscription_task.cancel()
+                    try:
+                        await exchange_subscription_task
+                    except asyncio.CancelledError:
+                        pass
+                await exchange_booking_repository.stop_inbox_poller()
+            traffic.close()
 
 
 app = FastAPI(
@@ -135,6 +135,7 @@ app.add_middleware(
 import src.room_booking.modules.bmp.routes  # noqa: E402
 import src.room_booking.modules.bookings.routes  # noqa: E402
 import src.room_booking.modules.rooms.routes  # noqa: E402
+import src.room_booking.modules.s2s.routes  # noqa: E402
 
 app.include_router(src.room_booking.modules.rooms.routes.router)
 popule_openapi_tags(app, src.room_booking.modules.rooms.routes)
@@ -142,6 +143,8 @@ app.include_router(src.room_booking.modules.bookings.routes.router)
 popule_openapi_tags(app, src.room_booking.modules.bookings.routes)
 app.include_router(src.room_booking.modules.bmp.routes.router)
 popule_openapi_tags(app, src.room_booking.modules.bmp.routes)
+app.include_router(src.room_booking.modules.s2s.routes.router)
+popule_openapi_tags(app, src.room_booking.modules.s2s.routes)
 
 
 @app.exception_handler(exchangelib.errors.EWSError)
