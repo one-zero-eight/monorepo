@@ -7,9 +7,6 @@ import pytest
 import respx
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
-
-from src.common_config import ServiceToServiceSettings
 
 
 @pytest.mark.parametrize("status", [401, 403, 503])
@@ -31,15 +28,9 @@ def test_assistant_transport_failure_is_bad_gateway(schedule_client: TestClient,
 
 @pytest.mark.parametrize("subscription", [False, True])
 def test_room_booking_calendar_uses_current_contract(
-    schedule_client: TestClient, auth_header_factory, monkeypatch: pytest.MonkeyPatch, subscription: bool
+    schedule_client: TestClient, auth_header_factory, subscription: bool
 ):
-    from src.schedule.config import settings
 
-    monkeypatch.setattr(
-        settings,
-        "room_booking_integration",
-        ServiceToServiceSettings(api_url="https://booking.test/prefix/v0", local_token=SecretStr("local-test-token")),
-    )
     user_headers = auth_header_factory("507f1f77bcf86cd799439011", "guard-author@innopolis.university")
     if subscription:
         profile = schedule_client.get("/users/me", headers=user_headers).json()
@@ -83,7 +74,8 @@ def test_room_booking_calendar_uses_current_contract(
     assert event.decoded("dtstart") == dtm.datetime(2026, 10, 15, 10, tzinfo=dtm.UTC)
 
 
-def test_room_booking_not_configured(schedule_client: TestClient, user_headers: dict[str, str]):
+def test_room_booking_not_configured(schedule_client: TestClient, user_headers: dict[str, str], monkeypatch):
+    monkeypatch.setattr(schedule_client.app.state, "room_booking", None)
     response = schedule_client.get("/users/me/room-bookings.ics", headers=user_headers)
     assert response.status_code == 404
     assert response.json()["detail"] == "Room booking service is not configured"
@@ -95,16 +87,10 @@ def test_events_rejects_unpublished_export(schedule_client: TestClient):
     assert response.json()["detail"] == "Events only supports published calendar exports"
 
 
-def test_room_booking_requires_linked_account(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    from src.schedule.config import settings
+def test_room_booking_requires_linked_account(schedule_client: TestClient):
     from src.schedule.modules.ics.utils import get_personal_room_bookings
     from src.schedule.modules.users.schemas import ViewUser
 
-    monkeypatch.setattr(
-        settings,
-        "room_booking_integration",
-        ServiceToServiceSettings(api_url="https://booking.test", local_token=SecretStr("local-test-token")),
-    )
     user = ViewUser(
         id=1,
         email="unlinked@example.test",
@@ -117,62 +103,22 @@ def test_room_booking_requires_linked_account(schedule_client: TestClient, monke
     )
     assert schedule_client.portal is not None
     with pytest.raises(HTTPException) as error:
-        schedule_client.portal.call(get_personal_room_bookings, user)
+        schedule_client.portal.call(get_personal_room_bookings, user, schedule_client.app.state.room_booking)
     assert error.value.status_code == 404
     assert error.value.detail == "User has no innohassle account linked"
 
 
-def test_events_and_assistant_use_separate_endpoints(
-    schedule_client: TestClient, schedule_assistant, monkeypatch: pytest.MonkeyPatch
-):
-    from src.schedule.config import settings
+def test_events_and_assistant_use_separate_endpoints(schedule_client: TestClient, schedule_assistant):
 
     calendar = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
     with respx.mock(assert_all_called=True) as mock:
         assistant = mock.get("https://assistant.test/s2s/event-groups/group/schedule.ics").respond(200, text=calendar)
+        events = mock.get("https://events.test/s2s/events.ics").respond(200, text=calendar)
         for index in range(2):
-            url = f"https://integration-{index}.test/prefix"
-
-            monkeypatch.setattr(
-                settings,
-                "events_integration",
-                ServiceToServiceSettings(api_url=url, local_token=SecretStr("local-test-token")),
-            )
-            events = mock.get(f"{url}/s2s/events.ics").respond(200, text=calendar)
             assert schedule_client.get("/events.ics").content == calendar.encode()
             assert (
                 schedule_client.get("/group.ics", params={"user_id": 1, "export_type": "default"}).content
                 == calendar.encode()
             )
-            assert events.calls[0].request.headers["authorization"] == "Bearer local-test-token"
+            assert events.calls[index].request.headers["authorization"] == "Bearer local-test-token"
             assert assistant.calls[index].request.headers["authorization"] == "Bearer local-test-token"
-
-
-def test_integration_clients_close_and_reopen(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    from src.schedule.config import settings
-    from src.schedule.modules.ics.utils import InternalIntegrationClients
-    from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
-
-    integration = ServiceToServiceSettings(api_url="https://lifecycle.test", local_token=SecretStr("local-test-token"))
-    monkeypatch.setattr(settings, "room_booking_integration", integration)
-
-    async def exercise() -> None:
-        internal = InternalIntegrationClients()
-        with respx.mock(assert_all_called=True) as mock:
-            mock.get("https://lifecycle.test/s2s/user/user/bookings").respond(200, json=[])
-            mock.get("https://lifecycle.test/s2s/users/user%40example.test/predefined").respond(
-                200, json={"event_groups": ["group"]}
-            )
-            for _ in range(2):
-                internal.start(schedule_client.app.state.inh_accounts)
-                assistant = ScheduleAssistantClient(schedule_client.app.state.inh_accounts, integration)
-                try:
-                    assert await internal.room_booking().room_booking_s2s_get_user_bookings("user") == []
-                    assert await assistant.get_user_predefined("user@example.test") == ["group"]
-                finally:
-                    await internal.aclose()
-                    await assistant.aclose()
-        await internal.aclose()
-
-    assert schedule_client.portal is not None
-    schedule_client.portal.call(exercise)

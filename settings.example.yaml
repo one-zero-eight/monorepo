@@ -73,9 +73,9 @@ schedule_service:
     api_url: http://127.0.0.1:8012
   # sport_integration: {api_url: https://sport.innopolis.university/api/v3}
   # Optional calendars and their additional scopes:
-  # events_integration: {} # events/s2s
-  # room_booking_integration: {} # room-booking/s2s
-  # music_room_integration: {} # music-room/s2s
+  events_integration: {enabled: false} # events/s2s
+  room_booking_integration: {enabled: false} # room-booking/s2s
+  music_room_integration: {enabled: false} # music-room/s2s
 
 schedule_assistant_service:
   accounts:

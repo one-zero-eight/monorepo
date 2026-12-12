@@ -125,11 +125,12 @@ def test_api_urls_follow_the_environment_without_mutating_config(environment, ga
     )
     events = root.events_service
     schedule = root.schedule_service
-    assert events is not None and schedule is not None and schedule.events_integration is not None
+    assert events is not None and schedule is not None
     assert events.accounts.resolve_api_url("accounts", root.environment) == f"{gateway}/accounts/v0"
     assert events.clubs_integration.resolve_api_url("clubs", root.environment) == f"{gateway}/clubs/v0"
     assert schedule.events_integration.resolve_api_url("events", root.environment) == f"{gateway}/events/v0"
-    assert schedule.music_room_integration is None
+    assert schedule.music_room_integration.enabled
+    assert schedule.music_room_integration.resolve_api_url("music-room", root.environment) == f"{gateway}/music-room/v0"
     assert events.clubs_integration.api_url is None
 
 

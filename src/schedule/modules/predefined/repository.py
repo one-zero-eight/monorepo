@@ -8,7 +8,7 @@ class PredefinedRepository:
     def update_storage(self, storage: JsonPredefinedUsers):
         self.storage = storage
 
-    async def get_user_predefined(self, email: str, assistant: ScheduleAssistantClient | None) -> list[str]:
+    async def get_user_predefined(self, email: str, assistant: ScheduleAssistantClient) -> list[str]:
         predefind_user = self.storage.get_user(email)
         group_aliases = []
 
@@ -20,8 +20,7 @@ class PredefinedRepository:
             if group.event_group_alias:
                 group_aliases.append(group.event_group_alias)
 
-        if assistant is not None:
-            group_aliases.extend(await assistant.get_user_predefined(email))
+        group_aliases.extend(await assistant.get_user_predefined(email))
 
         return list(dict.fromkeys(group_aliases))
 

@@ -123,9 +123,10 @@ def test_actual_admin_adapter_checks_requester_role_not_target_or_accounts_privi
 
 
 def test_schedule_adapter_actual_process_s2s_general_and_explicit_email_calendars(
-    music_room_client, registered_user, bot_user_headers, make_internal_token, monkeypatch, caller_accounts
+    music_room_client, registered_user, bot_user_headers, make_internal_token, caller_accounts
 ):
-    from src.schedule.config import settings
+    from src.auth.service_to_service import service_client
+    from src.clients.music_room import MusicRoomClient
     from src.schedule.modules.ics import utils
     from src.schedule.modules.users.schemas import ViewUser
 
@@ -135,17 +136,16 @@ def test_schedule_adapter_actual_process_s2s_general_and_explicit_email_calendar
         == 200
     )
     token = make_internal_token("music-room", scope="music-room/s2s", act_sub="all")
-    monkeypatch.setattr(
-        settings,
-        "music_room_integration",
-        ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token)),
-    )
+    integration = ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token))
 
     async def workflow():
-        integrations = utils.InternalIntegrationClients(transport=httpx.ASGITransport(app=music_room_client.app))
-        monkeypatch.setattr(utils, "_internal_integration_clients", integrations)
-        integrations.start(caller_accounts)
-        try:
+        async with service_client(
+            caller_accounts,
+            integration,
+            "music-room",
+            MusicRoomClient,
+            transport=httpx.ASGITransport(app=music_room_client.app),
+        ) as music:
             user = ViewUser(
                 id=998,
                 email=registered_user["email"],
@@ -157,15 +157,13 @@ def test_schedule_adapter_actual_process_s2s_general_and_explicit_email_calendar
                 room_bookings_hidden=False,
                 ai_calendar_hidden=False,
             )
-            general = b"".join([chunk async for chunk in await utils.get_music_room_ics()])
-            own = b"".join([chunk async for chunk in await utils.get_personal_music_room_ics(user)])
+            general = await utils.get_music_room_ics(music)
+            own = await utils.get_personal_music_room_ics(user, music)
             public = Calendar.from_ical(general).walk("VEVENT")[0]
             personal = Calendar.from_ical(own).walk("VEVENT")[0]
             assert public["uid"] == personal["uid"]
             assert public["dtstart"] == personal["dtstart"]
             assert str(personal["summary"]) == "Music room"
-        finally:
-            await integrations.aclose()
 
     music_room_client.portal.call(workflow)
 

@@ -1,10 +1,14 @@
 from collections.abc import AsyncIterator
 from typing import Annotated
 
+import httpx
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserDep, UserJWT
+from src.clients.events import EventsClient
+from src.clients.music_room import MusicRoomClient
+from src.clients.room_booking import RoomBookingClient
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
 from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from src.schedule.modules.tags.repository import SqlTagRepository
@@ -27,11 +31,39 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 
-async def get_schedule_assistant(request: Request) -> ScheduleAssistantClient | None:
+async def get_schedule_assistant(request: Request) -> ScheduleAssistantClient:
     return request.app.state.schedule_assistant
 
 
-ScheduleAssistantDep = Annotated[ScheduleAssistantClient | None, Depends(get_schedule_assistant)]
+ScheduleAssistantDep = Annotated[ScheduleAssistantClient, Depends(get_schedule_assistant)]
+
+
+async def get_events(request: Request) -> EventsClient:
+    if request.app.state.events is None:
+        raise HTTPException(404, "Events are not configured")
+    return request.app.state.events
+
+
+async def get_music_room(request: Request) -> MusicRoomClient:
+    if request.app.state.music_room is None:
+        raise HTTPException(404, "Music room is not configured")
+    return request.app.state.music_room
+
+
+async def get_room_booking(request: Request) -> RoomBookingClient:
+    if request.app.state.room_booking is None:
+        raise HTTPException(404, "Room booking service is not configured")
+    return request.app.state.room_booking
+
+
+async def get_sport_http(request: Request) -> httpx.AsyncClient:
+    return request.app.state.sport_http
+
+
+EventsDep = Annotated[EventsClient, Depends(get_events)]
+MusicRoomDep = Annotated[MusicRoomClient, Depends(get_music_room)]
+RoomBookingDep = Annotated[RoomBookingClient, Depends(get_room_booking)]
+SportHttpDep = Annotated[httpx.AsyncClient, Depends(get_sport_http)]
 
 
 def get_user_repository(session: SessionDep) -> SqlUserRepository:

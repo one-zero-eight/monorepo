@@ -1052,31 +1052,19 @@ $defs:
         title: Predefined Dir
         type: string
       music_room_integration:
-        anyOf:
-        - $ref: '#/$defs/ServiceToServiceSettings'
-        - type: 'null'
-        default: null
+        $ref: '#/$defs/OptionalServiceToServiceSettings'
         description: InNoHassle Music Room integration settings
       sport_integration:
         $ref: '#/$defs/SportSettings'
         description: Innopolis Sport integration settings
       events_integration:
-        anyOf:
-        - $ref: '#/$defs/ServiceToServiceSettings'
-        - type: 'null'
-        default: null
+        $ref: '#/$defs/OptionalServiceToServiceSettings'
         description: InNoHassle Events integration settings
       room_booking_integration:
-        anyOf:
-        - $ref: '#/$defs/ServiceToServiceSettings'
-        - type: 'null'
-        default: null
+        $ref: '#/$defs/OptionalServiceToServiceSettings'
         description: InNoHassle Room Booking integration settings
       schedule_assistant_integration:
-        anyOf:
-        - $ref: '#/$defs/ServiceToServiceSettings'
-        - type: 'null'
-        default: null
+        $ref: '#/$defs/OptionalServiceToServiceSettings'
         description: Schedule Assistant integration settings
     title: ScheduleSettings
     type: object

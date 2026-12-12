@@ -38,7 +38,7 @@ from src.music_room_bot.config_schema import MusicRoomBotSettings
 from src.printers.config_schema import Printer, PrintersSettings, Scanner
 from src.printers_bot.config_schema import PrintersBotSettings
 from src.room_booking.config_schema import BmpExchange, Exchange, RoomBookingSettings
-from src.schedule.config_schema import ScheduleSettings
+from src.schedule.config_schema import ScheduleSettings, SportSettings
 from src.schedule_assistant.config_schema import (
     ScheduleAssistantSettings,
 )
@@ -223,6 +223,19 @@ def load_root_settings() -> Settings:
             ),
         ),
         schedule_service=ScheduleSettings(
+            music_room_integration=OptionalServiceToServiceSettings(
+                api_url="https://music-room.test/v0", local_token=SecretStr("local-test-token")
+            ),
+            events_integration=OptionalServiceToServiceSettings(
+                api_url="https://events.test", local_token=SecretStr("local-test-token")
+            ),
+            room_booking_integration=OptionalServiceToServiceSettings(
+                api_url="https://booking.test/prefix/v0", local_token=SecretStr("local-test-token")
+            ),
+            schedule_assistant_integration=OptionalServiceToServiceSettings(
+                api_url="https://assistant.test", local_token=SecretStr("local-test-token"), enabled=False
+            ),
+            sport_integration=SportSettings(api_url="https://sport.test/api/v3"),
             accounts=accounts(),
             app_root_path="/schedule/v0",
             db_url=SecretStr(

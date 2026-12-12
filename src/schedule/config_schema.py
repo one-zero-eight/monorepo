@@ -2,7 +2,7 @@ from pathlib import Path
 
 from pydantic import Field, SecretStr
 
-from src.common_config import ServiceSettingsBase, ServiceToServiceSettings, default_postgres_url
+from src.common_config import OptionalServiceToServiceSettings, ServiceSettingsBase, default_postgres_url
 from src.common_pydantic import BaseSchema
 
 
@@ -27,13 +27,15 @@ class ScheduleSettings(ServiceSettingsBase):
     "PostgreSQL database connection URL"
     predefined_dir: Path = Path("src/schedule/predefined")
     "Path to the directory with predefined ICS data"
-    music_room_integration: ServiceToServiceSettings | None = None
+    music_room_integration: OptionalServiceToServiceSettings = Field(default_factory=OptionalServiceToServiceSettings)
     "InNoHassle Music Room integration settings"
     sport_integration: SportSettings = Field(default_factory=SportSettings)
     "Innopolis Sport integration settings"
-    events_integration: ServiceToServiceSettings | None = None
+    events_integration: OptionalServiceToServiceSettings = Field(default_factory=OptionalServiceToServiceSettings)
     "InNoHassle Events integration settings"
-    room_booking_integration: ServiceToServiceSettings | None = None
+    room_booking_integration: OptionalServiceToServiceSettings = Field(default_factory=OptionalServiceToServiceSettings)
     "InNoHassle Room Booking integration settings"
-    schedule_assistant_integration: ServiceToServiceSettings | None = None
+    schedule_assistant_integration: OptionalServiceToServiceSettings = Field(
+        default_factory=OptionalServiceToServiceSettings
+    )
     "Schedule Assistant integration settings"

@@ -7,7 +7,6 @@ import respx
 
 from src.logging_ import logger
 from src.schedule.config import settings
-from src.schedule.config_schema import SportSettings
 from tests.schedule.constants import SAMPLE_EVENT_GROUP
 from tests.schedule.test_parser_compatibility import CALENDAR
 
@@ -166,11 +165,10 @@ def test_ai_does_not_inherit_profile_mutations(schedule_client, ai_headers, path
     assert schedule_client.post(path, params=params, json=body, headers=ai_headers).status_code == 403
 
 
-def test_ai_sport_keeps_external_accounts_and_sport_token_contract(schedule_client, ai_headers, monkeypatch):
+def test_ai_sport_keeps_external_accounts_and_sport_token_contract(schedule_client, ai_headers):
     # Resolve/cache the real Accounts actor outside the integration-specific mock boundary.
     assert schedule_client.get("/users/me", headers=ai_headers).status_code == 200
-    sport_url = "https://sport-profile.test/api/v3"
-    monkeypatch.setattr(settings, "sport_integration", SportSettings(api_url=sport_url))
+    sport_url = "https://sport.test/api/v3"
     with respx.mock(assert_all_called=True) as mock:
         exchange = mock.get(
             f"{schedule_client.app.state.inh_accounts.api_url}/tokens/generate-sport-token",

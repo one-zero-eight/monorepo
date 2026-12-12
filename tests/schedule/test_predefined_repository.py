@@ -24,7 +24,9 @@ def test_get_user_predefined_returns_group_aliases(
     )
     setup_predefined_data_from_object(predefined)
 
-    group_aliases = schedule_portal.call(predefined_repository.get_user_predefined, me["email"], None)
+    group_aliases = schedule_portal.call(
+        predefined_repository.get_user_predefined, me["email"], schedule_client.app.state.schedule_assistant
+    )
     assert group_aliases == ["predefined-target-group"]
 
 

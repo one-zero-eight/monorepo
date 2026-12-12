@@ -124,11 +124,10 @@ async def find_event_group_by_alias(
 
     if event_group is not None:
         return event_group
-    if assistant is not None:
-        virtual_groups = await assistant.get_event_groups()
-        virtual_group = next((group for group in virtual_groups if group.alias == alias), None)
-        if virtual_group is not None:
-            return ViewEventGroup(**virtual_group.model_dump(), virtual=True)
+    virtual_groups = await assistant.get_event_groups()
+    virtual_group = next((group for group in virtual_groups if group.alias == alias), None)
+    if virtual_group is not None:
+        return ViewEventGroup(**virtual_group.model_dump(), virtual=True)
     raise EventGroupNotFoundException()
 
 
@@ -201,14 +200,13 @@ async def list_event_groups(
     """
 
     groups = await event_groups.read_all()
-    if assistant is not None:
-        local_aliases = {group.alias for group in groups}
-        virtual_groups = await assistant.get_event_groups()
-        groups.extend(
-            ViewEventGroup(**group.model_dump(), virtual=True)
-            for group in virtual_groups
-            if group.alias not in local_aliases
-        )
+    local_aliases = {group.alias for group in groups}
+    virtual_groups = await assistant.get_event_groups()
+    groups.extend(
+        ViewEventGroup(**group.model_dump(), virtual=True)
+        for group in virtual_groups
+        if group.alias not in local_aliases
+    )
     return ListEventGroupsResponse.from_iterable(groups)
 
 

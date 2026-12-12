@@ -1,17 +1,10 @@
-from typing import NoReturn
-
-import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.schedule_assistant import ScheduleAssistantClient as GeneratedScheduleAssistantClient
-from src.clients.schedule_assistant.exceptions import ApiError, ClientError
+from src.clients.schedule_assistant.exceptions import ApiError
 from src.clients.schedule_assistant.models import BatchAliasesIcsRequest
-from src.common_config import ServiceToServiceSettings
-from src.inh_accounts_sdk import InNoHassleAccounts
-
-TIMEOUT = 60
+from src.schedule.exceptions import EventGroupNotFoundException
 
 
 class AssistantEventGroup(BaseModel):
@@ -24,50 +17,35 @@ class AssistantEventGroup(BaseModel):
 
 
 class ScheduleAssistantClient:
-    def __init__(self, accounts: InNoHassleAccounts, integration: ServiceToServiceSettings) -> None:
-        auth = ServiceToServiceAuth(accounts, integration, audience="schedule-assistant")
-        self._http = httpx.AsyncClient(auth=auth)
-        self._api = GeneratedScheduleAssistantClient(self._http, auth.api_url, timeout=TIMEOUT)
-
-    async def aclose(self) -> None:
-        await self._http.aclose()
-
-    @staticmethod
-    def _raise_upstream_error(error: ClientError) -> NoReturn:
-        status = error.status_code if isinstance(error, ApiError) else None
-        detail = f"Schedule Assistant request failed{f' with status {status}' if status else ''}"
-        raise HTTPException(status_code=502, detail=detail) from error
+    def __init__(self, api: GeneratedScheduleAssistantClient, *, enabled: bool) -> None:
+        self.api = api
+        self.enabled = enabled
 
     async def get_event_groups(self) -> list[AssistantEventGroup]:
-        try:
-            response = await self._api.schedule_integration_list_event_groups()
-        except ClientError as error:
-            self._raise_upstream_error(error)
+        if not self.enabled:
+            return []
+        response = await self.api.schedule_integration_list_event_groups()
         return [AssistantEventGroup.model_validate(group.model_dump()) for group in response.event_groups]
 
     async def get_user_predefined(self, email: str) -> list[str]:
-        try:
-            response = await self._api.schedule_integration_get_predefined_aliases(email)
-        except ClientError as error:
-            self._raise_upstream_error(error)
+        if not self.enabled:
+            return []
+        response = await self.api.schedule_integration_get_predefined_aliases(email)
         return response.event_groups
 
     async def get_event_group_ics(self, alias: str) -> bytes:
+        if not self.enabled:
+            raise EventGroupNotFoundException()
         try:
-            response = await self._api.schedule_integration_get_event_group_ics(alias)
-            return response.encode("utf-8")
+            response = await self.api.schedule_integration_get_event_group_ics(alias)
         except ApiError as error:
             if error.status_code == 404:
-                raise HTTPException(status_code=404, detail="Event group not found") from error
-            self._raise_upstream_error(error)
-        except ClientError as error:
-            self._raise_upstream_error(error)
+                raise EventGroupNotFoundException() from error
+            raise
+        return response.encode("utf-8")
 
     async def get_event_groups_ics(self, aliases: list[str]) -> bytes:
-        try:
-            response = await self._api.schedule_integration_get_event_groups_ics(
-                BatchAliasesIcsRequest(aliases=aliases)
-            )
-            return response.encode("utf-8")
-        except ClientError as error:
-            self._raise_upstream_error(error)
+        if not self.enabled:
+            raise HTTPException(502, "Schedule Assistant integration is not configured")
+        response = await self.api.schedule_integration_get_event_groups_ics(BatchAliasesIcsRequest(aliases=aliases))
+        return response.encode("utf-8")

@@ -6,13 +6,10 @@ import pytest
 import respx
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 
 from src.clients.sport_v3.exceptions import ApiError, ResponseValidationError
-from src.common_config import ServiceToServiceSettings
-from src.schedule.config import settings
 from src.schedule.config_schema import SportSettings
-from src.schedule.modules.ics.utils import get_music_room_ics, get_personal_sport_ics
+from src.schedule.modules.ics.utils import get_personal_sport_ics
 from src.schedule.modules.users.schemas import ViewUser
 
 MUSIC_URL = "https://music-room.test/v0"
@@ -21,16 +18,6 @@ ICAL = (
     "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:music@example.com\n"
     "DTSTART:20250101T100000Z\nDTEND:20250101T110000Z\nSUMMARY:Music room\nEND:VEVENT\nEND:VCALENDAR\n"
 )
-
-
-@pytest.fixture
-def integrations(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(
-        settings,
-        "music_room_integration",
-        ServiceToServiceSettings(api_url=MUSIC_URL, local_token=SecretStr("local-test-token")),
-    )
-    monkeypatch.setattr(settings, "sport_integration", SportSettings(api_url=SPORT_URL))
 
 
 def _personal_training(training_id: int, *, checked_in: bool = True, all_day: bool = False) -> dict:
@@ -74,7 +61,7 @@ def _user() -> ViewUser:
     )
 
 
-def test_music_room_public_generated_client(schedule_client: TestClient, integrations):
+def test_music_room_public_generated_client(schedule_client: TestClient):
     with respx.mock(assert_all_called=True) as mock:
         route = mock.get(f"{MUSIC_URL}/s2s/music-room.ics").respond(200, text=ICAL)
         response = schedule_client.get("/music-room.ics")
@@ -86,9 +73,7 @@ def test_music_room_public_generated_client(schedule_client: TestClient, integra
 
 
 @pytest.mark.parametrize("keyed", [False, True])
-def test_music_room_personal_generated_client(
-    schedule_client: TestClient, user_headers: dict[str, str], integrations, keyed: bool
-):
+def test_music_room_personal_generated_client(schedule_client: TestClient, user_headers: dict[str, str], keyed: bool):
     user_id = schedule_client.get("/users/me", headers=user_headers).json()["id"]
     path = "/users/me/music-room.ics"
     params = {}
@@ -111,7 +96,7 @@ def test_music_room_personal_generated_client(
         assert route.calls[0].request.headers["authorization"] == "Bearer local-test-token"
 
 
-def test_music_room_missing_user(schedule_client: TestClient, user_headers: dict[str, str], integrations):
+def test_music_room_missing_user(schedule_client: TestClient, user_headers: dict[str, str]):
     with respx.mock(assert_all_called=True) as mock:
         mock.get(f"{MUSIC_URL}/s2s/users/user_id").respond(
             200, text="null", headers={"Content-Type": "application/json"}
@@ -121,23 +106,20 @@ def test_music_room_missing_user(schedule_client: TestClient, user_headers: dict
     assert response.json()["detail"] == "User not found in music room service"
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "status,content,detail", [(503, "unavailable", "Error fetching calendar"), (200, "bad", "Invalid ICS format")]
+    "status,content,expected,detail",
+    [(503, "unavailable", 502, "Music Room request failed with status 503"), (200, "bad", 400, "Invalid ICS format")],
 )
-async def test_music_room_calendar_errors(schedule_client, integrations, status: int, content: str, detail: str):
+def test_music_room_calendar_errors(schedule_client, status, content, expected, detail):
     with respx.mock(assert_all_called=True) as mock:
         mock.get(f"{MUSIC_URL}/s2s/music-room.ics").respond(status, text=content)
-        chunks = await get_music_room_ics()
-        with pytest.raises(HTTPException, match=detail) as error:
-            _ = [chunk async for chunk in chunks]
-    assert error.value.status_code == 400
+        response = schedule_client.get("/music-room.ics")
+    assert response.status_code == expected
+    assert response.json()["detail"] == detail
 
 
 @pytest.mark.parametrize("keyed", [False, True])
-def test_sport_v3_schedule_contract(
-    schedule_client: TestClient, user_headers: dict[str, str], integrations, keyed: bool
-):
+def test_sport_v3_schedule_contract(schedule_client: TestClient, user_headers: dict[str, str], keyed: bool):
     user_id = schedule_client.get("/users/me", headers=user_headers).json()["id"]
     path = "/users/me/sport.ics"
     params = {}
@@ -195,7 +177,7 @@ def test_sport_v3_schedule_contract(
     [(403, {"detail": "Forbidden"}, ApiError), (200, [{"title": "legacy"}], ResponseValidationError)],
 )
 async def test_sport_v3_rejects_upstream_errors_and_legacy_payload(
-    caller_accounts, integrations, status: int, payload, error
+    caller_accounts, schedule_client, status: int, payload, error
 ):
     with respx.mock(assert_all_called=True) as mock:
         mock.get(f"{caller_accounts.api_url}/tokens/generate-sport-token").respond(
@@ -203,14 +185,14 @@ async def test_sport_v3_rejects_upstream_errors_and_legacy_payload(
         )
         mock.get(f"{SPORT_URL}/users/me/schedule").respond(status, json=payload)
         with pytest.raises(error):
-            await get_personal_sport_ics(_user(), caller_accounts)
+            await get_personal_sport_ics(_user(), caller_accounts, schedule_client.app.state.sport_http)
 
 
 @pytest.mark.asyncio
-async def test_sport_requires_linked_account(caller_accounts, integrations):
+async def test_sport_requires_linked_account(caller_accounts, schedule_client):
     user = _user().model_copy(update={"innohassle_id": None})
     with pytest.raises(HTTPException, match="User has no innohassle account linked") as error:
-        await get_personal_sport_ics(user, caller_accounts)
+        await get_personal_sport_ics(user, caller_accounts, schedule_client.app.state.sport_http)
     assert error.value.status_code == 404
 
 

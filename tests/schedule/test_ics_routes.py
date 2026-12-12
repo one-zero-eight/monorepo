@@ -5,9 +5,7 @@ import icalendar
 import pytest
 import respx
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 
-from src.common_config import ServiceToServiceSettings
 from tests.schedule.conftest import create_event_group
 
 EVENT_ID = "507f1f77bcf86cd799439011"
@@ -60,22 +58,17 @@ def test_personal_all_ics_with_favorites(
 
 
 @pytest.mark.parametrize("path", ["/events.ics", "/workshops.ics"])
-def test_events_ics_not_configured(schedule_client: TestClient, path: str):
+def test_events_ics_not_configured(schedule_client: TestClient, path: str, monkeypatch):
+    monkeypatch.setattr(schedule_client.app.state, "events", None)
     response = schedule_client.get(path)
     assert response.status_code == 404
     assert response.json()["detail"] == "Events are not configured"
 
 
 @pytest.mark.parametrize("path", ["/events.ics", "/workshops.ics"])
-def test_events_ics_proxies_api(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str):
-    from src.schedule.config import settings
+def test_events_ics_proxies_api(schedule_client: TestClient, path: str):
 
     api_url = "https://events.test"
-    monkeypatch.setattr(
-        settings,
-        "events_integration",
-        ServiceToServiceSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
-    )
 
     with respx.mock(assert_all_called=True) as mock:
         route = mock.get(f"{api_url}/s2s/events.ics").mock(return_value=httpx.Response(200, text=EVENT_ICS))
@@ -92,17 +85,10 @@ def test_events_ics_proxies_api(schedule_client: TestClient, monkeypatch: pytest
 def test_personal_events_ics(
     schedule_client: TestClient,
     user_headers: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
     path: str,
     enrolled: bool,
 ):
-    from src.schedule.config import settings
 
-    monkeypatch.setattr(
-        settings,
-        "events_integration",
-        ServiceToServiceSettings(api_url="https://events.test", local_token=SecretStr("local-test-token")),
-    )
     content = EVENT_ICS if enrolled else "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
     with respx.mock(assert_all_called=True) as mock:
         route = mock.get("https://events.test/s2s/users/test-user-1%40innopolis.university/events.ics").respond(
@@ -128,17 +114,10 @@ def test_personal_events_ics(
 def test_user_events_ics_aliases_use_events_key(
     schedule_client: TestClient,
     user_headers: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
     path_suffix: str,
     key_path_suffix: str,
 ):
-    from src.schedule.config import settings
 
-    monkeypatch.setattr(
-        settings,
-        "events_integration",
-        ServiceToServiceSettings(api_url="https://events.test", local_token=SecretStr("local-test-token")),
-    )
     user_id = schedule_client.get("/users/me", headers=user_headers).json()["id"]
     canonical_path = f"/users/{user_id}/events.ics"
     key_response = schedule_client.post(
@@ -172,21 +151,16 @@ def test_events_ics_aliases_in_openapi(schedule_client: TestClient):
     assert "/users/{user_id}/workshops.ics" not in paths
 
 
-def test_music_room_ics_not_configured(schedule_client: TestClient):
+def test_music_room_ics_not_configured(schedule_client: TestClient, monkeypatch):
+    monkeypatch.setattr(schedule_client.app.state, "music_room", None)
     response = schedule_client.get("/music-room.ics")
     assert response.status_code == 404
     assert response.json()["detail"] == "Music room is not configured"
 
 
-def test_music_room_ics_proxies_api(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    from src.schedule.config import settings
+def test_music_room_ics_proxies_api(schedule_client: TestClient):
 
-    api_url = "https://music-room.test"
-    monkeypatch.setattr(
-        settings,
-        "music_room_integration",
-        ServiceToServiceSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
-    )
+    api_url = "https://music-room.test/v0"
 
     ical = (
         "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:music@example.com\n"

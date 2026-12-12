@@ -66,7 +66,8 @@ events_service:
     api_url: http://127.0.0.1:8014
 ```
 
-Name outgoing connections `*_integration`. Omit optional connections to disable them or use `{}` for defaults:
+Name outgoing connections `*_integration`. Schedule and When2Meet use the default URLs unless overridden.
+To turn off an optional integration, set `enabled: false` inside it. The default URLs are
 `https://api.innohassle.ru/<aud>/v0` in development and `http://gateway:8080/<aud>/v0` in production.
 [ServiceToServiceAuth](src/auth/service_to_service.py) sends the process key only to a gateway. For local services
 it uses the integration's `local_token` or obtains a one-day JWT cached privately in `~/.cache/innohassle/`.

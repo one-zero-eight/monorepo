@@ -249,27 +249,21 @@ def test_generated_ai_client_performs_real_draft_and_enrollment_flow(
 
 
 def test_schedule_adapter_reaches_signed_feed_receiver_with_process_credential(
-    events_client, published, make_internal_token, monkeypatch, caller_accounts
+    events_client, published, make_internal_token, caller_accounts
 ):
-    from src.schedule.config import settings as schedule_settings
-    from src.schedule.modules.ics.utils import InternalIntegrationClients
+    from src.auth.service_to_service import service_client
+    from src.clients.events import EventsClient
 
     token = make_internal_token("events", scope="events/s2s", act_sub="all", sub="schedule-process")
-    monkeypatch.setattr(
-        schedule_settings,
-        "events_integration",
-        ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token)),
-    )
+    integration = ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token))
 
     async def roundtrip():
-        adapter = InternalIntegrationClients(transport=httpx.ASGITransport(app=events_client.app))
-        try:
-            adapter.start(caller_accounts)
-            content = await adapter.events().events_s2s_get_events_ics()
+        async with service_client(
+            caller_accounts, integration, "events", EventsClient, transport=httpx.ASGITransport(app=events_client.app)
+        ) as events:
+            content = await events.events_s2s_get_events_ics()
             assert published in content
-            personal = await adapter.events().events_s2s_get_user_events_ics(EMAIL)
+            personal = await events.events_s2s_get_user_events_ics(EMAIL)
             assert icalendar.Calendar.from_ical(personal).walk("VEVENT") == []
-        finally:
-            await adapter.aclose()
 
     events_client.portal.call(roundtrip)

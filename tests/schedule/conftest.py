@@ -7,11 +7,9 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from src.common_config import ServiceToServiceSettings
 from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from tests import conftest_runtime_settings
 from tests.conftest_auth import MakeServiceToken
@@ -86,17 +84,10 @@ def schedule_portal(schedule_client: TestClient):
 
 
 @pytest.fixture
-def schedule_assistant(
-    schedule_client: TestClient, schedule_portal, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[ScheduleAssistantClient]:
-    state = schedule_client.app.state
-    integration = ServiceToServiceSettings(api_url="https://assistant.test", local_token=SecretStr("local-test-token"))
-    assistant = ScheduleAssistantClient(state.inh_accounts, integration)
-    monkeypatch.setattr(state, "schedule_assistant", assistant)
-    try:
-        yield assistant
-    finally:
-        schedule_portal.call(assistant.aclose)
+def schedule_assistant(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> ScheduleAssistantClient:
+    assistant = schedule_client.app.state.schedule_assistant
+    monkeypatch.setattr(assistant, "enabled", True)
+    return assistant
 
 
 @pytest.fixture(scope="session")

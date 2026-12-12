@@ -80,7 +80,7 @@ async def add_favorite(
     Add favorite to current user
     """
     if await event_groups.read_by_alias(group_alias) is None:
-        virtual_groups = await assistant.get_event_groups() if assistant is not None else []
+        virtual_groups = await assistant.get_event_groups()
         if not any(group.alias == group_alias for group in virtual_groups):
             raise EventGroupNotFoundException(detail=f"Event group with alias {group_alias} does not exist")
     updated_user = await users.add_favorite(user_id, group_alias)
