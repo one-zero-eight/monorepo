@@ -109,7 +109,7 @@ async def handle_pages_action(
     if callback_data.action == "reset":
         data = await state.update_data(page_ranges=None)
         assert "confirmation_message_id" in data
-        printer_status = await api_client.get_printer_status(callback_message(callback).chat.id, data.get("printer"))
+        printer_status = await api_client.get_printer_status(state.key.user_id, data.get("printer"))
         caption, markup = format_configure_message(data, printer_status)
         await bot.edit_message_caption(
             caption=caption,
@@ -153,7 +153,7 @@ async def change_settings_pages(message: Message, state: PrinterFSMContext, bot:
     await discard_job_settings_message(data, message, state, bot)
     data = await state.update_data(data)
     assert "confirmation_message_id" in data
-    printer_status = await api_client.get_printer_status(message.chat.id, data.get("printer"))
+    printer_status = await api_client.get_printer_status(state.key.user_id, data.get("printer"))
     caption, markup = format_configure_message(data, printer_status)
     await state.set_state(PrintWork.settings_menu)
     await bot.edit_message_caption(

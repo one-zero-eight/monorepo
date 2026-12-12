@@ -58,7 +58,7 @@ async def apply_settings_sides(
     await state.set_state(ScanWork.settings_menu)
 
     assert "confirmation_message_id" in data
-    scanner_status = await api_client.get_scanner_status(callback_message(callback).chat.id, data.get("scanner"))
+    scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
     text, markup = format_configure_message(data, scanner_status)
     await bot.edit_message_text(
         text=text,
