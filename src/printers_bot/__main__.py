@@ -11,13 +11,18 @@ from src.printers_bot.app import bot, create_dispatcher  # noqa: E402
 
 
 async def main() -> None:
-    dispatcher = create_dispatcher()
-    try:
-        await dispatcher.start_polling(bot)
-    finally:
-        await dispatcher.storage.close()
-        await api_client.aclose()
-        await bot.session.close()
+    from src.accounts_runtime import accounts_lifespan
+    from src.printers_bot.config import settings
+
+    async with accounts_lifespan(None, "printers-bot", settings):
+        dispatcher = create_dispatcher()
+        try:
+            api_client.client()
+            await dispatcher.start_polling(bot)
+        finally:
+            await dispatcher.storage.close()
+            await api_client.aclose()
+            await bot.session.close()
 
 
 asyncio.run(main())

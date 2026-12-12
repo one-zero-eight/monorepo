@@ -5,7 +5,6 @@ import datetime as dtm
 import io
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +32,7 @@ from src.printers_bot.routers.scanning.scan_settings import name_setup, scanner_
 from src.printers_bot.routers.scanning.scanning_states import ScanWork
 from src.printers_bot.routers.scanning.scanning_tools import ScanConfigureCallback, ScanningPausedCallback
 from tests.conftest_runtime_settings import PRINTERS_BOT_TOKEN
+from tests.gateway_boundary import gateway_transport
 
 SCANS = Path(__file__).parent / "fixtures/synthetic_scans.pdf"
 BOT_USER = User(id=987654321, is_bot=True, first_name="Fake Printer Bot")
@@ -105,8 +105,8 @@ class TelegramBoundary(BaseSession):
 
 
 @asynccontextmanager
-async def flow(app, monkeypatch):
-    monkeypatch.setattr(api_client, "_api_url", "http://printers.test")
+async def flow(app, monkeypatch, users, make_internal_token):
+    monkeypatch.setattr(api_client, "_api_url", "https://api.innohassle.ru")
     captured = []
 
     async def capture(request):
@@ -147,10 +147,13 @@ async def flow(app, monkeypatch):
     async with (
         Bot(PRINTERS_BOT_TOKEN, session=session) as bot,
         httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+            transport=gateway_transport(
+                app, "printers", {"inh_svc_printers-bot-test-only": "printers/bot"}, users, make_internal_token
+            ),
             event_hooks={"request": [capture]},
         ) as http,
     ):
+        monkeypatch.setattr(api_client, "_client", None)
         monkeypatch.setattr(api_client, "_http", http)
         with respx.mock(assert_all_called=False, assert_all_mocked=False) as equipment:
             equipment.head("http://printer.test:631").respond(405)
@@ -174,18 +177,8 @@ async def flow(app, monkeypatch):
 
 
 @pytest.fixture
-def bot_flow(printers_client, monkeypatch, inh_accounts_mock_users):
-    for telegram_id in (3001, 3002):
-        user = deepcopy(inh_accounts_mock_users["test-user-1"])
-        user["id"] = f"printer-actor-{telegram_id}"
-        user["innopolis_info"]["email"] = f"printer-actor-{telegram_id}@innopolis.university"
-        user["telegram_info"]["id"] = telegram_id
-        monkeypatch.setitem(inh_accounts_mock_users, user["id"], user)
-    return lambda: flow(printers_client.app, monkeypatch)
-
-
-def requester_id(request):
-    return request.headers["Authorization"].removeprefix("Bearer ").partition(":")[0]
+def bot_flow(printers_client, monkeypatch, inh_accounts_mock_users, make_internal_token):
+    return lambda: flow(printers_client.app, monkeypatch, inh_accounts_mock_users, make_internal_token)
 
 
 def context(dispatcher, bot, chat_id, actor):
@@ -233,12 +226,12 @@ def test_real_dispatcher_upload_and_print_callbacks_keep_two_users_separate(
                 assert await state.get_state() is None
             assert filenames[0] != filenames[1]
             uploaded = [r for r in captured if r.url.path == "/print/prepare"]
-            assert {requester_id(r) for r in uploaded} == {"3001", "3002"}
+            assert {r.headers["X-Telegram-User-Id"] for r in uploaded} == {"3001", "3002"}
             printed = [r for r in captured if r.url.path == "/print/print"]
-            assert [(requester_id(r), r.url.params["filename"]) for r in printed] == list(
+            assert [(r.headers["X-Telegram-User-Id"], r.url.params["filename"]) for r in printed] == list(
                 zip(map(str, actors), filenames, strict=True)
             )
-            assert all(requester_id(r) in {"3001", "3002"} for r in captured)
+            assert all(r.headers["X-Telegram-User-Id"] in {"3001", "3002"} for r in captured)
             assert cups_server.printFile.call_count == 2
             delivery_chats = {getattr(method, "chat_id", None) for method in telegram.calls} - {None}
             assert delivery_chats == set(chats.values())
@@ -308,7 +301,7 @@ def test_real_dispatcher_bot_authored_new_scan_continuation_remove_finish_and_fo
                 ),
             )
             assert await state.get_state() is None
-            assert all(requester_id(r) == "3001" for r in captured)
+            assert all(r.headers["X-Telegram-User-Id"] == "3001" for r in captured)
             assert {r.url.path for r in captured} >= {
                 "/scan/manual/start_scan",
                 "/scan/manual/wait_and_merge",
@@ -374,7 +367,7 @@ def test_group_command_interrupts_only_own_print_or_scan_work(
             )
             cancelled = [request for request in captured if request.url.path == cancel_path]
             assert len(cancelled) == 1
-            assert requester_id(cancelled[0]) == "3001"
+            assert cancelled[0].headers["X-Telegram-User-Id"] == "3001"
             assert await owner.get_state() == ScanWork.settings_menu.state
             assert all(getattr(method, "chat_id", chat_id) == chat_id for method in telegram.calls)
 
@@ -397,7 +390,7 @@ def test_status_background_continuation_uses_fsm_actor_not_bot_reply_sender_or_c
             await dispatcher.feed_update(bot, callback(1, 3001, -1009000, 401, packed))
             await asyncio.wait_for(telegram.markup_updated.wait(), timeout=3)
             assert len(captured) == 2  # catalog plus asynchronous status update
-            assert all(requester_id(request) == "3001" for request in captured)
+            assert all(request.headers["X-Telegram-User-Id"] == "3001" for request in captured)
             assert any(method.__api_method__ == "editMessageReplyMarkup" for method in telegram.calls)
 
     printers_client.portal.call(scenario)
