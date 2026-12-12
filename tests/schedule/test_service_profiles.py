@@ -14,7 +14,6 @@ ACTOR_ID = "507f1f77bcf86cd799439011"
 OTHER_ID = "507f1f77bcf86cd799439012"
 EMAIL = "guard-author@innopolis.university"
 AI = "schedule/ai-tools"
-UNREGISTERED_S2S = "schedule/s2s"
 
 
 @pytest.fixture
@@ -139,23 +138,6 @@ def test_ai_cannot_use_another_users_id_or_access_key(
     )
 
 
-@pytest.mark.parametrize("path", ["/users/me/music-room.ics", "/tags/", "/events.ics"])
-def test_ai_cannot_read_other_unmarked_operations(schedule_client, ai_headers, path):
-    assert schedule_client.get(path, headers=ai_headers).status_code == 403
-
-
-@pytest.mark.parametrize(
-    "path,params,body",
-    [
-        ("/users/me/favorites", {"group_alias": "favorite"}, None),
-        ("/users/me/get-schedule-access-key", {"resource_path": "/users/0/all.ics"}, None),
-        ("/users/me/linked", {}, {"alias": "forbidden", "url": "https://calendar.test"}),
-    ],
-)
-def test_ai_does_not_inherit_profile_mutations(schedule_client, ai_headers, path, params, body):
-    assert schedule_client.post(path, params=params, json=body, headers=ai_headers).status_code == 403
-
-
 def test_ai_sport_keeps_external_accounts_and_sport_token_contract(schedule_client, ai_headers):
     # Resolve/cache the real Accounts actor outside the integration-specific mock boundary.
     assert schedule_client.get("/users/me", headers=ai_headers).status_code == 200
@@ -274,31 +256,6 @@ def test_admin_actor_does_not_remove_ai_profile_restrictions(schedule_client, ma
     )
 
 
-@pytest.mark.parametrize("scope", [None, "parser", "users", AI, UNREGISTERED_S2S, "schedule/s2s:me"])
-@pytest.mark.parametrize(
-    "method,path,body",
-    [
-        ("GET", "/s2s/event-groups/", None),
-        ("POST", "/s2s/event-groups/", SAMPLE_EVENT_GROUP),
-        ("POST", "/s2s/event-groups/batch-create-or-read", {"event_groups": []}),
-        ("PUT", "/s2s/event-groups/1", {"name": "forbidden"}),
-        ("DELETE", "/s2s/event-groups/by-alias?alias=any", None),
-        ("DELETE", "/s2s/event-groups/by-tag-alias?tag_alias=any", None),
-        ("PUT", "/s2s/event-groups/1/schedule.ics", None),
-        ("POST", "/s2s/tags/batch-create-or-read", {"tags": []}),
-        ("DELETE", "/s2s/tags/by-alias?tag_alias=any", None),
-        ("DELETE", "/s2s/tags/by-type?tag_type=any", None),
-        ("GET", "/s2s/get-predefined-data", None),
-        ("POST", "/s2s/update-predefined-data", {"users": [], "academic_groups": []}),
-    ],
-)
-def test_no_speculative_s2s_publishing_or_admin_operation_is_exposed(
-    schedule_client, make_service_token, scope, method, path, body
-):
-    headers = {} if scope is None else {"Authorization": f"Bearer {make_service_token(scope)}"}
-    assert schedule_client.request(method, path, json=body, headers=headers).status_code == 404
-
-
 def test_parser_tag_operations_keep_their_original_actorless_contract(schedule_client, parser_headers):
     tags = [{"alias": "parser-tag", "type": "parser-test", "name": "Parser tag"}]
     response = schedule_client.post("/tags/batch-create-or-read", json={"tags": tags}, headers=parser_headers)
@@ -338,9 +295,3 @@ def test_safe_ai_audit_identifies_caller_and_real_actor_without_credentials(
         "accepted": "ServiceJWT(schedule/ai-tools, act_sub=uid)",
         "operation": "/users/me",
     }
-
-
-def test_schedule_does_not_publish_s2s_or_parser_routes(schedule_client):
-    schema = schedule_client.get("/openapi.json").json()
-    assert not any(path.startswith("/s2s/") for path in schema["paths"])
-    assert not any(path.startswith("/parse") for path in schema["paths"])

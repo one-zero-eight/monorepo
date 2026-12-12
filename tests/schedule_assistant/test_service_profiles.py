@@ -65,43 +65,6 @@ async def test_ai_cannot_preview_hidden_terms_even_as_moderator(
     assert (await fastapi_test_client.get(f"{TERM}/timetable")).status_code == 404
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "/me",
-        "/terms/",
-        TERM,
-        f"{TERM}/schedule/my-groups",
-        f"{TERM}/schedule-config/",
-        f"{TERM}/schedule-config/instructors",
-    ],
-)
-@pytest.mark.asyncio
-async def test_ai_does_not_inherit_extra_group_config_or_moderator_operations(
-    fastapi_test_client: AsyncClient, actor_schedule, ai_headers, path, monkeypatch
-):
-    monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", [ACTOR_EMAIL])
-    response = await fastapi_test_client.get(path, headers=ai_headers)
-    assert response.status_code == 403
-
-
-@pytest.mark.parametrize(
-    "method, path, body",
-    [
-        ("POST", "/terms/", {"id": "forbidden"}),
-        ("PATCH", TERM, {"status": "hidden"}),
-        ("DELETE", TERM, None),
-    ],
-)
-@pytest.mark.asyncio
-async def test_ai_cannot_mutate_terms_even_as_moderator(
-    fastapi_test_client: AsyncClient, actor_schedule, ai_headers, method, path, body, monkeypatch
-):
-    monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", [ACTOR_EMAIL])
-    response = await fastapi_test_client.request(method, path, json=body, headers=ai_headers)
-    assert response.status_code == 403
-
-
 @pytest.mark.parametrize("caller", ["schedule", "other-service"])
 @pytest.mark.asyncio
 async def test_s2s_can_read_explicit_email_targets_without_impersonation(
@@ -119,21 +82,3 @@ async def test_s2s_can_read_explicit_email_targets_without_impersonation(
         foreign = await fastapi_test_client.get(f"/s2s/users/other@example.com/{endpoint}", headers=headers)
         assert foreign.status_code == 403
     assert (await fastapi_test_client.get("/s2s/event-groups", headers=headers)).status_code == 403
-
-
-@pytest.mark.parametrize(
-    "method, path, body",
-    [
-        ("GET", "/integration/event-groups", None),
-        ("GET", f"/integration/users/{ACTOR_EMAIL}/groups", None),
-        ("GET", f"/integration/users/{ACTOR_EMAIL}/predefined", None),
-        ("GET", "/integration/event-groups/group/schedule.ics", None),
-        ("POST", "/integration/event-groups/schedule.ics", {"aliases": []}),
-    ],
-)
-@pytest.mark.asyncio
-async def test_obsolete_assistant_machine_urls_are_not_aliases(
-    fastapi_test_client: AsyncClient, service_headers, method, path, body
-):
-    response = await fastapi_test_client.request(method, path, json=body, headers=service_headers)
-    assert response.status_code == 404

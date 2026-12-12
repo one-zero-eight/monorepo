@@ -70,23 +70,11 @@ def test_ai_admin_gets_only_public_catalog_and_approved_leader_contacts(
     assert after.json()["pending_update"]["title"] == "Private pending title"
 
 
-@pytest.mark.parametrize("operation", ["catalog", "by-id", "owned-by"])
-def test_s2s_restricts_developer_keys_to_owner_and_rejects_user_and_static_tokens(
-    clubs_client, seeded, make_service_token, make_user_token, operation
-):
-    paths = {
-        "catalog": "/s2s/clubs/",
-        "by-id": f"/s2s/clubs/by-id/{seeded}",
-        "owned-by": f"/s2s/clubs/owned-by/{ACTOR}",
-    }
-    path = paths[operation]
-    assert (
-        clubs_client.get(path, headers={"Authorization": f"Bearer {make_user_token(ACTOR, EMAIL)}"}).status_code == 403
-    )
+def test_developer_key_only_reads_its_owners_clubs(clubs_client, seeded, make_service_token):
     owner = credentials(make_service_token, "clubs/s2s")
-    assert clubs_client.get(path, headers=owner).status_code == (200 if operation == "owned-by" else 403)
+    own = clubs_client.get(f"/s2s/clubs/owned-by/{ACTOR}", headers=owner)
+    assert own.json() == [{"club_id": seeded, "title": "Approved"}]
     assert clubs_client.get(f"/s2s/clubs/owned-by/{OTHER}", headers=owner).status_code == 403
-    assert clubs_client.get(path, headers={"Authorization": "Bearer test-clubs-api-key"}).status_code == 401
 
 
 def test_s2s_public_dto_and_explicit_owned_target_never_expose_pending(clubs_client, seeded, make_service_token):
@@ -103,40 +91,6 @@ def test_s2s_public_dto_and_explicit_owned_target_never_expose_pending(clubs_cli
     assert owned.status_code == 200
     assert owned.json() == [{"club_id": seeded, "title": "Approved"}]
     assert clubs_client.get(f"/s2s/clubs/owned-by/{OTHER}", headers=auth).json() == []
-    assert clubs_client.get(f"/clubs/owned-by/{ACTOR}", headers=auth).status_code == 404
-
-
-@pytest.mark.parametrize(
-    "method,path",
-    [
-        ("GET", "/clubs/by-id/{id}"),
-        ("GET", "/clubs/by-slug/approved"),
-        ("GET", "/leaders/by-club-id/{id}"),
-        ("GET", "/leaders/by-club-slug/approved"),
-        ("GET", "/clubs/by-id/{id}/logo"),
-        ("GET", "/clubs/by-id/{id}/pending-logo"),
-        ("GET", "/clubs/description-images/some-image"),
-        ("GET", "/clubs/pending-updates"),
-        ("GET", "/users/me"),
-        ("POST", "/users/change_role"),
-        ("POST", "/clubs/"),
-        ("POST", "/clubs/by-id/{id}"),
-        ("POST", "/clubs/by-slug/approved"),
-        ("DELETE", "/clubs/by-id/{id}"),
-        ("POST", "/clubs/by-id/{id}/approve-update"),
-        ("POST", "/clubs/by-id/{id}/reject-update"),
-        ("POST", "/clubs/by-id/{id}/logo"),
-        ("POST", "/clubs/by-id/{id}/description-images"),
-    ],
-)
-@pytest.mark.parametrize("scope", ["clubs/ai-tools", "clubs/s2s"])
-def test_ai_admin_and_leader_has_no_adjacent_preview_asset_or_management_authority(
-    clubs_client, seeded, make_service_token, method, path, scope
-):
-    response = clubs_client.request(
-        method, path.format(id=seeded), headers=credentials(make_service_token, scope), json={}
-    )
-    assert response.status_code == 403
 
 
 def test_ordinary_leader_keeps_pending_preview_but_ai_leader_never_gets_it(

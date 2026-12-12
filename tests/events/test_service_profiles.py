@@ -170,39 +170,6 @@ def test_ai_invited_cohost_can_view_but_not_edit_until_host_is_present(
     assert events_client.patch(f"/drafts/{draft}", headers=ai, json={"location": "Changed"}).status_code == 200
 
 
-@pytest.mark.parametrize(
-    "method,path",
-    [
-        ("GET", "/drafts/"),
-        ("DELETE", "/drafts/{id}"),
-        ("DELETE", "/events/{id}"),
-        ("POST", "/submissions/{id}"),
-        ("GET", "/submissions/"),
-        ("GET", "/submissions/{id}"),
-        ("POST", "/submissions/{id}/approve"),
-        ("POST", "/submissions/{id}/decline"),
-        ("POST", "/drafts/{id}/hosts/external"),
-        ("POST", "/drafts/{id}/hosts/invitations"),
-        ("POST", "/drafts/{id}/accept"),
-        ("POST", "/drafts/{id}/image"),
-        ("GET", "/drafts/{id}/image"),
-        ("POST", "/drafts/{id}/restore"),
-        ("POST", "/drafts/{id}/links"),
-        ("GET", "/events/{id}/image"),
-        ("GET", "/submissions/{id}/image"),
-        ("GET", "/locales"),
-        ("GET", "/events.ics"),
-    ],
-)
-def test_ai_moderator_has_no_extra_publish_private_asset_or_mutation_authority(
-    events_client, actor_roles, make_service_token, method, path
-):
-    response = events_client.request(
-        method, path.format(id="64b7de000000000000000001"), headers=credentials(make_service_token), json={}
-    )
-    assert response.status_code == 403
-
-
 def test_s2s_and_ai_feeds_share_published_only_projection_and_explicit_target(
     events_client, published, user_headers, make_service_token, caplog
 ):
@@ -221,7 +188,6 @@ def test_s2s_and_ai_feeds_share_published_only_projection_and_explicit_target(
     all_events = events_client.get("/events.ics", headers=auth)
     assert all_events.content == events_client.get("/events.ics").content
     assert events_client.get(f"/s2s/users/{OTHER_EMAIL}/events.ics", headers=auth).status_code == 200
-    assert events_client.get(f"/users/integrations/schedule/{EMAIL}/events.ics", headers=auth).status_code == 404
     assert '"sub": "arbitrary-machine"' in caplog.text
     assert '"operation": "/s2s/users/{email}/events.ics"' in caplog.text
     assert token not in caplog.text

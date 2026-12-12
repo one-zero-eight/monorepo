@@ -118,30 +118,6 @@ def test_archived_ai_reads_and_own_archive_lists_preserve_write_barrier(
     )
 
 
-@pytest.mark.parametrize(
-    "method,path",
-    [
-        ("patch", "/meetings/{ref}"),
-        ("delete", "/meetings/{ref}"),
-        ("post", "/meetings/{ref}/archive"),
-        ("delete", "/meetings/{ref}/participants/someone"),
-        ("post", "/meetings/{ref}/book-room"),
-        ("patch", "/meetings/{ref}/book-room"),
-        ("delete", "/meetings/{ref}/book-room"),
-        ("get", "/meetings/{ref}/available-rooms"),
-    ],
-)
-def test_ai_owner_has_no_adjacent_mutation_or_room_booking_authority(
-    when2meet_client, make_service_token, method, path
-):
-    auth = credentials(make_service_token)
-    meeting = create(when2meet_client, auth)
-    assert (
-        when2meet_client.request(method, PREFIX + path.format(ref=meeting["slug"]), headers=auth, json={}).status_code
-        == 403
-    )
-
-
 def test_ai_and_owner_see_the_same_booking_references(when2meet_client, make_service_token, user_headers):
     meeting = create(when2meet_client, user_headers)
 

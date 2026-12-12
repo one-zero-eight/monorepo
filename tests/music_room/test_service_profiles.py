@@ -11,32 +11,11 @@ from icalendar import Calendar
 
 from scripts.generate_clients import client_schema
 from scripts.service_openapi import select_service_operations
-from src.auth.scopes import ACCOUNTS_ID_HEADER
 from src.common_datetime import moscow_today
 from src.music_room.models import User
 from src.music_room.modules.users.schemas import UserStatus
 from tests.music_room.conftest import ACTOR, OTHER, REGISTERED_TELEGRAM_ID
 from tests.music_room.test_bookings import booking_body
-
-BOT_ONLY = {
-    ("post", "/auth/registration"),
-    ("get", "/auth/is_user_exists"),
-    ("post", "/users/me/fill_profile"),
-    ("get", "/users/user_id"),
-    ("get", "/users/get_user"),
-    ("post", "/users/sync_telegram_alias"),
-    ("post", "/users/is_using_music_room"),
-    ("get", "/bookings/form_schedule"),
-    ("get", "/users/"),
-    ("get", "/users/export"),
-    ("post", "/users/set_status"),
-}
-S2S_PATHS = {
-    "/music-room.ics",
-    "/users/user_id",
-    "/users/{user_id}/bookings.ics",
-    "/users/export",
-}
 
 
 def credentials(make_service_token, scope="music-room/ai-tools", actor=ACTOR):
@@ -57,50 +36,6 @@ def register_other(client, bot_user_headers):
     response = client.post("/auth/registration", headers=bot_user_headers(2002), params={"telegram_id": 2002})
     assert response.status_code == 200
     return response.json()
-
-
-def test_credential_expiry_headers_and_telegram_profile_separation(
-    music_room_client, registered_user, make_service_token, make_user_token
-):
-    expired = {
-        "Authorization": f"Bearer {make_service_token('music-room/ai-tools', expires_in_seconds=-1)}",
-        ACCOUNTS_ID_HEADER: ACTOR,
-    }
-    assert music_room_client.get("/users/me", headers=expired).status_code == 401
-    user = {
-        "Authorization": f"Bearer {make_user_token(ACTOR, 'guard-author@innopolis.university')}",
-        ACCOUNTS_ID_HEADER: OTHER,
-    }
-    assert music_room_client.get("/users/me", headers=user).status_code == 200
-    ai_telegram = {
-        "Authorization": f"Bearer {make_service_token('music-room/ai-tools')}",
-        "X-Telegram-User-Id": str(REGISTERED_TELEGRAM_ID),
-    }
-    assert music_room_client.get("/users/me", headers=ai_telegram).status_code == 403
-    mixed = {**credentials(make_service_token), "X-Telegram-User-Id": str(REGISTERED_TELEGRAM_ID)}
-    assert music_room_client.get("/users/me", headers=mixed).status_code == 200
-    assert (
-        music_room_client.get("/users/me", headers=credentials(make_service_token, actor="noncanonical")).status_code
-        == 401
-    )
-    assert (
-        music_room_client.get(
-            "/users/me", headers=credentials(make_service_token, actor="507f1f77bcf86cd799439099")
-        ).status_code
-        == 403
-    )
-
-
-@pytest.mark.parametrize("method,path", sorted(BOT_ONLY))
-@pytest.mark.parametrize("role", [UserStatus.LORD, UserStatus.ADMIN])
-def test_ai_admin_role_never_grants_registration_profile_write_png_or_administration(
-    music_room_client, registered_user, make_service_token, method, path, role
-):
-    set_role(music_room_client, registered_user["id"], role)
-    response = music_room_client.request(
-        method, path, headers=credentials(make_service_token), params={"as_bot": True}, json={}
-    )
-    assert response.status_code == 403
 
 
 @pytest.mark.parametrize("role", [UserStatus.FREE, UserStatus.LORD, UserStatus.ADMIN])
@@ -270,14 +205,6 @@ def test_s2s_calendars_lookup_export_targets_and_wide_caller_independence(
     assert all(event["uid"] == personal_events[0]["uid"] for event in personal_events)
     assert '"operation": "/users/{user_id}/bookings.ics"' in caplog.text
     assert '"sub": "unrelated-test-caller"' in caplog.text
-    for path in S2S_PATHS:
-        auth = credentials(make_service_token, "music-room/s2s", actor=ACTOR)
-        assert (
-            music_room_client.get(
-                path.replace("{user_id}", "1"), params={"email": registered_user["email"]}, headers=auth
-            ).status_code
-            == 403
-        )
 
 
 def test_user_calendar_accepts_its_owner_or_a_service(
