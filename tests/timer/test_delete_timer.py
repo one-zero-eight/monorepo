@@ -28,7 +28,7 @@ def created_timer(timer_client: TestClient, user_headers: dict[str, str]) -> dic
             session.add(
                 TimerParticipant(
                     timer_id=timer["id"],
-                    user_id="joined-user",
+                    user_id="507f1f77bcf86cd799439052",
                     user_type=TimerUserType.PARTICIPANT,
                     permissions=[TimerPermission.DELETE],
                 )
@@ -39,7 +39,7 @@ def created_timer(timer_client: TestClient, user_headers: dict[str, str]) -> dic
     return timer
 
 
-@pytest.mark.parametrize("user_id", ["test-user-1", "joined-user"])
+@pytest.mark.parametrize("user_id", ["507f1f77bcf86cd799439050", "507f1f77bcf86cd799439052"])
 def test_delete_timer_with_permission(
     timer_client: TestClient, auth_header_factory, user_headers: dict[str, str], created_timer: dict, user_id: str
 ):
@@ -74,7 +74,7 @@ def test_delete_timer_with_permission(
     timer_client.portal.call(verify_deleted)
 
 
-@pytest.mark.parametrize("user_id", ["test-user-1", "joined-user"])
+@pytest.mark.parametrize("user_id", ["507f1f77bcf86cd799439050", "507f1f77bcf86cd799439052"])
 @pytest.mark.parametrize("permissions", [[], [TimerPermission.UPDATE]])
 def test_delete_timer_requires_delete_permission(
     timer_client: TestClient, auth_header_factory, created_timer: dict, user_id: str, permissions: list
@@ -108,7 +108,7 @@ def test_nonparticipant_cannot_delete_timer(
     assert other.status_code == 201
     url = f"/timers/{created_timer['id']}"
     before = timer_client.get(url, headers=user_headers).json()
-    response = timer_client.delete(url, headers=headers, params={"user_id": "test-user-1"})
+    response = timer_client.delete(url, headers=headers, params={"user_id": "507f1f77bcf86cd799439050"})
     assert response.status_code == 404
     assert timer_client.get(url, headers=user_headers).json() == before
 
@@ -153,7 +153,7 @@ def test_delete_timer_during_update(
             },
         )
 
-    headers = auth_header_factory("joined-user", "joined-user@innopolis.university")
+    headers = auth_header_factory("507f1f77bcf86cd799439052", "joined-user@innopolis.university")
 
     def delete():
         barrier.wait()
