@@ -14,26 +14,14 @@ from httpxgen.generator import GenerationError
 from httpxgen.io import write_client
 from httpxgen.openapi import OpenAPISpec
 
-from scripts.export_openapi import SERVICES
-from scripts.service_openapi import Service, verify_operation
+from scripts.export_openapi import CLIENTS
+from scripts.service_openapi import verify_operation
 
 ROOT = Path(__file__).absolute().parent.parent
-CLIENTS = {
-    "clubs": "ClubsClient",
-    "events": "EventsClient",
-    "room_booking": "RoomBookingClient",
-    "schedule": "ScheduleClient",
-    "schedule_assistant": "ScheduleAssistantClient",
-    "maps": "MapsClient",
-    "when2meet": "When2MeetClient",
-    "music_room": "MusicRoomClient",
-    "music_room_bot": "MusicRoomBotClient",
-    "printers": "PrintersClient",
-}
 
 
 def load_schema(service: str) -> dict[str, Any]:
-    if service not in SERVICES:
+    if service not in CLIENTS:
         raise ValueError(f"Unregistered local service: {service}")
     with TemporaryDirectory() as temporary:
         exported = Path(temporary) / "openapi.json"
@@ -93,7 +81,7 @@ def normalize_wire_types(spec: dict[str, Any]) -> dict[str, Any]:
 
 def client_schema(service: str, spec: dict[str, Any]) -> OpenAPISpec:
     spec = deepcopy(spec)
-    receiver = Service(service.replace("_", "-"))
+    receiver = service.replace("_", "-")
     if not spec.get("paths"):
         raise ValueError(f"{service}: no operations selected")
     for path, item in spec["paths"].items():

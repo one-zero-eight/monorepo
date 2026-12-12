@@ -1,7 +1,6 @@
 """Export only the FastAPI routes callable by another service."""
 
 import re
-from enum import StrEnum
 from typing import Any
 
 from fastapi import FastAPI
@@ -19,21 +18,8 @@ from src.auth.scopes import (
 )
 
 
-class Service(StrEnum):
-    SCHEDULE = "schedule"
-    SCHEDULE_ASSISTANT = "schedule-assistant"
-    ROOM_BOOKING = "room-booking"
-    EVENTS = "events"
-    CLUBS = "clubs"
-    MAPS = "maps"
-    MUSIC_ROOM = "music-room"
-    MUSIC_ROOM_BOT = "music-room-bot"
-    PRINTERS = "printers"
-    WHEN2MEET = "when2meet"
-
-
 def select_service_operations(service: str, app: FastAPI) -> dict[str, Any]:
-    receiver = Service(service.replace("_", "-"))
+    receiver = service.replace("_", "-")
     validate_routes(app, receiver)
     selected = [
         (route, policy)
@@ -55,7 +41,7 @@ def select_service_operations(service: str, app: FastAPI) -> dict[str, Any]:
     return schema
 
 
-def verify_operation(service: Service, path: str, operation: dict[str, Any], spec: dict[str, Any]) -> None:
+def verify_operation(service: str, path: str, operation: dict[str, Any], spec: dict[str, Any]) -> None:
     options = operation.get("x-accepts", [])
     if options == [] and "x-accepts" in operation:
         raise ValueError(f"Empty x-accepts: {path}")
