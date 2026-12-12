@@ -181,7 +181,23 @@ def test_ai_can_only_cancel_own_booking_even_as_privileged_actor(
     assert bot_cancel.status_code == (200 if role == UserStatus.LORD else 403)
 
 
-def test_ai_daily_occupancy_has_no_foreign_ids_or_contacts_and_does_not_mutate_user_projection(
+@pytest.mark.parametrize("status", [UserStatus.LORD, UserStatus.ADMIN, UserStatus.BANNED, UserStatus.SENIOR])
+def test_ai_uses_ordinary_quotas_without_admin_privileges(
+    music_room_client, registered_user, make_service_token, status
+):
+    set_role(music_room_client, registered_user["id"], status)
+    effective = UserStatus.FREE if status in (UserStatus.LORD, UserStatus.ADMIN) else status
+    ai = credentials(make_service_token)
+    for period, limit in [
+        ("daily", effective.max_hours_to_book_per_day()),
+        ("weekly", effective.max_hours_to_book_per_week()),
+    ]:
+        response = music_room_client.get(f"/users/me/remaining_{period}_hours", headers=ai)
+        assert response.status_code == 200
+        assert response.json() == pytest.approx(limit)
+
+
+def test_ai_reads_the_same_daily_bookings_as_users(
     music_room_client, registered_user, make_service_token, bot_user_headers
 ):
     register_other(music_room_client, bot_user_headers)
@@ -193,13 +209,12 @@ def test_ai_daily_occupancy_has_no_foreign_ids_or_contacts_and_does_not_mutate_u
     params = {"date": body["time_start"][:10]}
     ai = music_room_client.get("/bookings/daily_bookings", params=params, headers=auth)
     assert ai.status_code == 200
-    busy = next(booking for booking in ai.json() if booking["time_start"] == body["time_start"])
-    assert set(busy) == {"time_start", "time_end"}
-    assert "musician_2002" not in ai.text
-    assert any(booking.get("id") == own["id"] for booking in ai.json())
-    user_view = music_room_client.get("/bookings/daily_bookings", params=params)
-    assert len(user_view.json()) == 2
-    assert all("user_alias" in booking for booking in user_view.json())
+    user_view = music_room_client.get(
+        "/bookings/daily_bookings", params=params, headers=bot_user_headers(REGISTERED_TELEGRAM_ID)
+    )
+    assert ai.json() == user_view.json()
+    assert {booking["id"] for booking in ai.json()} == {own["id"], foreign.json()["id"]}
+    assert "musician_2002" in ai.text
     assert music_room_client.get("/bookings/form_schedule", headers=auth).status_code == 403
     assert (
         music_room_client.get(

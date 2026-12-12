@@ -47,7 +47,7 @@ S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 class MusicActor:
     user: UserClaims
     local_user_id: int | None
-    own_bookings_only: bool
+    status: UserStatus
 
     @property
     def user_id(self) -> int:
@@ -63,11 +63,11 @@ async def resolve_actor(auth: Auth, users: SqlUserRepository) -> MusicActor:
     telegram_user_id = await users.get_user_id(telegram_id=telegram_id) if telegram_id is not None else None
     if email_id is not None and telegram_user_id is not None and email_id != telegram_user_id:
         raise HTTPException(403, "Not enough permissions")
-    return MusicActor(
-        auth.user,
-        email_id if email_id is not None else telegram_user_id,
-        own_bookings_only=auth.via_ai,
-    )
+    user_id = email_id if email_id is not None else telegram_user_id
+    status = await users.get_status(user_id) if user_id is not None else UserStatus.FREE
+    if auth.via_ai and status in (UserStatus.ADMIN, UserStatus.LORD):
+        status = UserStatus.FREE
+    return MusicActor(auth.user, user_id, status)
 
 
 async def get_bot_actor(auth: UserOrBotDep, users: UserRepoDep) -> MusicActor:
@@ -87,8 +87,8 @@ ActorDep = Annotated[MusicActor, Depends(get_actor)]
 UserActorDep = Annotated[MusicActor, Depends(get_user_actor)]
 
 
-async def require_role(actor: MusicActor, users: SqlUserRepository, roles: frozenset[UserStatus]) -> None:
-    if await users.get_status(actor.user_id) not in roles:
+def require_role(actor: MusicActor, roles: frozenset[UserStatus]) -> None:
+    if actor.status not in roles:
         raise HTTPException(403, "Not enough permissions")
 
 
@@ -103,4 +103,4 @@ async def check_lookup(
         and (alias is None or (own is not None and alias == own.alias))
     ):
         return
-    await require_role(actor, users, frozenset({UserStatus.ADMIN, UserStatus.LORD}))
+    require_role(actor, frozenset({UserStatus.ADMIN, UserStatus.LORD}))

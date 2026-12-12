@@ -23,13 +23,13 @@ ADMIN_ROLES = frozenset({UserStatus.LORD, UserStatus.ADMIN})
     response_class=Response,
 )
 async def get_list_of_all_users(user_repo: UserRepoDep, verified: BotActorDep) -> Response:
-    await require_role(verified, user_repo, ADMIN_ROLES)
+    require_role(verified, ADMIN_ROLES)
     return await export_users(user_repo)
 
 
 @router.get("/users/")
 async def get_all_users(user_repo: UserRepoDep, verification: BotActorDep) -> list[ViewUser]:
-    await require_role(verification, user_repo, ADMIN_ROLES)
+    require_role(verification, ADMIN_ROLES)
     return await user_repo.get_all_users()
 
 
@@ -51,7 +51,7 @@ async def get_remaining_weekly_hours(
         dtm.date | None, Query(description="Date for quota calculation; defaults to server-side today")
     ] = None,
 ) -> float:
-    return await user_repo.remaining_weekly_hours(verified.user_id, date or moscow_today())
+    return await user_repo.remaining_weekly_hours(verified.user_id, date or moscow_today(), verified.status)
 
 
 @router.get("/users/me/remaining_daily_hours")
@@ -62,7 +62,7 @@ async def get_remaining_daily_hours(
         dtm.date | None, Query(description="Date for quota calculation; defaults to server-side today")
     ] = None,
 ) -> float:
-    return await user_repo.remaining_daily_hours(verified.user_id, date or moscow_today())
+    return await user_repo.remaining_daily_hours(verified.user_id, date or moscow_today(), verified.status)
 
 
 @router.get("/users/user_id")
@@ -108,7 +108,7 @@ async def set_user_status(
     email: str | None = None,
     alias: str | None = None,
 ) -> Response:
-    await require_role(verified, user_repo, frozenset({UserStatus.ADMIN}))
+    require_role(verified, frozenset({UserStatus.ADMIN}))
     user_id = await user_repo.get_user_id(telegram_id=telegram_id, email=email, alias=alias)
     try:
         await user_repo.set_status(user_id=user_id, status=status)

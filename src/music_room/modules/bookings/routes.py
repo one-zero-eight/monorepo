@@ -25,7 +25,7 @@ from src.music_room.exceptions import (
     NotEnoughWeeklyHoursToBook,
     NotWorkingHours,
 )
-from src.music_room.modules.bookings.schemas import BusyBooking, CreateBooking, ViewBooking
+from src.music_room.modules.bookings.schemas import CreateBooking, ViewBooking
 from src.music_room.modules.users.schemas import UserStatus
 from src.music_room.tools import count_duration, is_offset_correct, is_sc_working
 
@@ -51,10 +51,16 @@ async def create_booking(
 
     booking_duration = count_duration(booking.time_start, booking.time_end)
 
-    if await user_repo.remaining_daily_hours(user_id, booking.time_start.date()) - booking_duration < 0:
+    if (
+        await user_repo.remaining_daily_hours(user_id, booking.time_start.date(), verified.status) - booking_duration
+        < 0
+    ):
         raise NotEnoughDailyHoursToBook()
 
-    if await user_repo.remaining_weekly_hours(user_id, booking.time_start.date()) - booking_duration < 0:
+    if (
+        await user_repo.remaining_weekly_hours(user_id, booking.time_start.date(), verified.status) - booking_duration
+        < 0
+    ):
         raise NotEnoughWeeklyHoursToBook()
 
     if not is_offset_correct(booking.time_start):
@@ -64,17 +70,13 @@ async def create_booking(
 
 
 @router.delete("/bookings/{booking_id}")
-async def delete_booking(
-    user_repo: UserRepoDep, booking_repo: BookingRepoDep, booking_id: int, verified: ActorDep
-) -> bool:
+async def delete_booking(booking_repo: BookingRepoDep, booking_id: int, verified: ActorDep) -> bool:
     booking = await booking_repo.get_booking(booking_id)
 
     if booking is None:
         raise NoSuchBooking()
 
-    if booking.user_id != verified.user_id and (
-        verified.own_bookings_only or await user_repo.get_status(verified.user_id) != UserStatus.LORD
-    ):
+    if booking.user_id != verified.user_id and verified.status != UserStatus.LORD:
         raise HTTPException(403, "Not enough permissions")
 
     return await booking_repo.delete_booking(booking_id)
@@ -110,16 +112,5 @@ async def form_schedule(
 
 
 @router.get("/bookings/daily_bookings")
-async def daily_bookings(
-    booking_repo: BookingRepoDep, user_repo: UserRepoDep, date: dtm.date, auth: PublicOrBotOrAiDep
-) -> list[ViewBooking | BusyBooking]:
-    bookings = await booking_repo.get_daily_bookings(date)
-    if auth is not None and auth.via_ai:
-        actor = await resolve_actor(auth, user_repo)
-        return [
-            booking
-            if booking.user_id == actor.local_user_id
-            else BusyBooking(time_start=booking.time_start, time_end=booking.time_end)
-            for booking in bookings
-        ]
-    return list(bookings)
+async def daily_bookings(booking_repo: BookingRepoDep, date: dtm.date, _: PublicOrBotOrAiDep) -> list[ViewBooking]:
+    return await booking_repo.get_daily_bookings(date)

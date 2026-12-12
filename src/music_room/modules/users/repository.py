@@ -7,7 +7,6 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.common_datetime import moscow_today
 from src.music_room.exceptions import UserExists
 from src.music_room.models import Booking, User
 from src.music_room.modules.users.schemas import CreateUser, FillUserProfile, UserStatus, ViewUser
@@ -99,10 +98,8 @@ class SqlUserRepository:
 
         return user_id
 
-    async def remaining_weekly_hours(self, user_id: int | None, date: dtm.date | None = None) -> float:
+    async def remaining_weekly_hours(self, user_id: int, date: dtm.date, status: UserStatus) -> float:
         session = self.session
-        if date is None:
-            date = moscow_today()
         start_of_week = date - dtm.timedelta(days=date.weekday())
         end_of_week = start_of_week + dtm.timedelta(days=7)
         query = select(Booking).where(
@@ -114,10 +111,9 @@ class SqlUserRepository:
         spent_hours = 0.0
         for obj in objs:
             spent_hours += float(count_duration(obj.time_start, obj.time_end))
-        status = await self.get_status(user_id)
         return status.max_hours_to_book_per_week() - spent_hours
 
-    async def remaining_daily_hours(self, user_id: int | None, date: dtm.date) -> float:
+    async def remaining_daily_hours(self, user_id: int, date: dtm.date, status: UserStatus) -> float:
         session = self.session
         query = select(Booking).where(
             and_(
@@ -131,7 +127,6 @@ class SqlUserRepository:
         spent_hours = 0.0
         for obj in objs:
             spent_hours += float(count_duration(obj.time_start, obj.time_end))
-        status = await self.get_status(user_id)
         return status.max_hours_to_book_per_day() - spent_hours
 
     async def get_user_id(
