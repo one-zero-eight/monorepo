@@ -32,7 +32,7 @@ import exchangelib.errors
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import Field
 
-from src.room_booking.dependencies import ApiKeyDep
+from src.room_booking.dependencies import S2SDep
 from src.room_booking.modules.bmp.repository import bmp_repository
 from src.room_booking.modules.bmp.schemas import (
     BmpBooking,
@@ -60,7 +60,7 @@ TRANSIENT_ERRORS = (
 )
 "exchangelib raises these for connections reset or timed out on the way, and for transient 5xx"
 
-router = APIRouter(tags=["BMP Specialist"], prefix="/bmp")
+router = APIRouter(tags=["BMP Specialist"], prefix="/s2s/bmp")
 
 BatchSize = Field(min_length=1, max_length=MAX_BATCH)
 
@@ -82,7 +82,7 @@ async def _exchange[T](function: Callable[..., T], *args: object) -> T:
 
 
 @router.post("/bookings")
-async def create_bookings(_: ApiKeyDep, requests: Annotated[list[BmpCreateRequest], BatchSize]) -> list[BmpCreated]:
+async def create_bookings(_: S2SDep, requests: Annotated[list[BmpCreateRequest], BatchSize]) -> list[BmpCreated]:
     """Create meetings with invitations to their rooms; results are in the order of the requests."""
     for request in requests:
         if request.start >= request.end:
@@ -93,13 +93,13 @@ async def create_bookings(_: ApiKeyDep, requests: Annotated[list[BmpCreateReques
 
 
 @router.post("/bookings/status")
-async def booking_status(_: ApiKeyDep, booking_ids: Annotated[list[str], BatchSize]) -> list[BmpStatus]:
+async def booking_status(_: S2SDep, booking_ids: Annotated[list[str], BatchSize]) -> list[BmpStatus]:
     """Whether each meeting still exists, and the room's answer."""
     return await _exchange(bmp_repository.status, booking_ids)
 
 
 @router.post("/bookings/update")
-async def update_bookings(_: ApiKeyDep, requests: Annotated[list[BmpUpdateRequest], BatchSize]) -> list[BmpUpdated]:
+async def update_bookings(_: S2SDep, requests: Annotated[list[BmpUpdateRequest], BatchSize]) -> list[BmpUpdated]:
     """Change existing meetings or occurrences; send updates to attendees without creating new meetings.
 
     Shortening a series with edited or deleted occurrences deletes its occurrences after the new end
@@ -124,14 +124,14 @@ async def update_bookings(_: ApiKeyDep, requests: Annotated[list[BmpUpdateReques
 
 
 @router.post("/bookings/delete")
-async def delete_bookings(_: ApiKeyDep, requests: Annotated[list[BmpDeleteRequest], BatchSize]) -> list[BmpDeleted]:
+async def delete_bookings(_: S2SDep, requests: Annotated[list[BmpDeleteRequest], BatchSize]) -> list[BmpDeleted]:
     """Delete meetings, series or single occurrences, sending cancellations to the rooms."""
     return await _exchange(bmp_repository.delete, requests)
 
 
 @router.post("/bookings/released")
 async def room_release(
-    _: ApiKeyDep, windows: Annotated[list[BmpRoomWindow], Field(min_length=1, max_length=MAX_WINDOWS)]
+    _: S2SDep, windows: Annotated[list[BmpRoomWindow], Field(min_length=1, max_length=MAX_WINDOWS)]
 ) -> list[BmpRoomRelease]:
     """Whether rooms are free again at times that a move or cancellation vacated.
 
@@ -145,7 +145,7 @@ async def room_release(
 
 @router.get("/bookings")
 async def list_bookings(
-    _: ApiKeyDep,
+    _: S2SDep,
     start: Annotated[MSKDatetime, Query()],
     end: Annotated[MSKDatetime, Query()],
 ) -> list[BmpBooking]:

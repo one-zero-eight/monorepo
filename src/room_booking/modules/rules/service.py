@@ -1,24 +1,20 @@
 import datetime as dtm
 from typing import Literal
 
-from src.inh_accounts_sdk import InnopolisInfo, UserSchema
+from src.auth import UserClaims
 from src.room_booking.modules.bookings.exchange_repository import to_msk
 from src.room_booking.modules.rooms.repository import Room, room_repository
 
 type Role = Literal["none", "student", "staff"]
 
 
-def can_use_recurrence(*, email: str, user: UserSchema | None = None) -> bool:
-    if user is None:
-        return False
-    if user.innohassle_admin:
-        return True
-    return user.innopolis_info.is_staff
+def can_use_recurrence(*, email: str, user: UserClaims | None = None) -> bool:
+    return user is not None and bool({"staff", "innohassle_admin"}.intersection(user.roles))
 
 
 def can_book(
     *,
-    user: InnopolisInfo,
+    user: UserClaims,
     room: Room,
     start: dtm.datetime,
     end: dtm.datetime,
@@ -42,9 +38,9 @@ def can_book(
     booking_longer_than_3_hours = end - start > dtm.timedelta(hours=3)
 
     highest_role: Role = "none"
-    if user.is_student:
+    if "student" in user.roles:
         highest_role = "student"
-    if user.is_staff:
+    if "staff" in user.roles:
         highest_role = "staff"
 
     return check_rules(

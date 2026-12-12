@@ -84,7 +84,7 @@ def test_upload_description_image_forbidden_for_non_leader(
     admin_headers = _admin_headers(clubs_client, superadmin_headers, user_headers)
     create_response = clubs_client.post(
         "/clubs/",
-        json=_club_payload("desc-img-forbidden", leader_id="test-user-1"),
+        json=_club_payload("desc-img-forbidden", leader_id="507f1f77bcf86cd799439050"),
         headers=admin_headers,
     )
     assert create_response.status_code == 200
@@ -108,7 +108,7 @@ def test_upload_description_image_as_leader(
     admin_headers = _admin_headers(clubs_client, superadmin_headers, user_headers)
     create_response = clubs_client.post(
         "/clubs/",
-        json=_club_payload("desc-img-leader", leader_id="test-user-1"),
+        json=_club_payload("desc-img-leader", leader_id="507f1f77bcf86cd799439050"),
         headers=admin_headers,
     )
     assert create_response.status_code == 200
@@ -171,7 +171,7 @@ def test_upload_description_image_returns_400_for_invalid_content_type(
     admin_headers = _admin_headers(clubs_client, superadmin_headers, user_headers)
     create_response = clubs_client.post(
         "/clubs/",
-        json=_club_payload("desc-img-invalid", leader_id="test-user-1"),
+        json=_club_payload("desc-img-invalid", leader_id="507f1f77bcf86cd799439050"),
         headers=admin_headers,
     )
     assert create_response.status_code == 200
@@ -194,7 +194,7 @@ def test_upload_description_image_converts_to_webp(
     admin_headers = _admin_headers(clubs_client, superadmin_headers, user_headers)
     create_response = clubs_client.post(
         "/clubs/",
-        json=_club_payload("desc-img-webp", leader_id="test-user-1"),
+        json=_club_payload("desc-img-webp", leader_id="507f1f77bcf86cd799439050"),
         headers=admin_headers,
     )
     assert create_response.status_code == 200
@@ -229,7 +229,7 @@ def test_get_description_image_is_public(
     admin_headers = _admin_headers(clubs_client, superadmin_headers, user_headers)
     create_response = clubs_client.post(
         "/clubs/",
-        json=_club_payload("desc-img-public", leader_id="test-user-1"),
+        json=_club_payload("desc-img-public", leader_id="507f1f77bcf86cd799439050"),
         headers=admin_headers,
     )
     assert create_response.status_code == 200

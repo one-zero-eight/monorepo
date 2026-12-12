@@ -13,7 +13,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from src.clients.printers import Printer, PrinterStatus
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_states import PrintWork
 from src.printers_bot.routers.printing.printing_tools import (
@@ -28,7 +28,9 @@ from src.printers_bot.routers.tools import ensure_same_structural_message
 router = Router(name="printer_choice")
 
 
-async def start_printer_setup(callback_or_message: CallbackQuery | Message, state: PrinterFSMContext, bot: Bot):
+async def start_printer_setup(
+    callback_or_message: CallbackQuery | Message, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi
+):
     await state.set_state(PrintWork.setup_printer)
 
     text = f"🖨📠 Choose {html.bold('the printer')}"
@@ -44,11 +46,14 @@ async def start_printer_setup(callback_or_message: CallbackQuery | Message, stat
             msg,
             printers,
             state,
+            api_client=api_client,
         )
     )
 
 
-async def update_printer_statuses(job_settings_message: Message, printers: list[Printer], state: PrinterFSMContext):
+async def update_printer_statuses(
+    job_settings_message: Message, printers: list[Printer], state: PrinterFSMContext, api_client: PrintersApi
+):
     printers_or_statuses: dict[str, PrinterStatus | Printer] = {}
     for elem in printers:
         printers_or_statuses[elem.cups_name] = elem
@@ -82,14 +87,14 @@ def printers_keyboard(statuses_and_printers: Sequence[PrinterStatus | Printer]) 
 
 
 @router.callback_query(PrintWork.settings_menu, MenuCallback.filter(F.menu == "printer"))
-async def job_settings_printer(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot):
+async def job_settings_printer(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi):
     await callback.answer()
-    await start_printer_setup(callback, state, bot)
+    await start_printer_setup(callback, state, bot, api_client=api_client)
 
 
 @router.callback_query(PrintWork.setup_printer, PrinterCallback.filter())
 async def apply_settings_printer(
-    callback: CallbackQuery, callback_data: PrinterCallback, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery, callback_data: PrinterCallback, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi
 ):
     printer_cups_name = callback_data.cups_name
     printer = await api_client.get_printer(state.key.user_id, printer_cups_name)

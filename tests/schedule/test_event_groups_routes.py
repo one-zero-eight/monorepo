@@ -100,16 +100,8 @@ def test_batch_create_or_read(schedule_client: TestClient, parser_headers: dict[
     assert second_ids == first_ids
 
 
-def test_list_and_read_include_assistant_groups(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    from src.schedule.config import settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
-
+def test_list_and_read_include_assistant_groups(schedule_client: TestClient, schedule_assistant):
     api_url = "https://assistant.test"
-    monkeypatch.setattr(
-        settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url),
-    )
     payload = {
         "event_groups": [
             {
@@ -124,7 +116,7 @@ def test_list_and_read_include_assistant_groups(schedule_client: TestClient, mon
     }
 
     with respx.mock(assert_all_called=True) as mock:
-        route = mock.get(f"{api_url}/integration/event-groups").mock(return_value=httpx.Response(200, json=payload))
+        route = mock.get(f"{api_url}/s2s/event-groups").mock(return_value=httpx.Response(200, json=payload))
         list_response = schedule_client.get("/event-groups/")
         read_response = schedule_client.get("/event-groups/by-alias", params={"alias": "virtual-group"})
 

@@ -8,41 +8,6 @@ class CustomHTTPException(HTTPException):
     responses: ClassVar[dict[int | str, dict[str, Any]]]
 
 
-class IncorrectCredentialsException(CustomHTTPException):
-    """
-    HTTP_401_UNAUTHORIZED
-    """
-
-    def __init__(self, no_credentials: bool = False):
-        if no_credentials:
-            super().__init__(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=self.responses[401]["description"],
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        else:
-            super().__init__(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=self.responses[401]["description"],
-            )
-
-    responses: ClassVar = {401: {"description": "Unable to verify credentials OR Credentials not provided"}}
-
-
-class ForbiddenException(CustomHTTPException):
-    """
-    HTTP_403_FORBIDDEN
-    """
-
-    def __init__(self):
-        super().__init__(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=self.responses[403]["description"],
-        )
-
-    responses: ClassVar = {403: {"description": "Access denied, not enough permissions"}}
-
-
 class InvalidReturnToURL(CustomHTTPException):
     """
     HTTP_400_BAD_REQUEST

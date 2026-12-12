@@ -6,31 +6,30 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
     generate_unique_operation_id,
     tune_fastapi,
 )
-from src.inh_accounts_sdk import inh_accounts
 from src.logging_ import logger
-from src.timer.config import settings
+from src.timer.config import root_settings, settings
 from src.timer.db.storage import SQLAlchemyStorage
 from src.timer.routes import router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
-    try:
-        await inh_accounts.update_key_set()
-        async with storage.engine.connect() as connection:
-            await connection.execute(text("SELECT 1"))
-        app.state.sql_storage = storage
-        yield
-    finally:
-        await storage.close_connection()
-        await inh_accounts.aclose()
+    async with accounts_lifespan(app, "timer", settings.accounts, root_settings):
+        storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
+        try:
+            async with storage.engine.connect() as connection:
+                await connection.execute(text("SELECT 1"))
+            app.state.sql_storage = storage
+            yield
+        finally:
+            await storage.close_connection()
 
 
 app = FastAPI(
@@ -49,7 +48,7 @@ app = FastAPI(
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="timer")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="timer")
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=settings.cors_allow_origin_regex,

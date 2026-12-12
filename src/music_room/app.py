@@ -4,11 +4,15 @@ import asyncio
 import contextlib
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from functools import partial
 
 from fastapi import FastAPI
 from sqlalchemy import select
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
+from src.auth.service_to_service import service_client
+from src.clients.music_room_bot import MusicRoomBotClient
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
@@ -16,31 +20,36 @@ from src.common_fastapi import (
     popule_openapi_tags,
     tune_fastapi,
 )
-from src.inh_accounts_sdk import inh_accounts
 from src.logging_ import logger
-from src.music_room.config import settings
+from src.music_room.config import root_settings, settings
 from src.music_room.notifications import run_booking_notifications
 from src.music_room.storage import SQLAlchemyStorage
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
-    notifications: asyncio.Task[None] | None = None
-    try:
-        await inh_accounts.update_key_set()
-        async with storage.engine.connect() as connection:
-            await connection.execute(select(1))
-        app.state.sql_storage = storage
-        notifications = asyncio.create_task(run_booking_notifications(storage), name="booking-notifications")
-        yield
-    finally:
-        if notifications is not None:
-            notifications.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await notifications
-        await storage.close_connection()
-        await inh_accounts.aclose()
+    async with (
+        accounts_lifespan(app, "music-room", settings.accounts, root_settings) as accounts,
+        service_client(
+            accounts, settings.music_room_bot_integration, "music-room-bot", partial(MusicRoomBotClient, timeout=5)
+        ) as bot_client,
+    ):
+        storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
+        notifications: asyncio.Task[None] | None = None
+        try:
+            async with storage.engine.connect() as connection:
+                await connection.execute(select(1))
+            app.state.sql_storage = storage
+            notifications = asyncio.create_task(
+                run_booking_notifications(storage, bot_client), name="booking-notifications"
+            )
+            yield
+        finally:
+            if notifications is not None:
+                notifications.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await notifications
+            await storage.close_connection()
 
 
 app = FastAPI(
@@ -84,7 +93,7 @@ Useful links:
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="music_room")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="music_room")
 
 app.add_middleware(
     CORSMiddleware,

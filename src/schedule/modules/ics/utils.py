@@ -16,86 +16,21 @@ from fastapi import HTTPException
 
 from src.clients.events import EventsClient
 from src.clients.music_room import MusicRoomClient
-from src.clients.music_room.exceptions import ApiError as MusicRoomApiError
 from src.clients.room_booking import RoomBookingClient
 from src.clients.room_booking.models import Booking
-from src.clients.sport_v3 import SportV3Client
 from src.clients.sport_v3.models import TrainingInfoPersonalSchema
-from src.inh_accounts_sdk import inh_accounts
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
-from src.schedule.config import settings
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
 from src.schedule.modules.predefined.repository import predefined_repository
+from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
+from src.schedule.modules.sport.client import SportScheduleClient
 from src.schedule.modules.users.schemas import ViewUser
 from src.schedule.utils import aware_utcnow, get_base_calendar, locate_ics_by_path
 
 TIMEOUT = 60
 MAX_SIZE = 10 * 1024 * 1024
 MOSCOW_TZ = dtm.timezone(dtm.timedelta(hours=3), name="Europe/Moscow")
-
-
-class InternalIntegrationClients:
-    def __init__(self) -> None:
-        self._http: httpx.AsyncClient | None = None
-
-    def _session(self) -> httpx.AsyncClient:
-        if self._http is None:
-            self._http = httpx.AsyncClient()
-        return self._http
-
-    def events(self) -> EventsClient:
-        integration = settings.events
-        if integration is None:
-            raise HTTPException(status_code=404, detail="Events are not configured")
-        return EventsClient(
-            self._session(),
-            base_url=integration.api_url,
-            headers={"Authorization": f"Bearer {integration.api_key.get_secret_value()}"},
-            credentials={"Bearer": integration.api_key.get_secret_value()},
-            timeout=TIMEOUT,
-        )
-
-    def room_booking(self) -> RoomBookingClient:
-        integration = settings.room_booking
-        if integration is None:
-            raise HTTPException(status_code=404, detail="Room booking service is not configured")
-        return RoomBookingClient(
-            self._session(),
-            base_url=integration.api_url,
-            credentials={"Bearer": integration.api_key.get_secret_value()},
-            timeout=TIMEOUT,
-        )
-
-    def music_room(self) -> MusicRoomClient:
-        integration = settings.music_room
-        if integration is None:
-            raise HTTPException(status_code=404, detail="Music room is not configured")
-        return MusicRoomClient(
-            self._session(),
-            base_url=integration.api_url,
-            credentials={"Bearer": integration.api_key.get_secret_value()},
-            timeout=TIMEOUT,
-        )
-
-    def sport(self, token: str) -> SportV3Client:
-        return SportV3Client(
-            self._session(),
-            base_url=settings.sport.api_url,
-            credentials={"Bearer": token},
-            timeout=TIMEOUT,
-        )
-
-    async def aclose(self) -> None:
-        if self._http is not None:
-            await self._http.aclose()
-            self._http = None
-
-
-_internal_integration_clients = InternalIntegrationClients()
-
-
-async def close_internal_integration_clients() -> None:
-    await _internal_integration_clients.aclose()
 
 
 def _as_event(component: object) -> icalendar.Event:
@@ -225,7 +160,8 @@ async def _generate_ics_from_multiple(
         vevents = calendar.walk(name="VEVENT")
         for vevent in vevents:
             vevent: icalendar.Event
-            vevent["x-wr-origin"] = calendar["x-wr-calname"]
+            if "x-wr-calname" in calendar:
+                vevent["x-wr-origin"] = calendar["x-wr-calname"]
             yield vevent.to_ical()
     if external_ics is not None:
         external_calendar = icalendar.Calendar.from_ical(external_ics)
@@ -238,12 +174,10 @@ async def _generate_ics_from_multiple(
 async def get_personal_event_groups_ics(
     user: ViewUser,
     event_groups: SqlEventGroupRepository,
+    assistant: ScheduleAssistantClient,
 ) -> AsyncGenerator[bytes]:
-    hidden = set(user.hidden_event_groups)
-    predefined = await predefined_repository.get_user_predefined(user.email)
-    all_user_event_groups = set(user.favorite_event_groups) | set(predefined)
-
-    nonhidden = all_user_event_groups - hidden
+    predefined = await predefined_repository.get_user_predefined(user.email, assistant)
+    nonhidden = (set(user.favorite_event_groups) | set(predefined)) - set(user.hidden_event_groups)
     paths = set()
     external_aliases = set(nonhidden)
     for event_group_alias in nonhidden:
@@ -260,11 +194,7 @@ async def get_personal_event_groups_ics(
         paths.add(ics_path)
     external_ics = None
     if external_aliases:
-        if settings.schedule_assistant is None:
-            raise HTTPException(status_code=502, detail="Schedule Assistant integration is not configured")
-        from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
-
-        external_ics = await schedule_assistant_client.get_event_groups_ics(sorted(external_aliases))
+        external_ics = await assistant.get_event_groups_ics(sorted(external_aliases))
     ical_generator = _generate_ics_from_multiple(
         user,
         *paths,
@@ -273,59 +203,41 @@ async def get_personal_event_groups_ics(
     return ical_generator
 
 
-async def _generate_music_room_ics(user_id: int | None = None) -> AsyncGenerator[bytes]:
-    if settings.music_room is None:
-        raise HTTPException(status_code=404, detail="Music room is not configured")
-    path = "/music-room.ics" if user_id is None else f"/users/{user_id}/bookings.ics"
-    url = f"{settings.music_room.api_url}{path}"
-    client = _internal_integration_clients.music_room()
-    try:
-        content = await client.root_get_music_room_ics() if user_id is None else await client.root_get_user_ics(user_id)
-    except MusicRoomApiError as error:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Error fetching calendar from {url}, {error.status_code}: {error.raw_body}",
-        ) from error
+async def get_music_room_ics(music_room: MusicRoomClient, user_id: int | None = None) -> bytes:
+    content = (
+        await music_room.root_get_music_room_ics() if user_id is None else await music_room.root_get_user_ics(user_id)
+    )
     if len(content.encode("utf-8")) > MAX_SIZE:
         raise HTTPException(status_code=400, detail="File is too big")
     try:
         calendar = icalendar.Calendar.from_ical(content)
     except ValueError as error:
         raise HTTPException(status_code=400, detail="Invalid ICS format") from error
-    yield calendar.to_ical()
+    return calendar.to_ical()
 
 
-async def get_music_room_ics() -> AsyncGenerator[bytes]:
-    if settings.music_room is None:
-        raise HTTPException(status_code=404, detail="Music room is not configured")
-    return _generate_music_room_ics()
-
-
-async def get_personal_music_room_ics(user: ViewUser) -> AsyncGenerator[bytes]:
-    if settings.music_room is None:
-        raise HTTPException(status_code=404, detail="Music room is not configured")
-    client = _internal_integration_clients.music_room()
-    user_id = await client.users_get_user_id(email=user.email)
+async def get_personal_music_room_ics(user: ViewUser, music_room: MusicRoomClient) -> bytes:
+    user_id = await music_room.users_get_user_id(email=user.email)
     if user_id is None:
         raise HTTPException(status_code=404, detail="User not found in music room service")
-    return _generate_music_room_ics(user_id)
+    return await get_music_room_ics(music_room, user_id)
 
 
-async def get_all_events_ics(only_published: bool = True) -> bytes:
+async def get_all_events_ics(events: EventsClient, only_published: bool = True) -> bytes:
     """The current Events contract exposes published events only."""
     if not only_published:
         raise HTTPException(status_code=400, detail="Events only supports published calendar exports")
-    content = await _internal_integration_clients.events().events_get_events_ics()
+    content = await events.events_get_events_ics()
     return content.encode("utf-8")
 
 
-async def get_personal_events_ics(user: ViewUser) -> bytes:
-    """Export enrolled events through the service-key protected subscription feed."""
-    content = await _internal_integration_clients.events().users_get_schedule_user_events_ics(user.email)
+async def get_personal_events_ics(user: ViewUser, events: EventsClient) -> bytes:
+    """Export the events a user has joined."""
+    content = await events.events_s2s_get_user_events_ics(user.email)
     return content.encode("utf-8")
 
 
-async def get_personal_sport_ics(user: ViewUser) -> bytes:
+async def get_personal_sport_ics(user: ViewUser, accounts: InNoHassleAccounts, sport_http: httpx.AsyncClient) -> bytes:
     """Export checked-in trainings from the Sport v3 personal schedule."""
 
     def _training_to_vevent(personal: TrainingInfoPersonalSchema) -> icalendar.Event:
@@ -356,13 +268,13 @@ async def get_personal_sport_ics(user: ViewUser) -> bytes:
     main_calendar = get_base_calendar()
     main_calendar["x-wr-calname"] = f"{user.email} Sport schedule from innohassle.ru"
 
-    sport_token = await inh_accounts.get_sport_token(user.innohassle_id)
+    sport_token = await accounts.get_sport_token(user.innohassle_id)
     _now = aware_utcnow()
     _start = _now - dtm.timedelta(days=7)
     _end = _now + dtm.timedelta(days=7)
 
-    client = _internal_integration_clients.sport(sport_token)
-    trainings = await client.trainings_schedule_get_personal_schedule(start=_start, end=_end)
+    client = SportScheduleClient(sport_http, str(sport_http.base_url), token=sport_token, timeout=TIMEOUT)
+    trainings = await client.get_personal_schedule(start=_start, end=_end)
 
     for training in trainings:
         if not training.checked_in:
@@ -541,9 +453,9 @@ async def get_moodle_ics(user: ViewUser) -> bytes:
     return calendar.to_ical()
 
 
-async def get_personal_room_bookings(user: ViewUser) -> bytes:
+async def get_personal_room_bookings(user: ViewUser, room_booking: RoomBookingClient) -> bytes:
     """
-    GET */user/{user_id}/bookings
+    GET */s2s/user/{user_id}/bookings
 
     [
         {
@@ -584,8 +496,6 @@ async def get_personal_room_bookings(user: ViewUser) -> bytes:
         vevent.add("x-room-booking-id", booking.outlook_booking_id)
         return vevent
 
-    if settings.room_booking is None:
-        raise HTTPException(status_code=404, detail="Room booking service is not configured")
     if user.innohassle_id is None:
         raise HTTPException(status_code=404, detail="User has no innohassle account linked")
 
@@ -595,7 +505,7 @@ async def get_personal_room_bookings(user: ViewUser) -> bytes:
     now_utc = dtm.datetime.now(dtm.UTC)
     start_of_day = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
 
-    bookings = await _internal_integration_clients.room_booking().bookings_get_user_bookings(
+    bookings = await room_booking.room_booking_s2s_get_user_bookings(
         user.innohassle_id,
         start=start_of_day,
         end=now_utc + dtm.timedelta(days=14),

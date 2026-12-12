@@ -13,6 +13,7 @@ __all__ = [
     "EventListData",
     "EventListItem",
     "EventOut",
+    "EventViewer",
     "FeedbackBody",
     "ImageUploadResponse",
     "InviteClubBody",
@@ -64,11 +65,15 @@ class OwnedClub(BaseSchema):
     "Display name of the club"
 
 
-class UserRoles(BaseSchema):
+class EventViewer(BaseSchema):
     innohassle_id: str
+    email: str
+    is_moderator: bool
+
+
+class UserRoles(EventViewer):
     is_club_leader: bool
     is_event_manager: bool
-    is_moderator: bool
     is_club_moderator: bool
     clubs: list[OwnedClub]
     "Clubs owned by the user"

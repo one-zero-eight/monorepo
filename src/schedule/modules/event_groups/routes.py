@@ -8,13 +8,12 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from sqlalchemy.exc import IntegrityError
 from starlette.responses import JSONResponse
 
-from src.schedule.config import settings
-from src.schedule.dependencies import EventGroupRepoDep, VerifyParserDep
+from src.auth import PublicDep
+from src.auth.openapi import FORBIDDEN, UNAUTHORIZED
+from src.schedule.dependencies import EventGroupRepoDep, ParserDep, PublicOrAiOrParserDep, ScheduleAssistantDep
 from src.schedule.exceptions import (
     EventGroupNotFoundException,
     EventGroupWithMissingPath,
-    ForbiddenException,
-    IncorrectCredentialsException,
 )
 from src.schedule.modules.event_groups.schemas import (
     CreateEventGroup,
@@ -22,7 +21,6 @@ from src.schedule.modules.event_groups.schemas import (
     UpdateEventGroup,
     ViewEventGroup,
 )
-from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
 from src.schedule.utils import locate_ics_by_path
 
 router = APIRouter(prefix="/event-groups", tags=["Event Groups"], route_class=AutoDeriveResponsesAPIRoute)
@@ -33,11 +31,11 @@ router = APIRouter(prefix="/event-groups", tags=["Event Groups"], route_class=Au
     responses={
         201: {"description": "Event group created successfully", "model": ViewEventGroup},
         409: {"description": "Integrity error, unique constraint violation. Return existing event group"},
-        **IncorrectCredentialsException.responses,
+        401: UNAUTHORIZED,
     },
     status_code=201,
 )
-async def create_event_group(event_group: CreateEventGroup, _: VerifyParserDep, event_groups: EventGroupRepoDep):
+async def create_event_group(event_group: CreateEventGroup, _: ParserDep, event_groups: EventGroupRepoDep):
     try:
         event_group_view = await event_groups.create(event_group)
         return JSONResponse(status_code=201, content=event_group_view.model_dump(mode="json"))
@@ -50,12 +48,12 @@ async def create_event_group(event_group: CreateEventGroup, _: VerifyParserDep, 
     "/batch-create-or-read",
     responses={
         201: {"description": "List of created or existing event groups", "model": ListEventGroupsResponse},
-        **IncorrectCredentialsException.responses,
+        401: UNAUTHORIZED,
     },
     status_code=201,
 )
 async def batch_create_event_groups(
-    _: VerifyParserDep,
+    _: ParserDep,
     event_group_repo: EventGroupRepoDep,
     event_groups: Annotated[list[CreateEventGroup], Body(embed=True)],
 ) -> ListEventGroupsResponse:
@@ -68,12 +66,12 @@ async def batch_create_event_groups(
     responses={
         200: {"description": "Event group updated successfully", "model": ViewEventGroup},
         **EventGroupNotFoundException.responses,
-        **ForbiddenException.responses,
-        **IncorrectCredentialsException.responses,
+        403: FORBIDDEN,
+        401: UNAUTHORIZED,
     },
 )
 async def update_event_group(
-    event_group_id: int, update_scheme: UpdateEventGroup, _: VerifyParserDep, event_groups: EventGroupRepoDep
+    event_group_id: int, update_scheme: UpdateEventGroup, _: ParserDep, event_groups: EventGroupRepoDep
 ) -> ViewEventGroup:
     event_group = await event_groups.read(event_group_id)
 
@@ -94,7 +92,7 @@ async def update_event_group(
         **EventGroupNotFoundException.responses,
     },
 )
-async def find_event_group_by_path(path: str, event_groups: EventGroupRepoDep) -> ViewEventGroup:
+async def find_event_group_by_path(path: str, event_groups: EventGroupRepoDep, _: PublicDep) -> ViewEventGroup:
     """
     Get event group info by path
     """
@@ -113,7 +111,9 @@ async def find_event_group_by_path(path: str, event_groups: EventGroupRepoDep) -
         **EventGroupNotFoundException.responses,
     },
 )
-async def find_event_group_by_alias(alias: str, event_groups: EventGroupRepoDep) -> ViewEventGroup:
+async def find_event_group_by_alias(
+    alias: str, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep, _: PublicDep
+) -> ViewEventGroup:
     """
     Get event group info by alias
     """
@@ -124,11 +124,10 @@ async def find_event_group_by_alias(alias: str, event_groups: EventGroupRepoDep)
 
     if event_group is not None:
         return event_group
-    if settings.schedule_assistant is not None:
-        virtual_groups = await schedule_assistant_client.get_event_groups()
-        virtual_group = next((group for group in virtual_groups if group.alias == alias), None)
-        if virtual_group is not None:
-            return ViewEventGroup(**virtual_group.model_dump(), virtual=True)
+    virtual_groups = await assistant.get_event_groups()
+    virtual_group = next((group for group in virtual_groups if group.alias == alias), None)
+    if virtual_group is not None:
+        return ViewEventGroup(**virtual_group.model_dump(), virtual=True)
     raise EventGroupNotFoundException()
 
 
@@ -139,7 +138,7 @@ async def find_event_group_by_alias(alias: str, event_groups: EventGroupRepoDep)
         **EventGroupNotFoundException.responses,
     },
 )
-async def delete_event_group_by_alias(alias: str, _: VerifyParserDep, event_groups: EventGroupRepoDep) -> None:
+async def delete_event_group_by_alias(alias: str, _: ParserDep, event_groups: EventGroupRepoDep) -> None:
     """
     Delete event group by alias
     """
@@ -157,7 +156,7 @@ async def delete_event_group_by_alias(alias: str, _: VerifyParserDep, event_grou
     "/by-tag-alias",
     responses={200: {"description": "Event groups deleted successfully"}},
 )
-async def delete_event_group_by_tag_alias(tag_alias: str, _: VerifyParserDep, event_groups: EventGroupRepoDep) -> int:
+async def delete_event_group_by_tag_alias(tag_alias: str, _: ParserDep, event_groups: EventGroupRepoDep) -> int:
     """
     Delete event groups by its tag alias
     """
@@ -174,7 +173,7 @@ async def delete_event_group_by_tag_alias(tag_alias: str, _: VerifyParserDep, ev
         **EventGroupNotFoundException.responses,
     },
 )
-async def get_event_group(event_group_id: int, event_groups: EventGroupRepoDep) -> ViewEventGroup:
+async def get_event_group(event_group_id: int, event_groups: EventGroupRepoDep, _: PublicDep) -> ViewEventGroup:
     """
     Get event group info by id
     """
@@ -193,20 +192,21 @@ async def get_event_group(event_group_id: int, event_groups: EventGroupRepoDep) 
         200: {"description": "List of event groups", "model": ListEventGroupsResponse},
     },
 )
-async def list_event_groups(event_groups: EventGroupRepoDep) -> ListEventGroupsResponse:
+async def list_event_groups(
+    event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep, _: PublicOrAiOrParserDep
+) -> ListEventGroupsResponse:
     """
     Get a list of all event groups
     """
 
     groups = await event_groups.read_all()
-    if settings.schedule_assistant is not None:
-        local_aliases = {group.alias for group in groups}
-        virtual_groups = await schedule_assistant_client.get_event_groups()
-        groups.extend(
-            ViewEventGroup(**group.model_dump(), virtual=True)
-            for group in virtual_groups
-            if group.alias not in local_aliases
-        )
+    local_aliases = {group.alias for group in groups}
+    virtual_groups = await assistant.get_event_groups()
+    groups.extend(
+        ViewEventGroup(**group.model_dump(), virtual=True)
+        for group in virtual_groups
+        if group.alias not in local_aliases
+    )
     return ListEventGroupsResponse.from_iterable(groups)
 
 
@@ -221,14 +221,12 @@ async def list_event_groups(event_groups: EventGroupRepoDep) -> ListEventGroupsR
         # 304: {"description": ".ics file already exists and content is the same"},
         **EventGroupWithMissingPath.responses,
         **EventGroupNotFoundException.responses,
-        **IncorrectCredentialsException.responses,
+        401: UNAUTHORIZED,
     },
     status_code=201,
     tags=["ICS"],
 )
-async def set_event_group_ics(
-    event_group_id: int, ics_file: UploadFile, _: VerifyParserDep, event_groups: EventGroupRepoDep
-):
+async def set_event_group_ics(event_group_id: int, ics_file: UploadFile, _: ParserDep, event_groups: EventGroupRepoDep):
     """
     Load .ics file to event group by event group id and save file to predefined path
     """

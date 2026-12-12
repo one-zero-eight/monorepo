@@ -2,17 +2,8 @@ from pathlib import Path
 
 from pydantic import Field, SecretStr
 
-from src.common_config import ServiceSettingsBase, default_postgres_url
+from src.common_config import OptionalServiceToServiceSettings, ServiceSettingsBase, default_postgres_url
 from src.common_pydantic import BaseSchema
-
-
-class MusicRoomSettings(BaseSchema):
-    """InNoHassle Music Room integration settings."""
-
-    api_url: str
-    "URL of the Music Room API"
-    api_key: SecretStr
-    "API key for the Music Room API"
 
 
 class SportSettings(BaseSchema):
@@ -20,31 +11,6 @@ class SportSettings(BaseSchema):
 
     api_url: str = "https://sport.innopolis.university/api/v3"
     "URL of the Sport v3 API"
-
-
-class EventsSettings(BaseSchema):
-    """InNoHassle Events integration settings."""
-
-    api_url: str = "https://api.innohassle.ru/events/v0"
-    "URL of the Events API"
-    api_key: SecretStr
-    "API key for the Events API"
-
-
-class RoomBookingIntegrationSettings(BaseSchema):
-    """InNoHassle Room Booking integration settings."""
-
-    api_url: str = "https://api.innohassle.ru/room-booking/v0"
-    "URL of the Room Booking API"
-    api_key: SecretStr
-    "API key for the Room Booking API"
-
-
-class ScheduleAssistantIntegrationSettings(BaseSchema):
-    """Schedule Assistant integration settings. Requests are authorized with `accounts.api_jwt_token`."""
-
-    api_url: str = "https://api.innohassle.ru/schedule-assistant/v0"
-    "URL of the Schedule Assistant API"
 
 
 class ScheduleSettings(ServiceSettingsBase):
@@ -61,13 +27,15 @@ class ScheduleSettings(ServiceSettingsBase):
     "PostgreSQL database connection URL"
     predefined_dir: Path = Path("src/schedule/predefined")
     "Path to the directory with predefined ICS data"
-    music_room: MusicRoomSettings | None = None
+    music_room_integration: OptionalServiceToServiceSettings = Field(default_factory=OptionalServiceToServiceSettings)
     "InNoHassle Music Room integration settings"
-    sport: SportSettings = Field(default_factory=SportSettings)
+    sport_integration: SportSettings = Field(default_factory=SportSettings)
     "Innopolis Sport integration settings"
-    events: EventsSettings | None = None
+    events_integration: OptionalServiceToServiceSettings = Field(default_factory=OptionalServiceToServiceSettings)
     "InNoHassle Events integration settings"
-    room_booking: RoomBookingIntegrationSettings | None = None
+    room_booking_integration: OptionalServiceToServiceSettings = Field(default_factory=OptionalServiceToServiceSettings)
     "InNoHassle Room Booking integration settings"
-    schedule_assistant: ScheduleAssistantIntegrationSettings | None = None
+    schedule_assistant_integration: OptionalServiceToServiceSettings = Field(
+        default_factory=OptionalServiceToServiceSettings
+    )
     "Schedule Assistant integration settings"

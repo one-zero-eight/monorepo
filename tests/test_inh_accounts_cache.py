@@ -6,10 +6,11 @@ import httpx
 import pytest
 import pytest_asyncio
 import respx
+from fastapi import HTTPException
 from pydantic import ValidationError
 
-from src import dependencies
-from src.inh_accounts_sdk import InNoHassleAccounts, UserTokenData
+from src.auth import Auth, require_admin
+from src.inh_accounts_sdk import InNoHassleAccounts, UserClaims
 
 API_URL = "https://accounts-cache.test"
 _TEST_API_JWT = "test-only-token"
@@ -29,8 +30,8 @@ def user_payload(user_id: str = "u-1", *, admin: bool = False) -> dict[str, Any]
 
 
 @pytest_asyncio.fixture
-async def accounts() -> AsyncGenerator[InNoHassleAccounts]:
-    sdk = InNoHassleAccounts(api_url=API_URL, api_jwt_token=_TEST_API_JWT)
+async def accounts(clock) -> AsyncGenerator[InNoHassleAccounts]:
+    sdk = InNoHassleAccounts(service_name="clubs", environment="testing", api_url=API_URL, api_key=_TEST_API_JWT)
     try:
         yield sdk
     finally:
@@ -38,9 +39,9 @@ async def accounts() -> AsyncGenerator[InNoHassleAccounts]:
 
 
 @pytest.fixture
-def clock(accounts: InNoHassleAccounts, monkeypatch: pytest.MonkeyPatch) -> list[float]:
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     now = [0.0]
-    monkeypatch.setattr(accounts, "_user_cache_time", lambda: now[0])
+    monkeypatch.setattr(InNoHassleAccounts, "_user_cache_time", lambda self: now[0])
     return now
 
 
@@ -276,25 +277,12 @@ async def test_3070_calls_for_45_telegram_ids_are_coalesced_within_ttl(accounts,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("initially_admin", [False, True])
-async def test_permission_checks_always_use_cached_roles_until_ttl(accounts, clock, initially_admin, monkeypatch):
-    monkeypatch.setattr(dependencies, "inh_accounts", accounts)
-    auth = UserTokenData(innohassle_id="u-1", email="u-1@innopolis.university")
-
-    async def assert_access(allowed: bool) -> None:
-        if allowed:
-            assert await dependencies.ensure_innohassle_admin(auth) == auth
+@pytest.mark.parametrize("admin", [False, True])
+async def test_permission_checks_use_signed_roles_without_accounts_requests(admin):
+    auth = UserClaims(uid="u-1", email="u-1@innopolis.university", roles=["innohassle_admin"] if admin else [])
+    with respx.mock(assert_all_mocked=True):
+        if admin:
+            assert require_admin(Auth(auth)) == Auth(auth)
         else:
-            with pytest.raises(dependencies.NotAdminException):
-                await dependencies.ensure_innohassle_admin(auth)
-
-    with respx.mock(assert_all_called=True) as boundary:
-        route = boundary.get(f"{API_URL}/users/by-id/u-1").respond(200, json=user_payload(admin=initially_admin))
-        await assert_access(initially_admin)
-        route.respond(200, json=user_payload(admin=not initially_admin))
-        clock[0] = 299.0
-        await assert_access(initially_admin)
-        assert route.call_count == 1
-        clock[0] = 300.0
-        await assert_access(not initially_admin)
-        assert route.call_count == 2
+            with pytest.raises(HTTPException):
+                require_admin(Auth(auth))

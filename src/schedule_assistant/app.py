@@ -1,6 +1,7 @@
 __all__ = ["app"]
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
+from functools import partial
 
 from fastapi import FastAPI
 from fastapi.exception_handlers import http_exception_handler
@@ -12,32 +13,40 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
-from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, tune_fastapi
-from src.inh_accounts_sdk import inh_accounts
+from src.accounts_runtime import accounts_lifespan
+from src.auth.service_to_service import service_client
+from src.clients.room_booking import ClientError, RoomBookingClient
+from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, register_client_errors, tune_fastapi
 from src.logging_ import logger
 from src.schedule_assistant import docs
-from src.schedule_assistant.config import settings
+from src.schedule_assistant.config import root_settings, settings
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.schedule_assistant.modules.bookings.client import booking_client
+    from src.schedule_assistant.modules.bookings.client import HTTP_TIMEOUT_SECONDS, BookingClient
     from src.schedule_assistant.modules.bookings.jobs import resume_jobs, stop_background_jobs
     from src.schedule_assistant.storage import clear_engine_cache, get_engine, get_session_factory
 
-    await inh_accounts.update_key_set()
-    engine = get_engine()
-    app.state.engine = engine
-    app.state.sessionmaker = get_session_factory()
-    resume_jobs()
-    try:
+    async with (
+        accounts_lifespan(app, "schedule-assistant", settings.accounts, root_settings) as accounts,
+        service_client(
+            accounts,
+            settings.room_booking_integration,
+            "room-booking",
+            partial(RoomBookingClient, timeout=HTTP_TIMEOUT_SECONDS),
+        ) as client,
+        AsyncExitStack() as stack,
+    ):
+        engine = get_engine()
+        stack.callback(clear_engine_cache)
+        stack.callback(engine.dispose)
+        app.state.engine = engine
+        app.state.sessionmaker = get_session_factory()
+        app.state.booking_client = BookingClient(client)
+        stack.push_async_callback(stop_background_jobs)
+        resume_jobs(app.state.booking_client)
         yield
-    finally:
-        await stop_background_jobs()
-        await booking_client.aclose()
-        engine.dispose()
-        clear_engine_cache()
-        await inh_accounts.aclose()
 
 
 app = FastAPI(
@@ -67,7 +76,8 @@ app = FastAPI(
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="schedule_assistant")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="schedule_assistant")
+register_client_errors(app, ClientError, "Room Booking")
 patch_fastapi(app)
 
 
@@ -131,7 +141,7 @@ popule_openapi_tags(app, parser_routes)
 app.include_router(public_timetable_routes.router)
 popule_openapi_tags(app, public_timetable_routes)
 app.include_router(schedule_routes.router)
-app.include_router(schedule_routes.integration_router)
+app.include_router(schedule_routes.s2s_router)
 popule_openapi_tags(app, schedule_routes)
 app.include_router(schedule_config_routes.router)
 popule_openapi_tags(app, schedule_config_routes)

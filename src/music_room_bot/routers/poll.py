@@ -3,7 +3,7 @@ from aiogram.filters.callback_data import CallbackData
 
 from src.common_aiogram import accessible_message, callback_message
 from src.music_room_bot import constants
-from src.music_room_bot.api_client import api_client
+from src.music_room_bot.api_client import MusicRoomApi
 from src.music_room_bot.validators import is_english_name
 
 router = Router(name="poll")
@@ -25,7 +25,9 @@ def build_still_using_keyboard() -> types.InlineKeyboardMarkup:
 
 
 @router.callback_query(StillUsingPollCallbackData.filter())
-async def handle_still_using_answer(callback_query: types.CallbackQuery, callback_data: StillUsingPollCallbackData):
+async def handle_still_using_answer(
+    callback_query: types.CallbackQuery, callback_data: StillUsingPollCallbackData, api_client: MusicRoomApi
+):
     is_using = callback_data.answer == "yes"
     await api_client.submit_still_using_answer(callback_query.from_user.id, is_using)
     await callback_query.answer()

@@ -9,10 +9,22 @@ from icalendar import vDDDTypes
 from pydantic import HttpUrl
 from starlette.responses import FileResponse, Response, StreamingResponse
 
+from src.accounts_runtime import AccountsDep
+from src.auth import PublicDep, UserDep
+from src.auth.openapi import FORBIDDEN
 from src.logging_ import logger
-from src.schedule.config import settings
-from src.schedule.dependencies import CurrentUserIdDep, EventGroupRepoDep, UserRepoDep
-from src.schedule.exceptions import EventGroupNotFoundException, ForbiddenException, ObjectNotFound
+from src.schedule.dependencies import (
+    EventGroupRepoDep,
+    EventsDep,
+    MusicRoomDep,
+    RoomBookingDep,
+    ScheduleAssistantDep,
+    SportHttpDep,
+    UserOrAiDep,
+    UserRepoDep,
+    resolve_local_user,
+)
+from src.schedule.exceptions import EventGroupNotFoundException, ObjectNotFound
 from src.schedule.modules.ics.utils import (
     generate_ics_from_url,
     get_all_events_ics,
@@ -32,6 +44,7 @@ router = APIRouter(prefix="", tags=["ICS"], route_class=AutoDeriveResponsesAPIRo
 
 @router.get(
     "/users/me/all.ics",
+    response_class=StreamingResponse,
     responses={
         200: {
             "description": "ICS file with schedule based on favorites (non-hidden)",
@@ -41,17 +54,18 @@ router = APIRouter(prefix="", tags=["ICS"], route_class=AutoDeriveResponsesAPIRo
     tags=["Users"],
 )
 async def get_current_user_schedule(
-    user_id: CurrentUserIdDep, users: UserRepoDep, event_groups: EventGroupRepoDep
+    auth: UserOrAiDep, users: UserRepoDep, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep
 ) -> StreamingResponse:
     """
     Get schedule in ICS format for the current user
     """
 
+    user_id = await resolve_local_user(auth.user, users)
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
 
-    ical_generator = await get_personal_event_groups_ics(user, event_groups)
+    ical_generator = await get_personal_event_groups_ics(user, event_groups, assistant)
 
     return StreamingResponse(
         content=ical_generator,
@@ -67,12 +81,17 @@ async def get_current_user_schedule(
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        **ForbiddenException.responses,
+        403: FORBIDDEN,
     },
     tags=["Users"],
 )
 async def get_user_schedule(
-    user_id: int, access_key: str, users: UserRepoDep, event_groups: EventGroupRepoDep
+    user_id: int,
+    access_key: str,
+    users: UserRepoDep,
+    event_groups: EventGroupRepoDep,
+    assistant: ScheduleAssistantDep,
+    _: PublicDep,
 ) -> StreamingResponse:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/all.ics` resource
@@ -85,9 +104,9 @@ async def get_user_schedule(
 
     resource_path = f"/users/{user_id}/all.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
 
-    ical_generator = await get_personal_event_groups_ics(user, event_groups)
+    ical_generator = await get_personal_event_groups_ics(user, event_groups, assistant)
 
     return StreamingResponse(
         content=ical_generator,
@@ -106,18 +125,21 @@ async def get_user_schedule(
     },
     tags=["Users"],
 )
-async def get_music_room_current_user_schedule(user_id: CurrentUserIdDep, users: UserRepoDep) -> StreamingResponse:
+async def get_music_room_current_user_schedule(
+    auth: UserDep, users: UserRepoDep, *, music_room: MusicRoomDep
+) -> Response:
     """
     Get schedule in ICS format for the current user
     """
 
+    user_id = await resolve_local_user(auth.user, users)
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
 
-    ical_generator = await get_personal_music_room_ics(user)
+    ical_bytes = await get_personal_music_room_ics(user, music_room=music_room)
 
-    return StreamingResponse(content=ical_generator, media_type="text/calendar")
+    return Response(content=ical_bytes, media_type="text/calendar")
 
 
 @router.get(
@@ -128,11 +150,13 @@ async def get_music_room_current_user_schedule(user_id: CurrentUserIdDep, users:
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        **ForbiddenException.responses,
+        403: FORBIDDEN,
     },
     tags=["Users"],
 )
-async def get_music_room_user_schedule(user_id: int, access_key: str, users: UserRepoDep) -> StreamingResponse:
+async def get_music_room_user_schedule(
+    user_id: int, access_key: str, users: UserRepoDep, _: PublicDep, *, music_room: MusicRoomDep
+) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/music-room.ics` resource
     """
@@ -143,11 +167,11 @@ async def get_music_room_user_schedule(user_id: int, access_key: str, users: Use
 
     resource_path = f"/users/{user_id}/music-room.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
 
-    ical_generator = await get_personal_music_room_ics(user)
+    ical_bytes = await get_personal_music_room_ics(user, music_room=music_room)
 
-    return StreamingResponse(content=ical_generator, media_type="text/calendar")
+    return Response(content=ical_bytes, media_type="text/calendar")
 
 
 @router.get(
@@ -160,16 +184,19 @@ async def get_music_room_user_schedule(user_id: int, access_key: str, users: Use
     },
     tags=["Users"],
 )
-async def get_sport_current_user_schedule(user_id: CurrentUserIdDep, users: UserRepoDep) -> Response:
+async def get_sport_current_user_schedule(
+    auth: UserOrAiDep, users: UserRepoDep, accounts: AccountsDep, *, sport_http: SportHttpDep
+) -> Response:
     """
     Get schedule in ICS format for the current user
     """
 
+    user_id = await resolve_local_user(auth.user, users)
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
 
-    ical_bytes = await get_personal_sport_ics(user)
+    ical_bytes = await get_personal_sport_ics(user, accounts, sport_http=sport_http)
     return Response(content=ical_bytes, media_type="text/calendar")
 
 
@@ -181,11 +208,13 @@ async def get_sport_current_user_schedule(user_id: CurrentUserIdDep, users: User
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        **ForbiddenException.responses,
+        403: FORBIDDEN,
     },
     tags=["Users"],
 )
-async def get_sport_user_schedule(user_id: int, access_key: str, users: UserRepoDep) -> Response:
+async def get_sport_user_schedule(
+    user_id: int, access_key: str, users: UserRepoDep, _: PublicDep, accounts: AccountsDep, *, sport_http: SportHttpDep
+) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/sport.ics` resource
     """
@@ -196,9 +225,9 @@ async def get_sport_user_schedule(user_id: int, access_key: str, users: UserRepo
 
     resource_path = f"/users/{user_id}/sport.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
 
-    ical_bytes = await get_personal_sport_ics(user)
+    ical_bytes = await get_personal_sport_ics(user, accounts, sport_http=sport_http)
     return Response(content=ical_bytes, media_type="text/calendar")
 
 
@@ -213,16 +242,17 @@ async def get_sport_user_schedule(user_id: int, access_key: str, users: UserRepo
     },
     tags=["Users"],
 )
-async def get_events_current_user_schedule(user_id: CurrentUserIdDep, users: UserRepoDep) -> Response:
+async def get_events_current_user_schedule(auth: UserDep, users: UserRepoDep, *, events: EventsDep) -> Response:
     """
     Get schedule in ICS format for the current user
     """
 
+    user_id = await resolve_local_user(auth.user, users)
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
 
-    ical_bytes = await get_personal_events_ics(user)
+    ical_bytes = await get_personal_events_ics(user, events=events)
     return Response(content=ical_bytes, media_type="text/calendar")
 
 
@@ -237,7 +267,9 @@ async def get_events_current_user_schedule(user_id: CurrentUserIdDep, users: Use
     },
     tags=["Users"],
 )
-async def get_events_user_schedule(user_id: int, access_key: str, users: UserRepoDep) -> Response:
+async def get_events_user_schedule(
+    user_id: int, access_key: str, users: UserRepoDep, _: PublicDep, *, events: EventsDep
+) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/events.ics` resource
     """
@@ -248,9 +280,9 @@ async def get_events_user_schedule(user_id: int, access_key: str, users: UserRep
 
     resource_path = f"/users/{user_id}/events.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
 
-    ical_bytes = await get_personal_events_ics(user)
+    ical_bytes = await get_personal_events_ics(user, events=events)
     return Response(content=ical_bytes, media_type="text/calendar")
 
 
@@ -262,15 +294,16 @@ async def get_events_user_schedule(user_id: int, access_key: str, users: UserRep
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        **ForbiddenException.responses,
+        403: FORBIDDEN,
     },
     tags=["Users"],
 )
-async def get_moodle_user_schedule(user_id: CurrentUserIdDep, users: UserRepoDep) -> Response:
+async def get_moodle_user_schedule(auth: UserDep, users: UserRepoDep) -> Response:
     """
     Get schedule in ICS format for the current user
     """
 
+    user_id = await resolve_local_user(auth.user, users)
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
@@ -291,11 +324,11 @@ async def get_moodle_user_schedule(user_id: CurrentUserIdDep, users: UserRepoDep
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        **ForbiddenException.responses,
+        403: FORBIDDEN,
     },
     tags=["Users"],
 )
-async def get_moodle_current_user_schedule(user_id: int, access_key: str, users: UserRepoDep) -> Response:
+async def get_moodle_current_user_schedule(user_id: int, access_key: str, users: UserRepoDep, _: PublicDep) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/moodle.ics` resource
     """
@@ -306,7 +339,7 @@ async def get_moodle_current_user_schedule(user_id: int, access_key: str, users:
 
     resource_path = f"/users/{user_id}/moodle.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
 
     if user.moodle_userid is None or user.moodle_calendar_authtoken is None:
         raise HTTPException(status_code=404, detail="Moodle for user is not configured")
@@ -326,7 +359,7 @@ async def get_moodle_current_user_schedule(user_id: int, access_key: str, users:
         400: {"description": "Calendar can't be processed by the server"},
     },
 )
-async def check_calendar_url(user_id: CurrentUserIdDep, calendar_url: HttpUrl) -> Response:
+async def check_calendar_url(_: UserDep, calendar_url: HttpUrl) -> Response:
     """
     Check if calendar url can be processed by the server
     """
@@ -348,7 +381,7 @@ async def check_calendar_url(user_id: CurrentUserIdDep, calendar_url: HttpUrl) -
     },
     tags=["Users"],
 )
-async def get_user_linked_schedule(user_id: int, linked_alias: str, users: UserRepoDep) -> Response:
+async def get_user_linked_schedule(user_id: int, linked_alias: str, users: UserRepoDep, _: PublicDep) -> Response:
     """
     Get schedule in ICS format for the user
     """
@@ -378,15 +411,15 @@ async def get_user_linked_schedule(user_id: int, linked_alias: str, users: UserR
         },
         404: {"description": "Music room is not configured"},
     },
-    response_class=StreamingResponse,
+    response_class=Response,
 )
-async def get_music_room_schedule() -> StreamingResponse:
+async def get_music_room_schedule(_: PublicDep, *, music_room: MusicRoomDep) -> Response:
     """
     Get schedule in ICS format for the music room
     """
-    ical_generator = await get_music_room_ics()
+    ical_bytes = await get_music_room_ics(music_room=music_room)
 
-    return StreamingResponse(content=ical_generator, media_type="text/calendar")
+    return Response(content=ical_bytes, media_type="text/calendar")
 
 
 @router.get("/workshops.ics", include_in_schema=False)
@@ -400,12 +433,12 @@ async def get_music_room_schedule() -> StreamingResponse:
         404: {"description": "Events are not configured"},
     },
 )
-async def get_events_schedule(only_published: bool = True) -> Response:
+async def get_events_schedule(_: PublicDep, only_published: bool = True, *, events: EventsDep) -> Response:
     """
     Get schedule in ICS format for events.
     By default, returns only active non-draft events.
     """
-    ical_bytes = await get_all_events_ics(only_published=only_published)
+    ical_bytes = await get_all_events_ics(only_published=only_published, events=events)
     return Response(content=ical_bytes, media_type="text/calendar")
 
 
@@ -427,22 +460,17 @@ async def get_event_group_ics_by_alias(
     export_type: str,
     event_group_alias: str,
     event_groups: EventGroupRepoDep,
+    _: PublicDep,
+    assistant: ScheduleAssistantDep,
     user_agent: Annotated[str | None, Header()] = None,
 ):
-    """
-    Get event group .ics file by id
-    """
-
+    """Get a public event group calendar by alias."""
     event_group_alias = unquote(event_group_alias)
     event_group = await event_groups.read_by_alias(event_group_alias)
     logger.info(f"User-Agent: {user_agent}")
 
     if event_group is None:
-        if settings.schedule_assistant is None:
-            raise EventGroupNotFoundException()
-        from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
-
-        ical_bytes = await schedule_assistant_client.get_event_group_ics(event_group_alias)
+        ical_bytes = await assistant.get_event_group_ics(event_group_alias)
         return Response(content=ical_bytes, media_type="text/calendar")
     if event_group.path:
         try:
@@ -489,15 +517,18 @@ async def get_event_group_ics_by_alias(
         **ObjectNotFound.responses,
     },
 )
-async def get_current_user_room_bookings(user_id: CurrentUserIdDep, users: UserRepoDep) -> Response:
+async def get_current_user_room_bookings(
+    auth: UserDep, users: UserRepoDep, *, room_booking: RoomBookingDep
+) -> Response:
     """
     Get bookings in ICS format for the room bookings
     """
+    user_id = await resolve_local_user(auth.user, users)
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
 
-    ical_bytes = await get_personal_room_bookings(user)
+    ical_bytes = await get_personal_room_bookings(user, room_booking=room_booking)
     return Response(content=ical_bytes, media_type="text/calendar")
 
 
@@ -509,10 +540,12 @@ async def get_current_user_room_bookings(user_id: CurrentUserIdDep, users: UserR
             "content": {"text/calendar": {"schema": {"type": "string", "format": "binary"}}},
         },
         **ObjectNotFound.responses,
-        **ForbiddenException.responses,
+        403: FORBIDDEN,
     },
 )
-async def get_user_room_bookings(user_id: int, access_key: str, users: UserRepoDep) -> Response:
+async def get_user_room_bookings(
+    user_id: int, access_key: str, users: UserRepoDep, _: PublicDep, *, room_booking: RoomBookingDep
+) -> Response:
     """
     Get bookings in ICS format for the room bookings;
     Requires access key for `/users/{user_id}/room-bookings.ics` resource
@@ -523,7 +556,7 @@ async def get_user_room_bookings(user_id: int, access_key: str, users: UserRepoD
 
     resource_path = f"/users/{user_id}/room-bookings.ics"
     if not await users.check_user_schedule_key(user_id, access_key, resource_path):
-        raise ForbiddenException()
+        raise HTTPException(403, "Access denied, not enough permissions")
 
-    ical_bytes = await get_personal_room_bookings(user)
+    ical_bytes = await get_personal_room_bookings(user, room_booking=room_booking)
     return Response(content=ical_bytes, media_type="text/calendar")

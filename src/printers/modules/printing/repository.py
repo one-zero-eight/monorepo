@@ -32,6 +32,7 @@ class PrintingRepository:
 
         self.tempfiles: dict[tuple[str, str], tuple[_TemporaryFileWrapper[bytes], Task[None]]] = {}
         self.tempfile_expiration_time = TEMPFILE_EXPIRATION.total_seconds()
+        self.jobs = TTLCache(maxsize=10_000, ttl=self.tempfile_expiration_time)
 
     def connect(self, server: str | None, port: int | None, user: str | None, password: str | None) -> None:
         """Connect to CUPS, called from the API lifespan."""
@@ -80,6 +81,7 @@ class PrintingRepository:
         for user_id, filename in list(self.tempfiles):
             self.remove_tempfile(user_id, filename)
         await asyncio.gather(*tasks, return_exceptions=True)
+        self.jobs.clear()
 
     def get_tempfile_path(self, innohassle_user_id, filename):
         return self.tempfiles[(innohassle_user_id, filename)][0].name
@@ -223,8 +225,12 @@ class PrintingRepository:
         job_id = self.server.printFile(
             printer.cups_name, self.get_tempfile_path(innohassle_user_id, filename), "job", options=options_dict
         )
+        self.jobs[job_id] = innohassle_user_id
         self.remove_tempfile(innohassle_user_id, filename)
         return job_id
+
+    def owns_job(self, innohassle_user_id: str, job_id: int) -> bool:
+        return self.jobs.get(job_id) == innohassle_user_id
 
     def get_job_status(self, job_id: int) -> JobAttributes:
         attributes = self.server.getJobAttributes(

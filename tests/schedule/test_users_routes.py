@@ -1,5 +1,4 @@
 import httpx
-import pytest
 import respx
 from fastapi.testclient import TestClient
 
@@ -171,19 +170,11 @@ def test_schedule_access_key_flow(schedule_client: TestClient, user_headers: dic
 def test_virtual_favorite_is_persisted_by_alias(
     schedule_client: TestClient,
     user_headers: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+    schedule_assistant,
 ):
-    from src.schedule.config import root_settings, settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
-
     api_url = "https://assistant.test"
-    monkeypatch.setattr(
-        settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url),
-    )
     with respx.mock(assert_all_called=True) as mock:
-        route = mock.get(f"{api_url}/integration/event-groups").mock(
+        route = mock.get(f"{api_url}/s2s/event-groups").mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -206,7 +197,7 @@ def test_virtual_favorite_is_persisted_by_alias(
             headers=user_headers,
         )
 
-    service_token = root_settings.accounts.api_jwt_token.get_secret_value()
-    assert route.calls[0].request.headers["authorization"] == f"Bearer {service_token}"
+    local_credential = "local-test-token"
+    assert route.calls[0].request.headers["authorization"] == f"Bearer {local_credential}"
     assert response.status_code == 200
     assert response.json()["favorite_event_groups"] == ["virtual-favorite"]

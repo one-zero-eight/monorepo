@@ -9,20 +9,6 @@ class ExceptionWithDetail(BaseModel):
     detail: str
 
 
-class ForbiddenException(HTTPException):
-    """
-    HTTP_403_FORBIDDEN
-    """
-
-    def __init__(self):
-        super().__init__(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=self.responses[403]["description"],
-        )
-
-    responses: ClassVar = {403: {"description": "Not enough permissions", "model": ExceptionWithDetail}}
-
-
 class CollisionInBookings(HTTPException):
     """
     HTTP_409_CONFLICT

@@ -12,7 +12,7 @@ def _player(portal, uid: str, rating: int, status: str) -> None:
     portal.call(
         Player(
             innohassle_id=uid,
-            nickname=f"Player{uid}",
+            nickname=f"Player{uid[-6:]}",
             rating=rating,
             ratings={dtm.datetime.now(tz=dtm.UTC): rating},
             status=status,
@@ -132,14 +132,14 @@ def admin_account(
     from src.tabletennis.admin_config import reset_admin_ids_cache
 
     account = {
-        **inh_accounts_mock_users["test-user-1"],
-        "id": "tt-admin-1",
+        **inh_accounts_mock_users["507f1f77bcf86cd799439050"],
+        "id": "507f1f77bcf86cd799439061",
         "innopolis_info": {
-            **inh_accounts_mock_users["test-user-1"]["innopolis_info"],
+            **inh_accounts_mock_users["507f1f77bcf86cd799439050"]["innopolis_info"],
             "email": TABLETENNIS_ADMIN_EMAIL,
         },
     }
-    monkeypatch.setitem(inh_accounts_mock_users, "tt-admin-1", account)
+    monkeypatch.setitem(inh_accounts_mock_users, "507f1f77bcf86cd799439061", account)
     reset_admin_ids_cache()
     yield
     reset_admin_ids_cache()
@@ -148,10 +148,10 @@ def admin_account(
 def test_players_mark_admins(tabletennis_client: TestClient, user_headers: dict[str, str], admin_account):
     portal = tabletennis_client.portal
     assert portal is not None
-    _player(portal, "tt-admin-1", 200, "Beginner")
-    _player(portal, "test-user-1", 400, "Advanced")
+    _player(portal, "507f1f77bcf86cd799439061", 200, "Beginner")
+    _player(portal, "507f1f77bcf86cd799439050", 400, "Advanced")
 
     response = tabletennis_client.get("/players", headers=user_headers)
     assert response.status_code == 200
     flags = {p["innohassle_id"]: (p["is_admin"], p["status"]) for p in response.json()["players"]}
-    assert flags == {"tt-admin-1": (True, "Beginner"), "test-user-1": (False, "Advanced")}
+    assert flags == {"507f1f77bcf86cd799439061": (True, "Beginner"), "507f1f77bcf86cd799439050": (False, "Advanced")}

@@ -2,18 +2,23 @@ __all__ = ["app"]
 
 import json
 from contextlib import asynccontextmanager
+from functools import partial
 
+import httpx
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
+from src.auth.service_to_service import service_client
+from src.clients import events, music_room, room_booking, schedule_assistant, sport_v3
 from src.common_config import Environment
-from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, tune_fastapi
-from src.inh_accounts_sdk import inh_accounts
+from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, register_client_errors, tune_fastapi
 from src.logging_ import logger
 from src.schedule import docs
-from src.schedule.config import settings
+from src.schedule.config import environment, root_settings, settings
 from src.schedule.modules.predefined.storage import JsonPredefinedUsers
 from src.schedule.modules.predefined.utils import setup_predefined_data_from_object
+from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from src.schedule.storage import SQLAlchemyStorage
 
 
@@ -34,23 +39,42 @@ def setup_predefined_data_from_file() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.schedule.modules.ics.utils import close_internal_integration_clients
-    from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
-
-    await inh_accounts.update_key_set()
-
-    storage = SQLAlchemyStorage.from_url(settings.db_url.get_secret_value())
-    app.state.sql_storage = storage
-
-    setup_predefined_data_from_file()
-
-    try:
-        yield
-    finally:
-        await close_internal_integration_clients()
-        await schedule_assistant_client.aclose()
-        await storage.close_connection()
-        await inh_accounts.aclose()
+    async with (
+        accounts_lifespan(app, "schedule", settings.accounts, root_settings) as accounts,
+        service_client(
+            accounts, settings.events_integration, "events", partial(events.EventsClient, timeout=60)
+        ) as events_api,
+        service_client(
+            accounts, settings.music_room_integration, "music-room", partial(music_room.MusicRoomClient, timeout=60)
+        ) as music_api,
+        service_client(
+            accounts,
+            settings.room_booking_integration,
+            "room-booking",
+            partial(room_booking.RoomBookingClient, timeout=60),
+        ) as rooms_api,
+        service_client(
+            accounts,
+            settings.schedule_assistant_integration,
+            "schedule-assistant",
+            partial(schedule_assistant.ScheduleAssistantClient, timeout=60),
+        ) as assistant_api,
+        httpx.AsyncClient(base_url=settings.sport_integration.api_url) as sport_http,
+    ):
+        app.state.events = events_api if settings.events_integration.enabled else None
+        app.state.music_room = music_api if settings.music_room_integration.enabled else None
+        app.state.room_booking = rooms_api if settings.room_booking_integration.enabled else None
+        app.state.schedule_assistant = ScheduleAssistantClient(
+            assistant_api, enabled=settings.schedule_assistant_integration.enabled
+        )
+        app.state.sport_http = sport_http
+        storage = SQLAlchemyStorage.from_url(settings.db_url.get_secret_value())
+        app.state.sql_storage = storage
+        try:
+            setup_predefined_data_from_file()
+            yield
+        finally:
+            await storage.close_connection()
 
 
 app = FastAPI(
@@ -80,7 +104,12 @@ app = FastAPI(
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="schedule")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="schedule")
+register_client_errors(app, schedule_assistant.ClientError, "Schedule Assistant")
+register_client_errors(app, events.ClientError, "Events")
+register_client_errors(app, music_room.ClientError, "Music Room")
+register_client_errors(app, room_booking.ClientError, "Room Booking")
+register_client_errors(app, sport_v3.ClientError, "Sport")
 
 app.add_middleware(
     CORSMiddleware,
@@ -107,7 +136,7 @@ popule_openapi_tags(app, src.schedule.modules.tags.routes)
 app.include_router(src.schedule.modules.users.routes.router)
 popule_openapi_tags(app, src.schedule.modules.users.routes)
 
-if settings.environment == Environment.DEVELOPMENT:
+if environment == Environment.DEVELOPMENT:
     import logging
 
     logger.warning("Enable sqlalchemy logging")

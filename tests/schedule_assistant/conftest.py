@@ -4,8 +4,7 @@ import asyncio
 import datetime as dtm
 from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
-from uuid import uuid4
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -19,16 +18,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from tests import conftest_runtime_settings
 from tests.conftest_auth import MakeServiceToken
-from tests.conftest_runtime_settings import SUITE_POSTGRES_NETLOC, get_worker_id
+from tests.conftest_runtime_settings import SUITE_POSTGRES_NETLOC
 from tests.schedule_assistant.terms import TERM_ID
-
-
-@pytest.hookimpl(trylast=True)
-def pytest_configure(config: pytest.Config) -> None:
-    database_name = f"worker-{get_worker_id()}-sa-{uuid4().hex[:12]}"
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(conftest_runtime_settings, "schedule_assistant_test_database_name", lambda: database_name)
-    config.add_cleanup(monkeypatch.undo)
 
 
 async def _ensure_postgres_database(admin_dsn: str, database_name: str) -> None:
@@ -193,13 +184,9 @@ def schedule_assistant_client(request: pytest.FixtureRequest) -> Iterator[TestCl
 
 
 @pytest.fixture(scope="function")
-def fastapi_app(schedule_assistant_postgres: None) -> FastAPI:
+def fastapi_app(schedule_assistant_client: TestClient) -> FastAPI:
     from src.schedule_assistant.app import app
-    from src.schedule_assistant.storage import get_engine, get_session_factory
 
-    # Reuse the session-scoped engine; only refresh app.state bindings.
-    app.state.engine = get_engine()
-    app.state.sessionmaker = get_session_factory()
     return app
 
 
@@ -212,37 +199,34 @@ async def fastapi_test_client(
 
 
 @pytest_asyncio.fixture(scope="function")
-async def inh_accounts_key_set() -> None:
-    from src.inh_accounts_sdk import inh_accounts
-
-    await inh_accounts.update_key_set()
+async def inh_accounts_key_set(fastapi_app: FastAPI) -> None:
+    await fastapi_app.state.inh_accounts.update_key_set()
 
 
 @pytest.fixture(scope="function")
 def service_headers(inh_accounts_key_set: None, make_service_token: MakeServiceToken) -> dict[str, str]:
-    return {"Authorization": f"Bearer {make_service_token('users')}"}
+    return {"Authorization": f"Bearer {make_service_token('schedule-assistant/s2s')}"}
 
 
 @pytest_asyncio.fixture(scope="function")
 async def authenticated_client(fastapi_app: FastAPI) -> AsyncGenerator[AsyncClient]:
     # Import after pytest_configure patches load_root_settings (suite isolation).
-    from src.inh_accounts_sdk import UserTokenData
-    from src.schedule_assistant.dependencies import verify_token_dep
+    from src.auth import Accept, Auth, UserClaims, UserJWT
 
-    async def fake_verify_token_dep() -> tuple[UserTokenData, str]:
-        return UserTokenData(innohassle_id="123", email="test@test.com"), "test_token"
+    async def fake_current_user() -> Auth:
+        return Auth(UserClaims(uid="123", email="test@test.com"))
 
-    fastapi_app.dependency_overrides[verify_token_dep] = fake_verify_token_dep
+    fastapi_app.dependency_overrides[Accept(UserJWT())] = fake_current_user
 
     async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as client:
         yield client
 
-    fastapi_app.dependency_overrides.pop(verify_token_dep)
+    fastapi_app.dependency_overrides.pop(Accept(UserJWT()))
 
 
 @pytest.fixture(scope="function")
-def mock_booking_client():
-    from src.schedule_assistant.modules.bookings.client import BookingDTO, RoomDTO
+def mock_booking_client(fastapi_app):
+    from src.schedule_assistant.modules.bookings.client import BookingDTO, RoomDTO, get_booking_client
 
     mock_client = AsyncMock()
 
@@ -288,12 +272,11 @@ def mock_booking_client():
     ]
     mock_client.get_auto_bookings.return_value = []
 
-    with (
-        patch("src.schedule_assistant.modules.bookings.client.booking_client", mock_client),
-        patch("src.schedule_assistant.modules.bookings.service.booking_client", mock_client),
-        patch("src.schedule_assistant.modules.bookings.jobs.booking_client", mock_client),
-    ):
+    fastapi_app.dependency_overrides[get_booking_client] = lambda: mock_client
+    try:
         yield mock_client
+    finally:
+        fastapi_app.dependency_overrides.pop(get_booking_client)
 
 
 @pytest.fixture

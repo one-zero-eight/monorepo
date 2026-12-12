@@ -32,7 +32,7 @@ def test_leaders_routes_for_existing_leader(
     admin_headers = _admin_headers(clubs_client, superadmin_headers, user_headers)
     create_response = clubs_client.post(
         "/clubs/",
-        json=_club_payload("leader-club", "test-user-1"),
+        json=_club_payload("leader-club", "507f1f77bcf86cd799439050"),
         headers=admin_headers,
     )
     assert create_response.status_code == 200
@@ -40,11 +40,11 @@ def test_leaders_routes_for_existing_leader(
 
     all_leaders = clubs_client.get("/leaders/")
     assert all_leaders.status_code == 200
-    assert "test-user-1" in all_leaders.json()
+    assert "507f1f77bcf86cd799439050" in all_leaders.json()
 
     by_id = clubs_client.get(f"/leaders/by-club-id/{created['id']}")
     assert by_id.status_code == 200
-    assert by_id.json()["innohassle_id"] == "test-user-1"
+    assert by_id.json()["innohassle_id"] == "507f1f77bcf86cd799439050"
 
     by_slug = clubs_client.get("/leaders/by-club-slug/leader-club")
     assert by_slug.status_code == 200

@@ -17,15 +17,17 @@ from src.clients.clubs.exceptions import (
 )
 from src.clients.clubs.http_methods import HttpMethods
 from src.clients.clubs.models import (
-    Club,
+    ClubView,
     HTTPValidationError,
+    Leader,
     OwnedClub,
+    PublicClub,
     PydanticObjectId,
 )
 from src.clients.clubs.serialization import (
-    apply_security,
     merge_headers,
     serialize_path,
+    serialize_simple,
     set_header,
 )
 from src.clients.clubs.transport import AsyncHttpClient
@@ -58,16 +60,19 @@ class ClubsClient:
 
     async def get_clubs_list_clubs__get(
         self,
+        x__innohassle__user__id: str | None = None,
         *,
         timeout: float | None = None,
-    ) -> list[Club]:
+    ) -> list[ClubView]:
         try:
             path = "/clubs/"
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
 
         except ClientError:
             raise
@@ -88,7 +93,16 @@ class ClubsClient:
 
         try:
             if response.status_code == 200:
-                return TypeAdapter(list[Club]).validate_python(response.json())
+                return TypeAdapter(list[ClubView]).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
@@ -99,21 +113,124 @@ class ClubsClient:
             )
             raise validation_error from error
 
-    async def get_club_info_clubs_by_id__id__get(
+    async def get_all_leaders_leaders__get(
+        self,
+        x__innohassle__user__id: str | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> dict[str, Leader | None]:
+        try:
+            path = "/leaders/"
+
+            headers = dict(self._headers)
+            set_header(headers, "Accept", "application/json", default=True)
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+
+        except ClientError:
+            raise
+        except Exception as error:
+            raise RequestValidationError(error) from error
+
+        try:
+            response = await self._client.request(
+                method=HttpMethods.GET,
+                url=f"{self._base_url}{path}",
+                headers=headers,
+                timeout=self._timeout if timeout is None else timeout,
+            )
+        except ClientError:
+            raise
+        except Exception as error:
+            raise TransportError(error) from error
+
+        try:
+            if response.status_code == 200:
+                return TypeAdapter(dict[str, Leader | None]).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+
+            raise ApiError(response.status_code, response.text, response=response)
+        except ClientError:
+            raise
+        except Exception as error:
+            validation_error = ResponseValidationError(
+                response.status_code, response, error
+            )
+            raise validation_error from error
+
+    async def list_clubs_s2s_clubs__get(
+        self,
+        *,
+        timeout: float | None = None,
+    ) -> list[PublicClub]:
+        try:
+            path = "/s2s/clubs/"
+
+            headers = dict(self._headers)
+            set_header(headers, "Accept", "application/json", default=True)
+
+        except ClientError:
+            raise
+        except Exception as error:
+            raise RequestValidationError(error) from error
+
+        try:
+            response = await self._client.request(
+                method=HttpMethods.GET,
+                url=f"{self._base_url}{path}",
+                headers=headers,
+                timeout=self._timeout if timeout is None else timeout,
+            )
+        except ClientError:
+            raise
+        except Exception as error:
+            raise TransportError(error) from error
+
+        try:
+            if response.status_code == 200:
+                return TypeAdapter(list[PublicClub]).validate_python(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+
+            raise ApiError(response.status_code, response.text, response=response)
+        except ClientError:
+            raise
+        except Exception as error:
+            validation_error = ResponseValidationError(
+                response.status_code, response, error
+            )
+            raise validation_error from error
+
+    async def get_club_s2s_clubs_by_id__id__get(
         self,
         id: PydanticObjectId,
         *,
         timeout: float | None = None,
-    ) -> Club:
+    ) -> PublicClub:
         try:
-            path = "/clubs/by-id/{id}"
+            path = "/s2s/clubs/by-id/{id}"
             path = path.replace("{id}", serialize_path("id", id))
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
 
-            apply_security(self._credentials, [("Bearer",)], headers, [], {})
-
         except ClientError:
             raise
         except Exception as error:
@@ -133,12 +250,18 @@ class ClubsClient:
 
         try:
             if response.status_code == 200:
-                return Club.model_validate(response.json())
-            if response.status_code == 404:
+                return PublicClub.model_validate(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)
@@ -150,22 +273,20 @@ class ClubsClient:
             )
             raise validation_error from error
 
-    async def get_clubs_owned_by_clubs_owned_by__innohassle_id__get(
+    async def get_clubs_owned_by_s2s_clubs_owned_by__innohassle_id__get(
         self,
         innohassle_id: str,
         *,
         timeout: float | None = None,
     ) -> list[OwnedClub]:
         try:
-            path = "/clubs/owned-by/{innohassle_id}"
+            path = "/s2s/clubs/owned-by/{innohassle_id}"
             path = path.replace(
                 "{innohassle_id}", serialize_path("innohassle_id", innohassle_id)
             )
 
             headers = dict(self._headers)
             set_header(headers, "Accept", "application/json", default=True)
-
-            apply_security(self._credentials, [("HTTPBearer",)], headers, [], {})
 
         except ClientError:
             raise
@@ -190,8 +311,14 @@ class ClubsClient:
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 422:
                 detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
 
             raise ApiError(response.status_code, response.text, response=response)

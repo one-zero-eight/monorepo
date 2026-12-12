@@ -98,6 +98,7 @@ events = [
     { include-group = "mongodb-deps" },
     { include-group = "minio-deps" },
     "icalendar>=7.3.0", # ~460 KiB
+    "email-validator>=2.3.0", # typed S2S email targets
     "pillow>=13.0.0", # ~18.6 MiB
     "rapidfuzz>=3.14.6", # Shared map lookup for event locations
 ]
@@ -114,6 +115,7 @@ guard = [
 music-room = [
     { include-group = "postgres-deps" },
     "cairosvg>=2.9.1", # ~156 KiB
+    "email-validator>=2.3.0", # typed S2S email targets
     "icalendar>=7.3.0", # ~460 KiB
     "python-docx>=1.2.0", # ~250 KiB
 ]
@@ -158,7 +160,7 @@ constraint-dependencies = ["urllib3>=2.8.0", "idna>=3.15"] # for security relate
 requests-curl = { git = "https://github.com/paivett/requests-curl.git", rev = "82a7fc1" }
 
 [tool.ruff]
-extend-exclude = [".agents/skills", "typings", "src/clients/clubs", "src/clients/events", "src/clients/room_booking", "src/clients/schedule_assistant", "src/clients/music_room", "src/clients/music_room_bot", "src/clients/printers", "src/clients/sport_v3"]
+extend-exclude = [".agents/skills", "typings", "src/clients/clubs", "src/clients/events", "src/clients/room_booking", "src/clients/schedule", "src/clients/schedule_assistant", "src/clients/maps", "src/clients/when2meet", "src/clients/music_room", "src/clients/music_room_bot", "src/clients/printers", "src/clients/sport_v3"]
 force-exclude = true
 line-length = 120
 lint.preview = true
@@ -184,6 +186,9 @@ lint.extend-ignore = [
 ]
 lint.unfixable = ["F401"] # unused-import — report only, do not remove on fix
 target-version = "py314"
+[tool.ruff.per-file-target-version]
+"src/inh_accounts_sdk.py" = "py313" # Shared verbatim with Accounts, which runs Python 3.13.
+
 [tool.ruff.lint.per-file-ignores]
 "src/timer/**" = ["ICN001"] # Timer uses the full datetime module name.
 "tests/timer/**" = ["ICN001"]
@@ -221,7 +226,10 @@ exclude = [
     "src/clients/clubs",
     "src/clients/events",
     "src/clients/room_booking",
+    "src/clients/schedule",
     "src/clients/schedule_assistant",
+    "src/clients/maps",
+    "src/clients/when2meet",
     "src/clients/music_room",
     "src/clients/music_room_bot",
     "src/clients/printers",

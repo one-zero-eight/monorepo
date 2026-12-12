@@ -1,8 +1,8 @@
 import pytest
 from fastapi import HTTPException
 
-from src.inh_accounts_sdk import UserTokenData
-from src.schedule_assistant.dependencies import is_moderator_email, verify_moderator_dep
+from src.auth import Auth, UserClaims
+from src.schedule_assistant.dependencies import is_moderator, verify_moderator_dep
 
 
 @pytest.mark.parametrize(
@@ -13,9 +13,10 @@ from src.schedule_assistant.dependencies import is_moderator_email, verify_moder
         ("bob@innopolis.university", ["alice@innopolis.university"], False),
     ],
 )
-def test_is_moderator_email(email: str, moderators: list[str], expected: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_is_moderator(email: str, moderators: list[str], expected: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", moderators)
-    assert is_moderator_email(email) is expected
+    auth = Auth(UserClaims(uid="123", email=email))
+    assert is_moderator(auth) is expected
 
 
 @pytest.mark.asyncio
@@ -23,10 +24,10 @@ async def test_verify_moderator_dep_rejects_non_moderator(monkeypatch: pytest.Mo
     monkeypatch.setattr(
         "src.schedule_assistant.dependencies.settings.moderator_emails", ["moderator@innopolis.university"]
     )
-    user_and_token = (UserTokenData(innohassle_id="1", email="user@innopolis.university"), "token")
+    user = UserClaims(uid="1", email="user@innopolis.university")
 
     with pytest.raises(HTTPException) as exc_info:
-        await verify_moderator_dep(user_and_token)
+        await verify_moderator_dep(Auth(user))
 
     assert exc_info.value.status_code == 403
 
@@ -36,8 +37,8 @@ async def test_verify_moderator_dep_allows_moderator(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(
         "src.schedule_assistant.dependencies.settings.moderator_emails", ["moderator@innopolis.university"]
     )
-    user_and_token = (UserTokenData(innohassle_id="1", email="moderator@innopolis.university"), "token")
+    user = UserClaims(uid="1", email="moderator@innopolis.university")
 
-    result = await verify_moderator_dep(user_and_token)
+    result = await verify_moderator_dep(Auth(user))
 
-    assert result == user_and_token
+    assert result == Auth(user)

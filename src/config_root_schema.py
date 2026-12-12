@@ -3,7 +3,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import yaml
-from pydantic import Field, SecretStr, model_validator
+from pydantic import ConfigDict, Field, SecretStr, model_validator
 
 from src.board_games.config_schema import BoardGamesSettings
 from src.clubs.config_schema import ClubsSettings
@@ -25,20 +25,6 @@ from src.timer.config_schema import TimerSettings
 from src.when2meet.config_schema import When2MeetSettings
 
 
-class AccountsSettings(BaseSchema):
-    """InNoHassle Accounts integration settings"""
-
-    api_url: str = "https://api.innohassle.ru/accounts/v0"
-    "URL of the Accounts API"
-    api_jwt_token: SecretStr
-    "JWT token for accessing the Accounts API as a service"
-    mock: bool = False
-    """
-    If true (development only), accept `Authorization: Bearer` values as JSON shaped like
-    `UserTokenData` instead of validating a JWT. JWKS fetch is skipped.
-    """
-
-
 class MetricsSettings(BaseSchema):
     """Shared metrics endpoint settings."""
 
@@ -47,13 +33,17 @@ class MetricsSettings(BaseSchema):
 
 
 class Settings(BaseSchema):
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     schema_: str | None = Field(default=None, alias="$schema", init=False)
-    accounts: AccountsSettings
-    "Shared InNoHassle Accounts integration settings"
+    environment: Environment
+    "Deployment environment for the entire process"
+    local_signing_key: SecretStr | None = None
+    "Optional development-only Ed25519 PEM key"
     metrics: MetricsSettings | None = None
     "Shared metrics endpoint settings"
 
-    maps_service: MapsSettings = MapsSettings()
+    maps_service: MapsSettings = Field(default_factory=MapsSettings)
     clubs_service: ClubsSettings | None = None
     events_service: EventsSettings | None = None
     student_affairs_service: StudentAffairsSettings | None = None
@@ -72,48 +62,9 @@ class Settings(BaseSchema):
     printers_bot_service: PrintersBotSettings | None = None
 
     @model_validator(mode="after")
-    def accounts_mock_requires_development(self) -> Settings:
-        if not self.accounts.mock:
-            return self
-        contexts: list[tuple[str, Environment]] = [("maps_service", self.maps_service.environment)]
-        if self.clubs_service is not None:
-            contexts.append(("clubs_service", self.clubs_service.environment))
-        if self.events_service is not None:
-            contexts.append(("events_service", self.events_service.environment))
-        if self.student_affairs_service is not None:
-            contexts.append(("student_affairs_service", self.student_affairs_service.environment))
-        if self.board_games_service is not None:
-            contexts.append(("board_games_service", self.board_games_service.environment))
-        if self.when2meet_service is not None:
-            contexts.append(("when2meet_service", self.when2meet_service.environment))
-        if self.timer_service is not None:
-            contexts.append(("timer_service", self.timer_service.environment))
-        if self.tabletennis_service is not None:
-            contexts.append(("tabletennis_service", self.tabletennis_service.environment))
-        if self.guard_service is not None:
-            contexts.append(("guard_service", self.guard_service.environment))
-        if self.forms_service is not None:
-            contexts.append(("forms_service", self.forms_service.environment))
-        if self.room_booking_service is not None:
-            contexts.append(("room_booking_service", self.room_booking_service.environment))
-        if self.schedule_service is not None:
-            contexts.append(("schedule_service", self.schedule_service.environment))
-        if self.schedule_assistant_service is not None:
-            contexts.append(("schedule_assistant_service", self.schedule_assistant_service.environment))
-        if self.music_room_service is not None:
-            contexts.append(("music_room_service", self.music_room_service.environment))
-        if self.music_room_bot_service is not None:
-            contexts.append(("music_room_bot_service", self.music_room_bot_service.environment))
-        if self.printers_service is not None:
-            contexts.append(("printers_service", self.printers_service.environment))
-        if self.printers_bot_service is not None:
-            contexts.append(("printers_bot_service", self.printers_bot_service.environment))
-        bad = [(name, env.value) for name, env in contexts if env != Environment.DEVELOPMENT]
-        if bad:
-            names = ", ".join(f"{n}={e}" for n, e in bad)
-            raise ValueError(
-                f"accounts.mock is allowed only when all configured services use environment={Environment.DEVELOPMENT.value!r}; got {names}"
-            )
+    def validate_local_signing_key(self) -> Settings:
+        if self.environment == Environment.PRODUCTION and self.local_signing_key is not None:
+            raise ValueError("local_signing_key is forbidden in production")
         return self
 
     @classmethod

@@ -5,8 +5,9 @@ from fastapi import APIRouter, Body
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import BaseModel
 
-from src.schedule.dependencies import TagRepoDep, VerifyParserDep
-from src.schedule.exceptions import IncorrectCredentialsException
+from src.auth import PublicDep
+from src.auth.openapi import UNAUTHORIZED
+from src.schedule.dependencies import ParserDep, TagRepoDep
 from src.schedule.modules.tags.schemas import CreateTag, ViewTag
 
 router = APIRouter(prefix="/tags", tags=["Tags"], route_class=AutoDeriveResponsesAPIRoute)
@@ -22,7 +23,7 @@ class ListTagsResponse(BaseModel):
         200: {"description": "List of event groups", "model": ListTagsResponse},
     },
 )
-async def list_tags(tag_repo: TagRepoDep) -> ListTagsResponse:
+async def list_tags(tag_repo: TagRepoDep, _: PublicDep) -> ListTagsResponse:
     """
     Get a list of all tags
     """
@@ -34,11 +35,11 @@ async def list_tags(tag_repo: TagRepoDep) -> ListTagsResponse:
     "/batch-create-or-read",
     responses={
         200: {"description": "List of created or existing tags", "model": ListTagsResponse},
-        **IncorrectCredentialsException.responses,
+        401: UNAUTHORIZED,
     },
 )
 async def batch_create_tags(
-    _: VerifyParserDep,
+    _: ParserDep,
     tag_repo: TagRepoDep,
     tags: Annotated[list[CreateTag], Body(embed=True)],
 ) -> ListTagsResponse:
@@ -53,10 +54,10 @@ async def batch_create_tags(
     "/by-alias",
     responses={
         200: {"description": "Tag deleted successfully"},
-        **IncorrectCredentialsException.responses,
+        401: UNAUTHORIZED,
     },
 )
-async def delete_tag(tag_alias: str, _: VerifyParserDep, tag_repo: TagRepoDep) -> None:
+async def delete_tag(tag_alias: str, _: ParserDep, tag_repo: TagRepoDep) -> None:
     """
     Delete tag by alias
     """
@@ -68,10 +69,10 @@ async def delete_tag(tag_alias: str, _: VerifyParserDep, tag_repo: TagRepoDep) -
     "/by-type",
     responses={
         200: {"description": "Tag deleted successfully"},
-        **IncorrectCredentialsException.responses,
+        401: UNAUTHORIZED,
     },
 )
-async def delete_tag_by_type(tag_type: str, _: VerifyParserDep, tag_repo: TagRepoDep) -> None:
+async def delete_tag_by_type(tag_type: str, _: ParserDep, tag_repo: TagRepoDep) -> None:
     """
     Delete tag by type
     """

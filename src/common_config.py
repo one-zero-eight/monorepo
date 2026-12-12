@@ -14,11 +14,35 @@ class Environment(StrEnum):
     PRODUCTION = "production"
 
 
+class ApiSettings(BaseSchema):
+    api_url: str | None = Field(default=None, min_length=1)
+    "Override the gateway URL, for example to run the target service locally."
+
+    def resolve_api_url(self, audience: str, environment: str) -> str:
+        if self.api_url is not None:
+            return self.api_url
+        gateway = "http://gateway:8080" if environment == Environment.PRODUCTION else "https://api.innohassle.ru"
+        return f"{gateway}/{audience}/v0"
+
+
+class AccountsSettings(ApiSettings):
+    api_key: SecretStr | None = None
+
+
+class ServiceToServiceSettings(ApiSettings):
+    local_token: SecretStr | None = None
+    "Internal JWT for a local service in development"
+
+
+class OptionalServiceToServiceSettings(ServiceToServiceSettings):
+    enabled: bool = True
+
+
 class ServiceSettingsBase(BaseSchema):
     """Common application settings for all services."""
 
-    environment: Environment = Environment.DEVELOPMENT
-    "App environment flag"
+    accounts: AccountsSettings = Field(default_factory=AccountsSettings)
+    "This service’s own Accounts credential; never shared across services"
     app_root_path: str = ""
     'Prefix for the API path (e.g. "/api/v0")'
     cors_allow_origin_regex: str = ".*"

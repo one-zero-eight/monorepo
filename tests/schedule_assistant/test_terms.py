@@ -302,14 +302,12 @@ async def test_calendar_integration_merges_visible_terms(
     _create_term("summer-2027", dtm.date(2027, 6, 1), dtm.date(2027, 8, 1), TermStatus.HIDDEN)
     _seed_term("summer-2027", "Summer 2027", dtm.date(2027, 6, 1), dtm.date(2027, 8, 1), "Hidden", dtm.date(2027, 6, 7))
 
-    response = await fastapi_test_client.get(
-        "/integration/event-groups/english-b25-01/schedule.ics", headers=service_headers
-    )
+    response = await fastapi_test_client.get("/s2s/event-groups/english-b25-01/schedule.ics", headers=service_headers)
     assert response.status_code == 200
     events = [cast(icalendar.Event, event) for event in icalendar.Calendar.from_ical(response.content).walk("VEVENT")]
     assert sorted(str(event["summary"]) for event in events) == ["Analysis (class)", "Calculus (class)"]
 
-    aliases = (await fastapi_test_client.get("/integration/event-groups", headers=service_headers)).json()
+    aliases = (await fastapi_test_client.get("/s2s/event-groups", headers=service_headers)).json()
     assert [group["alias"] for group in aliases["event_groups"]] == ["english-b25-01", f"teacher-{TEACHER}"]
 
     def today(day: dtm.date) -> None:
@@ -317,9 +315,9 @@ async def test_calendar_integration_merges_visible_terms(
         monkeypatch.setattr("src.schedule_assistant.dependencies.utcnow", lambda: moment)
 
     today(dtm.date(2027, 3, 1))
-    predefined = await fastapi_test_client.get(f"/integration/users/{STUDENT}/predefined", headers=service_headers)
+    predefined = await fastapi_test_client.get(f"/s2s/users/{STUDENT}/predefined", headers=service_headers)
     assert predefined.json() == {"event_groups": ["english-b25-01"]}
 
     today(dtm.date(2027, 6, 1))
-    predefined = await fastapi_test_client.get(f"/integration/users/{STUDENT}/predefined", headers=service_headers)
+    predefined = await fastapi_test_client.get(f"/s2s/users/{STUDENT}/predefined", headers=service_headers)
     assert predefined.json() == {"event_groups": []}

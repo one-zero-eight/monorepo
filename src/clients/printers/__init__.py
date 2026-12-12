@@ -9,7 +9,6 @@ from .http_methods import HttpMethods
 from .transport import (AsyncHttpClient, BinaryContent, BinaryStream, HttpResponse, UploadFile)
 from .models import (
     BodyPrintActualPrint,
-    BodyPrintCreateJob,
     BodyPrintPreparePrinting,
     BodyScanManualStartScan,
     HTTPValidationError,
@@ -34,7 +33,6 @@ __all__ = [
     "BinaryContent",
     "BinaryStream",
     "BodyPrintActualPrint",
-    "BodyPrintCreateJob",
     "BodyPrintPreparePrinting",
     "BodyScanManualStartScan",
     "ClientError",

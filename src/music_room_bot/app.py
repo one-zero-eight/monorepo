@@ -11,7 +11,7 @@ from aiogram_dialog.api.exceptions import UnknownIntent
 
 from src.common_aiogram import CustomDispatcher, LogAllEventsMiddleware, create_session
 from src.logging_ import logger
-from src.music_room_bot.api_client import api_client
+from src.music_room_bot.api_client import MusicRoomApi
 from src.music_room_bot.constants import bot_commands, bot_description, bot_name, bot_short_description
 from src.music_room_bot.i18n import LOCALES_DIR, make_i18n_middleware
 from src.music_room_bot.storage import create_storage
@@ -60,23 +60,23 @@ i18n_middleware.setup(dp)
 dialog_i18n_middleware.setup(dp)
 
 
-async def fetch_users_list() -> BufferedInputFile:
-    response = await api_client.export_users_as_bot()
+async def fetch_users_list(api_client: MusicRoomApi) -> BufferedInputFile:
+    response = await api_client.export_users_for_receptionists()
     if not response:
         raise RuntimeError("Couldn't fetch the list of users from API")
     bytes_, filename = response
     return BufferedInputFile(bytes_, filename)
 
 
-async def get_users_list_from_api() -> BufferedInputFile:
+async def get_users_list_from_api(api_client: MusicRoomApi) -> BufferedInputFile:
     """Fetch the docx list of users, retrying twice."""
     for attempt in range(1, 3):
         try:
-            return await fetch_users_list()
+            return await fetch_users_list(api_client=api_client)
         except Exception:  # noqa: BLE001 # retried, the last attempt raises
             logger.warning(f"Couldn't fetch the list of users from API (attempt {attempt}/3)", exc_info=True)
             await asyncio.sleep(RETRY_DELAY_SECONDS)
-    return await fetch_users_list()
+    return await fetch_users_list(api_client=api_client)
 
 
 async def send_users_list_document(telegram_id: int, document: BufferedInputFile) -> None:
@@ -87,15 +87,15 @@ async def send_users_list_document(telegram_id: int, document: BufferedInputFile
         logger.warning("Couldn't send the list of users to %s. Please check: %s", telegram_id, e)
 
 
-async def run_receptionist_scheduler() -> None:
+async def run_receptionist_scheduler(api_client: MusicRoomApi) -> None:
     # Fetch the list of users from API
-    document = await get_users_list_from_api()
+    document = await get_users_list_from_api(api_client=api_client)
     # Send document to receptionists
     for telegram_id in settings.users:
         await send_users_list_document(telegram_id, document)
 
 
-async def receptionist_scheduler_loop(notification_time: dtm.time) -> None:
+async def receptionist_scheduler_loop(notification_time: dtm.time, api_client: MusicRoomApi) -> None:
     while True:
         # Calculate the time until the next notification
         current_date = dtm.datetime.now(dtm.UTC)
@@ -118,7 +118,7 @@ async def receptionist_scheduler_loop(notification_time: dtm.time) -> None:
         await asyncio.sleep(wait)
         logger.info("Sending the list of users")
         try:
-            await run_receptionist_scheduler()
+            await run_receptionist_scheduler(api_client=api_client)
         except Exception:  # noqa: BLE001 # the next weekly notification is still scheduled
             logger.error("Receptionist notification failed", exc_info=True)
 
@@ -141,14 +141,16 @@ async def configure_bot() -> None:
         await bot.set_my_commands(bot_commands)
 
 
-async def run_polling() -> None:
+async def run_polling(api_client: MusicRoomApi) -> None:
     await configure_bot()
     await bot.delete_webhook(drop_pending_updates=True)
-    await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types(), handle_signals=False)
+    await dp.start_polling(
+        bot, api_client=api_client, allowed_updates=dp.resolve_used_update_types(), handle_signals=False
+    )
 
 
-async def run_receptionist_notifications() -> None:
+async def run_receptionist_notifications(api_client: MusicRoomApi) -> None:
     if not (settings.users and settings.notification_time):
         logger.info("Receptionist notifications disabled (need users and notification_time)")
         return
-    await receptionist_scheduler_loop(settings.notification_time)
+    await receptionist_scheduler_loop(settings.notification_time, api_client=api_client)

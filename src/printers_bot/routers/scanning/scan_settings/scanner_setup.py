@@ -8,7 +8,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from src.clients.printers import Scanner, ScannerStatus
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_tools import discard_job_settings_message
 from src.printers_bot.routers.scanning.scan_settings.mode_setup import start_scan_mode_setup
@@ -19,7 +19,9 @@ from src.printers_bot.routers.tools import ensure_same_structural_message
 router = Router(name="scanner_setup")
 
 
-async def start_scanner_setup(callback_or_message: CallbackQuery | Message, state: PrinterFSMContext, bot: Bot):
+async def start_scanner_setup(
+    callback_or_message: CallbackQuery | Message, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi
+):
     await state.set_state(ScanWork.setup_scanner)
 
     message = (
@@ -29,10 +31,12 @@ async def start_scanner_setup(callback_or_message: CallbackQuery | Message, stat
     msg = await message.answer(f"🖨📠 Choose {html.bold('the scanner')}", reply_markup=scanners_keyboard(scanners))
     await state.update_data(job_settings_message_id=msg.message_id)
 
-    asyncio.create_task(update_scanner_statuses(msg, scanners, state))
+    asyncio.create_task(update_scanner_statuses(msg, scanners, state, api_client=api_client))
 
 
-async def update_scanner_statuses(job_settings_message: Message, scanners: list[Scanner], state: PrinterFSMContext):
+async def update_scanner_statuses(
+    job_settings_message: Message, scanners: list[Scanner], state: PrinterFSMContext, api_client: PrintersApi
+):
     scanners_or_statuses: dict[str, ScannerStatus | Scanner] = {}
     for elem in scanners:
         scanners_or_statuses[elem.name] = elem
@@ -66,14 +70,14 @@ def scanners_keyboard(statuses_and_scanners: Sequence[ScannerStatus | Scanner]) 
 
 
 @router.callback_query(ScanWork.settings_menu, ScanConfigureCallback.filter(F.menu == "scanner"))
-async def scan_options_scanner(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot):
+async def scan_options_scanner(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi):
     await callback.answer()
-    await start_scanner_setup(callback, state, bot)
+    await start_scanner_setup(callback, state, bot, api_client=api_client)
 
 
 @router.callback_query(ScanWork.setup_scanner, ScannerCallback.filter())
 async def apply_settings_scanner(
-    callback: CallbackQuery, callback_data: ScannerCallback, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery, callback_data: ScannerCallback, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi
 ):
     from src.printers_bot.routers.scanning.scanning_tools import format_configure_message
 

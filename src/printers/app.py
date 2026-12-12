@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
@@ -14,9 +15,8 @@ from src.common_fastapi import (
     popule_openapi_tags,
     tune_fastapi,
 )
-from src.inh_accounts_sdk import inh_accounts
 from src.logging_ import logger
-from src.printers.config import settings
+from src.printers.config import root_settings, settings
 from src.printers.modules.printing.repository import printing_repository
 from src.printers.modules.scanning.repository import scanning_repository
 from src.printers.modules.scanning.tools.auto_crop import auto_crop_model
@@ -26,25 +26,24 @@ from src.printers.temp_files import temp_directory
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    beanie_store = await setup_beanie(settings.mongo.uri, "printers", document_models)
-    app.state.beanie_store = beanie_store
-    try:
-        await inh_accounts.update_key_set()
-        auto_crop_model.load(settings.auto_crop_model_path)
-        printing_repository.connect(
-            settings.cups_server,
-            settings.cups_port,
-            settings.cups_user,
-            settings.cups_password.get_secret_value() if settings.cups_password else None,
-        )
-        temp_directory.setup(settings.temp_dir)
-        yield
-    finally:
-        await printing_repository.close()
-        await scanning_repository.close()
-        temp_directory.cleanup()
-        await beanie_store.close()
-        await inh_accounts.aclose()
+    async with accounts_lifespan(app, "printers", settings.accounts, root_settings):
+        beanie_store = await setup_beanie(settings.mongo.uri, "printers", document_models)
+        app.state.beanie_store = beanie_store
+        try:
+            auto_crop_model.load(settings.auto_crop_model_path)
+            printing_repository.connect(
+                settings.cups_server,
+                settings.cups_port,
+                settings.cups_user,
+                settings.cups_password.get_secret_value() if settings.cups_password else None,
+            )
+            temp_directory.setup(settings.temp_dir)
+            yield
+        finally:
+            await printing_repository.close()
+            await scanning_repository.close()
+            temp_directory.cleanup()
+            await beanie_store.close()
 
 
 app = FastAPI(
@@ -62,7 +61,7 @@ app = FastAPI(
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="printers")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="printers")
 
 app.add_middleware(
     CORSMiddleware,

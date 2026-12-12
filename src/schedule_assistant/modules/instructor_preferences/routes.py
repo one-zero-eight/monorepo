@@ -3,13 +3,8 @@ import datetime as dtm
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.orm import Session
 
-from src.schedule_assistant.dependencies import (
-    ModeratorDep,
-    PreferenceInviteRepoDep,
-    ScheduleConfigRepoDep,
-    SessionDep,
-    VerifyTokenDep,
-)
+from src.auth import UserDep
+from src.schedule_assistant.dependencies import ModeratorDep, PreferenceInviteRepoDep, ScheduleConfigRepoDep, SessionDep
 from src.schedule_assistant.modules.instructor_preferences.repository import PreferenceInviteRepository
 from src.schedule_assistant.modules.instructor_preferences.schemas import (
     InstructorPreferenceForm,
@@ -89,14 +84,11 @@ def _instructor_for_invite_key(
 
 
 @term_router.get("/me")
-async def get_my_preferences(
-    user_and_token: VerifyTokenDep, config_repo: ScheduleConfigRepoDep
-) -> InstructorPreferenceForm:
+async def get_my_preferences(auth: UserDep, config_repo: ScheduleConfigRepoDep) -> InstructorPreferenceForm:
     """Preference form of the caller's own instructor profile, also in hidden terms where preferences are gathered."""
-    user, _token = user_and_token
     instructor = find_instructor_by_email(
         config_repo.get_instructors(),
-        user.email,
+        auth.user.email,
     )
     if instructor is None:
         raise HTTPException(
@@ -108,14 +100,13 @@ async def get_my_preferences(
 
 @term_router.put("/me")
 async def update_my_preferences(
-    user_and_token: VerifyTokenDep,
+    auth: UserDep,
     body: InstructorPreferenceUpdate,
     config_repo: ScheduleConfigRepoDep,
 ) -> InstructorPreferenceForm:
-    user, _token = user_and_token
     instructor = find_instructor_by_email(
         config_repo.get_instructors(),
-        user.email,
+        auth.user.email,
     )
     if instructor is None:
         raise HTTPException(
@@ -141,7 +132,7 @@ async def create_preference_share_link(
     if instructor is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Instructor not found: {instructor_id!r}")
 
-    user, _tok = moderator
+    user = moderator.user
     invite = invites.get_or_create_for_instructor(
         config_repo.term_id,
         instructor.id,

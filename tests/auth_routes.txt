@@ -1,0 +1,341 @@
+board_games DELETE /admin/board-games/{id} UserJWT
+board_games DELETE /admin/reservations/{id} UserJWT
+board_games DELETE /users/me/reservations/{id} UserJWT
+board_games GET /admin/board-games UserJWT
+board_games GET /admin/board-games/{id}/reservations UserJWT
+board_games GET /admin/reservations UserJWT
+board_games GET /board-games UserJWT
+board_games GET /board-games/{id}/photo -
+board_games GET /users/me UserJWT
+board_games GET /users/me/reservations UserJWT
+board_games PATCH /admin/board-games/{id} UserJWT
+board_games PATCH /admin/reservations/{id} UserJWT
+board_games PATCH /users/me/reservations/{id} UserJWT
+board_games POST /admin/board-games UserJWT
+board_games POST /admin/board-games/{id}/photo UserJWT
+board_games POST /board-games/{id}/reservations UserJWT
+board_games POST /users/change_role UserJWT
+clubs DELETE /clubs/by-id/{id} UserJWT
+clubs GET /clubs/ UserJWT, ServiceJWT(clubs/ai-tools, act_sub=uid), NoToken
+clubs GET /clubs/by-id/{id} UserJWT, NoToken
+clubs GET /clubs/by-id/{id}/logo UserJWT, NoToken
+clubs GET /clubs/by-id/{id}/pending-logo UserJWT
+clubs GET /clubs/by-slug/{slug} UserJWT, NoToken
+clubs GET /clubs/description-images/{image_id} UserJWT, NoToken
+clubs GET /clubs/pending-updates UserJWT
+clubs GET /leaders/ UserJWT, ServiceJWT(clubs/ai-tools, act_sub=uid), NoToken
+clubs GET /leaders/by-club-id/{id} UserJWT, NoToken
+clubs GET /leaders/by-club-slug/{slug} UserJWT, NoToken
+clubs GET /s2s/clubs/ ServiceJWT(clubs/s2s, act_sub=all)
+clubs GET /s2s/clubs/by-id/{id} ServiceJWT(clubs/s2s, act_sub=all)
+clubs GET /s2s/clubs/owned-by/{innohassle_id} ServiceJWT(clubs/s2s, act_sub=all), ServiceJWT(clubs/s2s, act_sub=uid)
+clubs GET /users/me UserJWT
+clubs POST /clubs/ UserJWT
+clubs POST /clubs/by-id/{id} UserJWT
+clubs POST /clubs/by-id/{id}/approve-update UserJWT
+clubs POST /clubs/by-id/{id}/description-images UserJWT
+clubs POST /clubs/by-id/{id}/logo UserJWT
+clubs POST /clubs/by-id/{id}/reject-update UserJWT
+clubs POST /clubs/by-slug/{slug} UserJWT
+clubs POST /users/change_role UserJWT
+events DELETE /drafts/{id} UserJWT
+events DELETE /drafts/{id}/hosts/invitations/{club_id} UserJWT
+events DELETE /drafts/{id}/hosts/{host_id} UserJWT
+events DELETE /drafts/{id}/links/{link_id} UserJWT
+events DELETE /drafts/{id}/locales/{locale} UserJWT
+events DELETE /events/{id} UserJWT
+events DELETE /submissions/{id} UserJWT
+events GET /drafts/ UserJWT
+events GET /drafts/{id} UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
+events GET /drafts/{id}/image UserJWT, NoToken
+events GET /events.ics UserJWT, ServiceJWT(events/s2s, act_sub=all), NoToken
+events GET /events/ UserJWT, ServiceJWT(events/ai-tools, act_sub=uid), NoToken
+events GET /events/{id} UserJWT, ServiceJWT(events/ai-tools, act_sub=uid), NoToken
+events GET /events/{id}/image UserJWT, NoToken
+events GET /locales UserJWT, NoToken
+events GET /s2s/users/{email}/events.ics ServiceJWT(events/s2s, act_sub=all)
+events GET /submissions/ UserJWT
+events GET /submissions/{id} UserJWT
+events GET /submissions/{id}/image UserJWT, NoToken
+events GET /users/me UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
+events GET /users/me/events.ics UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
+events PATCH /drafts/{id} UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
+events PATCH /drafts/{id}/hosts/external/{host_id} UserJWT
+events PATCH /drafts/{id}/links/{link_id} UserJWT
+events POST /drafts/ UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
+events POST /drafts/{id}/accept UserJWT
+events POST /drafts/{id}/decline UserJWT
+events POST /drafts/{id}/hosts/clubs UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
+events POST /drafts/{id}/hosts/external UserJWT
+events POST /drafts/{id}/hosts/invitations UserJWT
+events POST /drafts/{id}/image UserJWT
+events POST /drafts/{id}/links UserJWT
+events POST /drafts/{id}/restore UserJWT
+events POST /events/{id}/enroll UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
+events POST /events/{id}/unenroll UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
+events POST /submissions/{id} UserJWT
+events POST /submissions/{id}/approve UserJWT
+events POST /submissions/{id}/decline UserJWT
+events PUT /drafts/{id}/hosts/order UserJWT
+events PUT /drafts/{id}/links/order UserJWT
+events PUT /drafts/{id}/locales/{locale} UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
+forms DELETE /links/{slug} UserJWT
+forms GET /links UserJWT
+forms GET /links/{slug} UserJWT
+forms POST /links UserJWT
+forms POST /links/verify -
+guard DELETE /google/files/{slug} UserJWT
+guard DELETE /google/files/{slug}/bans/{user_id} UserJWT
+guard GET /google/files UserJWT
+guard GET /google/files/{slug} UserJWT
+guard GET /google/health -
+guard GET /google/service-account-email -
+guard PATCH /google/files/{slug} UserJWT
+guard POST /google/files UserJWT
+guard POST /google/files/copy UserJWT
+guard POST /google/files/{slug}/bans UserJWT
+guard POST /google/files/{slug}/cleanup UserJWT
+guard POST /google/files/{slug}/joins UserJWT
+guard PUT /google/files/{slug}/joins/{user_id}/role UserJWT
+guard PUT /google/files/{slug}/role UserJWT
+maps GET /pdf UserJWT, NoToken
+maps GET /scenes/ UserJWT, ServiceJWT(maps/ai-tools, act_sub=uid), NoToken
+maps GET /scenes/areas/search UserJWT, ServiceJWT(maps/ai-tools, act_sub=uid), NoToken
+music_room DELETE /bookings/{booking_id} UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid)
+music_room GET /auth/is_user_exists UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
+music_room GET /bookings/daily_bookings UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid), NoToken
+music_room GET /bookings/form_schedule UserJWT, ServiceJWT(music-room/bot, act_sub=uid), NoToken
+music_room GET /bookings/my_bookings UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid)
+music_room GET /music-room.ics UserJWT, ServiceJWT(music-room/s2s, act_sub=all), NoToken
+music_room GET /users/ UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
+music_room GET /users/export UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/s2s, act_sub=all)
+music_room GET /users/get_user UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
+music_room GET /users/me UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid)
+music_room GET /users/me/remaining_daily_hours UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid)
+music_room GET /users/me/remaining_weekly_hours UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid)
+music_room GET /users/user_id UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/s2s, act_sub=all)
+music_room GET /users/{user_id}/bookings.ics UserJWT, ServiceJWT(music-room/s2s, act_sub=all)
+music_room POST /auth/registration UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
+music_room POST /bookings/ UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid)
+music_room POST /users/is_using_music_room UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
+music_room POST /users/me/fill_profile UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
+music_room POST /users/set_status UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
+music_room POST /users/sync_telegram_alias UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
+music_room_bot POST /s2s/booking/notify ServiceJWT(music-room-bot/s2s, act_sub=all)
+printers GET /print/get_file UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers GET /print/get_printer_status UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers GET /print/get_printers UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers GET /print/get_printers_status UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers GET /print/job_status UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers GET /scan/debug/get_scanner_capabilities UserJWT
+printers GET /scan/debug/get_scanner_status UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers GET /scan/debug/get_scanners_status UserJWT
+printers GET /scan/get_file UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers GET /scan/get_scanners UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers GET /users/my_id UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers POST /print/cancel UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers POST /print/cancel_preparation UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers POST /print/debug/createJob UserJWT
+printers POST /print/debug/getJobAttributes UserJWT
+printers POST /print/debug/getPrinterAttributes UserJWT
+printers POST /print/prepare UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers POST /print/print UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers POST /scan/debug/scan_one_page UserJWT
+printers POST /scan/debug/start_scan UserJWT
+printers POST /scan/manual/cancel_scan UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers POST /scan/manual/delete_file UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers POST /scan/manual/remove_last_page UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers POST /scan/manual/start_scan UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+printers POST /scan/manual/wait_and_merge UserJWT, ServiceJWT(printers/bot, act_sub=uid)
+room_booking DELETE /bookings/by-entry-id/{outlook_entry_id:path} UserJWT
+room_booking DELETE /bookings/{outlook_booking_id:path} UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid), ServiceJWT(room-booking/book-for-user, act_sub=uid)
+room_booking GET /bookings/ UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid), ServiceJWT(room-booking/book-for-user, act_sub=uid), ServiceJWT(room-booking/s2s, act_sub=all)
+room_booking GET /bookings/by-entry-id/{outlook_entry_id:path} UserJWT, TvJWT
+room_booking GET /bookings/my UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid)
+room_booking GET /bookings/{outlook_booking_id:path} UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid)
+room_booking GET /bookings/{outlook_booking_id:path}/get-attendee-details UserJWT, TvJWT
+room_booking GET /room/{id} UserJWT
+room_booking GET /room/{id}/bookings UserJWT, TvJWT
+room_booking GET /room/{id}/can-book UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid), ServiceJWT(room-booking/book-for-user, act_sub=uid)
+room_booking GET /rooms/ UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid), ServiceJWT(room-booking/book-for-user, act_sub=uid), ServiceJWT(room-booking/s2s, act_sub=all)
+room_booking GET /rooms/all-access-lists UserJWT
+room_booking GET /rooms/my-access-list UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid)
+room_booking GET /s2s/bmp/bookings ServiceJWT(room-booking/s2s, act_sub=all)
+room_booking GET /s2s/user/{user_id}/bookings ServiceJWT(room-booking/s2s, act_sub=all)
+room_booking GET /status -
+room_booking PATCH /bookings/{outlook_booking_id:path} UserJWT, ServiceJWT(room-booking/book-for-user, act_sub=uid)
+room_booking POST /bookings/ UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid), ServiceJWT(room-booking/book-for-user, act_sub=uid)
+room_booking POST /ews-callback -
+room_booking POST /s2s/bmp/bookings ServiceJWT(room-booking/s2s, act_sub=all)
+room_booking POST /s2s/bmp/bookings/delete ServiceJWT(room-booking/s2s, act_sub=all)
+room_booking POST /s2s/bmp/bookings/released ServiceJWT(room-booking/s2s, act_sub=all)
+room_booking POST /s2s/bmp/bookings/status ServiceJWT(room-booking/s2s, act_sub=all)
+room_booking POST /s2s/bmp/bookings/update ServiceJWT(room-booking/s2s, act_sub=all)
+schedule DELETE /event-groups/by-alias ServiceJWT(schedule/import-schedule, act_sub=all)
+schedule DELETE /event-groups/by-tag-alias ServiceJWT(schedule/import-schedule, act_sub=all)
+schedule DELETE /tags/by-alias ServiceJWT(schedule/import-schedule, act_sub=all)
+schedule DELETE /tags/by-type ServiceJWT(schedule/import-schedule, act_sub=all)
+schedule DELETE /users/me/favorites UserJWT
+schedule DELETE /users/me/linked UserJWT
+schedule DELETE /users/me/schedule-access-key UserJWT
+schedule GET /event-groups/ UserJWT, ServiceJWT(schedule/ai-tools, act_sub=uid), ServiceJWT(schedule/import-schedule, act_sub=all), NoToken
+schedule GET /event-groups/by-alias UserJWT, NoToken
+schedule GET /event-groups/by-path UserJWT, NoToken
+schedule GET /event-groups/{event_group_id} UserJWT, NoToken
+schedule GET /events.ics UserJWT, NoToken
+schedule GET /get-predefined-data ServiceJWT(schedule/import-schedule, act_sub=all), UserJWT
+schedule GET /me/check-calendar-url-to-link UserJWT
+schedule GET /music-room.ics UserJWT, NoToken
+schedule GET /tags/ UserJWT, NoToken
+schedule GET /users/me UserJWT, ServiceJWT(schedule/ai-tools, act_sub=uid)
+schedule GET /users/me/all.ics UserJWT, ServiceJWT(schedule/ai-tools, act_sub=uid)
+schedule GET /users/me/events.ics UserJWT
+schedule GET /users/me/moodle.ics UserJWT
+schedule GET /users/me/music-room.ics UserJWT
+schedule GET /users/me/predefined UserJWT, ServiceJWT(schedule/ai-tools, act_sub=uid)
+schedule GET /users/me/room-bookings.ics UserJWT
+schedule GET /users/me/schedule-access-keys UserJWT
+schedule GET /users/me/sport.ics UserJWT, ServiceJWT(schedule/ai-tools, act_sub=uid)
+schedule GET /users/me/workshops.ics UserJWT
+schedule GET /users/{user_id}/all.ics UserJWT, NoToken
+schedule GET /users/{user_id}/events.ics UserJWT, NoToken
+schedule GET /users/{user_id}/linked/{linked_alias}.ics UserJWT, NoToken
+schedule GET /users/{user_id}/moodle.ics UserJWT, NoToken
+schedule GET /users/{user_id}/music-room.ics UserJWT, NoToken
+schedule GET /users/{user_id}/room-bookings.ics UserJWT, NoToken
+schedule GET /users/{user_id}/sport.ics UserJWT, NoToken
+schedule GET /users/{user_id}/workshops.ics UserJWT, NoToken
+schedule GET /workshops.ics UserJWT, NoToken
+schedule GET /{event_group_alias}.ics UserJWT, NoToken
+schedule PATCH /users/me/linked UserJWT
+schedule POST /event-groups/ ServiceJWT(schedule/import-schedule, act_sub=all)
+schedule POST /event-groups/batch-create-or-read ServiceJWT(schedule/import-schedule, act_sub=all)
+schedule POST /tags/batch-create-or-read ServiceJWT(schedule/import-schedule, act_sub=all)
+schedule POST /update-predefined-data ServiceJWT(schedule/import-schedule, act_sub=all), UserJWT
+schedule POST /users/me/favorites UserJWT
+schedule POST /users/me/favorites/hide UserJWT
+schedule POST /users/me/get-schedule-access-key UserJWT
+schedule POST /users/me/linked UserJWT
+schedule POST /users/me/linked/hide UserJWT
+schedule POST /users/me/set-moodle UserJWT
+schedule POST /users/me/{target}/hide UserJWT
+schedule PUT /event-groups/{event_group_id} ServiceJWT(schedule/import-schedule, act_sub=all)
+schedule PUT /event-groups/{event_group_id}/schedule.ics ServiceJWT(schedule/import-schedule, act_sub=all)
+schedule_assistant DELETE /terms/{term_id} UserJWT
+schedule_assistant DELETE /terms/{term_id}/schedule-config/courses/{course_name:path} UserJWT
+schedule_assistant DELETE /terms/{term_id}/schedule-config/instructors/{instructor_id:path} UserJWT
+schedule_assistant DELETE /terms/{term_id}/schedule-config/rooms/{room_id:path} UserJWT
+schedule_assistant DELETE /terms/{term_id}/schedule-config/student-groups/{code:path} UserJWT
+schedule_assistant GET /bookings/jobs/current UserJWT
+schedule_assistant GET /bookings/jobs/{job_id} UserJWT
+schedule_assistant GET /instructor-preferences/link/{token} -
+schedule_assistant GET /me UserJWT
+schedule_assistant GET /s2s/event-groups ServiceJWT(schedule-assistant/s2s, act_sub=all)
+schedule_assistant GET /s2s/event-groups/{alias}/schedule.ics ServiceJWT(schedule-assistant/s2s, act_sub=all)
+schedule_assistant GET /s2s/users/{email}/groups ServiceJWT(schedule-assistant/s2s, act_sub=all), ServiceJWT(schedule-assistant/s2s, act_sub=uid)
+schedule_assistant GET /s2s/users/{email}/predefined ServiceJWT(schedule-assistant/s2s, act_sub=all), ServiceJWT(schedule-assistant/s2s, act_sub=uid)
+schedule_assistant GET /terms/ UserJWT, NoToken
+schedule_assistant GET /terms/{term_id} UserJWT, NoToken
+schedule_assistant GET /terms/{term_id}/bookings/review UserJWT
+schedule_assistant GET /terms/{term_id}/distributions/uploads UserJWT
+schedule_assistant GET /terms/{term_id}/distributions/uploads/{upload_id} UserJWT
+schedule_assistant GET /terms/{term_id}/distributions/uploads/{upload_id}/file UserJWT
+schedule_assistant GET /terms/{term_id}/instructor-preferences/me UserJWT
+schedule_assistant GET /terms/{term_id}/me/student-groups UserJWT, ServiceJWT(schedule-assistant/ai-tools, act_sub=uid)
+schedule_assistant GET /terms/{term_id}/schedule-config/ UserJWT
+schedule_assistant GET /terms/{term_id}/schedule-config/courses UserJWT
+schedule_assistant GET /terms/{term_id}/schedule-config/courses/{course_name:path} UserJWT
+schedule_assistant GET /terms/{term_id}/schedule-config/instructors UserJWT
+schedule_assistant GET /terms/{term_id}/schedule-config/instructors/meetings-counts UserJWT
+schedule_assistant GET /terms/{term_id}/schedule-config/instructors/{instructor_id:path} UserJWT
+schedule_assistant GET /terms/{term_id}/schedule-config/rooms UserJWT
+schedule_assistant GET /terms/{term_id}/schedule-config/rooms/{room_id:path} UserJWT
+schedule_assistant GET /terms/{term_id}/schedule-config/student-groups UserJWT
+schedule_assistant GET /terms/{term_id}/schedule-config/student-groups/{code:path} UserJWT
+schedule_assistant GET /terms/{term_id}/schedule-config/term UserJWT
+schedule_assistant GET /terms/{term_id}/schedule/export.xlsx UserJWT
+schedule_assistant GET /terms/{term_id}/schedule/groups/{group_code} UserJWT
+schedule_assistant GET /terms/{term_id}/schedule/instructors/{instructor_id} UserJWT
+schedule_assistant GET /terms/{term_id}/schedule/my-groups UserJWT
+schedule_assistant GET /terms/{term_id}/timetable UserJWT, ServiceJWT(schedule-assistant/ai-tools, act_sub=uid), NoToken
+schedule_assistant PATCH /terms/{term_id} UserJWT
+schedule_assistant POST /bookings/jobs/{job_id}/check UserJWT
+schedule_assistant POST /bookings/jobs/{job_id}/stop UserJWT
+schedule_assistant POST /parser/parse-core-courses UserJWT
+schedule_assistant POST /parser/parse-electives UserJWT
+schedule_assistant POST /parser/parse-location-string UserJWT
+schedule_assistant POST /s2s/event-groups/schedule.ics ServiceJWT(schedule-assistant/s2s, act_sub=all)
+schedule_assistant POST /terms/ UserJWT
+schedule_assistant POST /terms/{term_id}/bookings/jobs/book UserJWT
+schedule_assistant POST /terms/{term_id}/bookings/jobs/cancel UserJWT
+schedule_assistant POST /terms/{term_id}/bookings/jobs/update UserJWT
+schedule_assistant POST /terms/{term_id}/distributions/apply UserJWT
+schedule_assistant POST /terms/{term_id}/distributions/preview UserJWT
+schedule_assistant POST /terms/{term_id}/instructor-preferences/{instructor_id:path}/share-link UserJWT
+schedule_assistant POST /terms/{term_id}/issues/check UserJWT
+schedule_assistant POST /terms/{term_id}/schedule-config/courses UserJWT
+schedule_assistant POST /terms/{term_id}/schedule-config/instructors UserJWT
+schedule_assistant POST /terms/{term_id}/schedule-config/rooms UserJWT
+schedule_assistant POST /terms/{term_id}/schedule-config/student-groups UserJWT
+schedule_assistant PUT /instructor-preferences/link/{token} -
+schedule_assistant PUT /terms/{term_id}/instructor-preferences/me UserJWT
+schedule_assistant PUT /terms/{term_id}/schedule-config/ UserJWT
+schedule_assistant PUT /terms/{term_id}/schedule-config/courses/{course_name:path} UserJWT
+schedule_assistant PUT /terms/{term_id}/schedule-config/instructors/{instructor_id:path} UserJWT
+schedule_assistant PUT /terms/{term_id}/schedule-config/rooms/{room_id:path} UserJWT
+schedule_assistant PUT /terms/{term_id}/schedule-config/student-groups/{code:path} UserJWT
+schedule_assistant PUT /terms/{term_id}/schedule-config/term UserJWT
+schedule_assistant PUT /terms/{term_id}/schedule-config/yaml UserJWT
+schedule_assistant PUT /terms/{term_id}/schedule-config/yaml-file UserJWT
+student_affairs POST /sso/generate-link UserJWT
+tabletennis GET /active-tours UserJWT
+tabletennis GET /get-email UserJWT
+tabletennis GET /get-games UserJWT
+tabletennis GET /get-games-by-id UserJWT
+tabletennis GET /get-player UserJWT
+tabletennis GET /get-tours UserJWT
+tabletennis GET /isadmin UserJWT
+tabletennis GET /my-games UserJWT
+tabletennis GET /ping UserJWT
+tabletennis GET /players UserJWT
+tabletennis POST /cancel-game UserJWT
+tabletennis POST /delete-tour UserJWT
+tabletennis POST /finish-game UserJWT
+tabletennis POST /finish-tour UserJWT
+tabletennis POST /fix-game UserJWT
+tabletennis POST /guests UserJWT
+tabletennis POST /merge-guest UserJWT
+tabletennis POST /reg UserJWT
+tabletennis POST /reg-game UserJWT
+tabletennis POST /reg-tour UserJWT
+tabletennis POST /reg-tour/add-player UserJWT
+tabletennis POST /reg-tour/change-qual-top UserJWT
+tabletennis POST /reg-tour/change-val-top UserJWT
+tabletennis POST /reg-tour/lock-groups UserJWT
+tabletennis POST /reg-tour/remove-players UserJWT
+tabletennis POST /reg-tour/set-groups UserJWT
+tabletennis POST /reg-tour/set-qual-seeding UserJWT
+tabletennis POST /reg-tour/unlock-groups UserJWT
+tabletennis POST /reopen-tour UserJWT
+tabletennis POST /set-rating UserJWT
+tabletennis POST /set-status UserJWT
+timer DELETE /timers/{timer_id} UserJWT
+timer GET /timers UserJWT
+timer GET /timers/{timer_id} UserJWT
+timer POST /invitations/{invitation_uuid}/join UserJWT
+timer POST /timers UserJWT
+timer POST /timers/{timer_id}/invitations UserJWT
+timer PUT /timers/{timer_id} UserJWT
+when2meet DELETE /meetings/{meeting_ref} UserJWT
+when2meet DELETE /meetings/{meeting_ref}/book-room UserJWT
+when2meet DELETE /meetings/{meeting_ref}/participants/{user_id} UserJWT
+when2meet GET /meetings/ UserJWT, ServiceJWT(when2meet/ai-tools, act_sub=uid)
+when2meet GET /meetings/participating UserJWT, ServiceJWT(when2meet/ai-tools, act_sub=uid)
+when2meet GET /meetings/{meeting_ref} UserJWT, ServiceJWT(when2meet/ai-tools, act_sub=uid)
+when2meet GET /meetings/{meeting_ref}/available-rooms UserJWT
+when2meet PATCH /meetings/{meeting_ref} UserJWT
+when2meet PATCH /meetings/{meeting_ref}/book-room UserJWT
+when2meet POST /meetings/ UserJWT, ServiceJWT(when2meet/ai-tools, act_sub=uid)
+when2meet POST /meetings/{meeting_ref}/archive UserJWT
+when2meet POST /meetings/{meeting_ref}/book-room UserJWT
+when2meet PUT /meetings/{meeting_ref}/participants UserJWT, ServiceJWT(when2meet/ai-tools, act_sub=uid)

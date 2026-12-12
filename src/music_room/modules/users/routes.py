@@ -1,28 +1,31 @@
-"""Manage Music Room profiles, access levels, and booking allowances."""
-
-__all__ = ["router"]
+"""Profiles and quotas. ADMIN and LORD can export users; only ADMIN can change status."""
 
 import datetime as dtm
-import io
-from typing import Annotated, cast
+from typing import Annotated
 
-import docx
-from docx.shared import Emu
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
+from pydantic import EmailStr
 from sqlalchemy.exc import NoResultFound
 
-from src.common_datetime import moscow_now, moscow_today
-from src.music_room.dependencies import UserRepoDep, VerifiedDep, VerifiedUserDep
-from src.music_room.exceptions import ForbiddenException
-from src.music_room.modules.auth.schemas import VerificationSource
+from src.common_datetime import moscow_today
+from src.music_room.dependencies import (
+    S2S,
+    UserOrBotDep,
+    UserOrBotOrAiDep,
+    UserOrBotOrS2SDep,
+    UserRepoDep,
+    actor_status,
+    find_actor,
+    require_role,
+    resolve_actor,
+)
 from src.music_room.modules.users.schemas import FillUserProfile, SyncTelegramAliasRequest, UserStatus, ViewUser
+from src.music_room.modules.users.service import DOCX_MEDIA_TYPE, export_users
 
 router = APIRouter(tags=["Users"], route_class=AutoDeriveResponsesAPIRoute)
-
-
-DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+ADMIN_ROLES = frozenset({UserStatus.LORD, UserStatus.ADMIN})
 
 
 @router.get(
@@ -30,182 +33,111 @@ DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingm
     responses={200: {"content": {DOCX_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}}}},
     response_class=Response,
 )
-async def get_list_of_all_users(user_repo: UserRepoDep, verified: VerifiedDep, as_bot: bool = False):
-    if as_bot:
-        if verified.source != VerificationSource.BOT:
-            raise ForbiddenException()
-    else:
-        if verified.user_id is None:
-            raise ForbiddenException()
-        issuer = await user_repo.get_user(verified.user_id)
-        if issuer is None or issuer.status not in (UserStatus.LORD, UserStatus.ADMIN):
-            raise ForbiddenException()
-
-    users = await user_repo.get_all_users()
-    users = [user for user in users if user.status != UserStatus.BANNED and user.is_using_music_room]
-    users.sort(key=lambda x: x.name or "")
-
-    document = docx.Document()
-    document.add_heading("Список музыкальной комнаты", 0)
-
-    table = document.add_table(rows=1, cols=3, style="TableGrid")
-
-    hdr_cells = table.rows[0].cells
-    hdr_cells[0].text = "№"
-    hdr_cells[1].text = "Фамилия Имя"
-    hdr_cells[2].text = "Telegram"
-
-    # set bold for header
-    for cell in table.rows[0].cells:
-        for paragraph in cell.paragraphs:
-            for run in paragraph.runs:
-                run.bold = True
-
-    for i, user in enumerate(users, 1):
-        row_cells = table.add_row().cells
-        row_cells[0].text = str(i)
-        row_cells[1].text = user.name or "неизвестно"
-        row_cells[2].text = f"@{user.alias}"
-
-    # set width for columns
-    for cell in table.columns[0].cells:
-        cell.width = Emu(500000)
-
-    document.add_page_break()
-
-    bytes_stream = io.BytesIO()
-    document.save(bytes_stream)
-    bytes_ = bytes_stream.getvalue()
-
-    bytes_stream.close()
-    date = moscow_now().strftime("%d.%m.%Y")
-    headers = {
-        "Content-Disposition": f"attachment; filename={date}.docx",
-    }
-    return Response(
-        content=bytes_,
-        headers=headers,
-        media_type=DOCX_MEDIA_TYPE,
-    )
+async def get_list_of_all_users(user_repo: UserRepoDep, auth: UserOrBotOrS2SDep) -> Response:
+    if not S2S.matches(auth.claims):
+        await require_role(auth, user_repo, ADMIN_ROLES)
+    return await export_users(user_repo)
 
 
 @router.get("/users/")
-async def get_all_users(user_repo: UserRepoDep, verification: VerifiedDep) -> list[ViewUser]:
-    if verification.source not in (VerificationSource.BOT, VerificationSource.API):
-        raise ForbiddenException()
+async def get_all_users(user_repo: UserRepoDep, auth: UserOrBotDep) -> list[ViewUser]:
+    await require_role(auth, user_repo, ADMIN_ROLES)
     return await user_repo.get_all_users()
 
 
 @router.get("/users/me")
-async def get_me(user_repo: UserRepoDep, verified: VerifiedUserDep) -> ViewUser:
-    # A verified user_id always references an existing user
-    return cast(ViewUser, await user_repo.get_user(verified.user_id))
+async def get_me(user_repo: UserRepoDep, auth: UserOrBotOrAiDep) -> ViewUser:
+    return ViewUser.model_validate(await resolve_actor(auth, user_repo))
 
 
 @router.post("/users/me/fill_profile")
-async def fill_profile(user_repo: UserRepoDep, user: FillUserProfile, verified: VerifiedUserDep) -> ViewUser:
-    return await user_repo.fill_profile(verified.user_id, user)
+async def fill_profile(user_repo: UserRepoDep, user: FillUserProfile, auth: UserOrBotDep) -> ViewUser:
+    actor = await resolve_actor(auth, user_repo)
+    return await user_repo.fill_profile(actor.id, user)
 
 
 @router.get("/users/me/remaining_weekly_hours")
 async def get_remaining_weekly_hours(
     user_repo: UserRepoDep,
-    verified: VerifiedDep,
+    auth: UserOrBotOrAiDep,
     date: Annotated[
-        dtm.date | None,
-        Query(
-            default_factory=moscow_today,
-            description="Date for which to get remaining hours (iso format). Default: server-side today",
-        ),
-    ],
+        dtm.date | None, Query(description="Date for quota calculation; defaults to server-side today")
+    ] = None,
 ) -> float:
-    if date is None:
-        date = moscow_today()
-    return await user_repo.remaining_weekly_hours(verified.user_id, date)
+    actor = await resolve_actor(auth, user_repo)
+    return await user_repo.remaining_weekly_hours(actor.id, date or moscow_today(), actor_status(auth, actor))
 
 
 @router.get("/users/me/remaining_daily_hours")
 async def get_remaining_daily_hours(
     user_repo: UserRepoDep,
-    verified: VerifiedDep,
+    auth: UserOrBotOrAiDep,
     date: Annotated[
-        dtm.date | None,
-        Query(
-            default_factory=moscow_today,
-            description="Date for which to get remaining hours (iso format). Default: server-side today",
-        ),
-    ],
+        dtm.date | None, Query(description="Date for quota calculation; defaults to server-side today")
+    ] = None,
 ) -> float:
-    if date is None:
-        date = moscow_today()
-    return await user_repo.remaining_daily_hours(verified.user_id, date)
+    actor = await resolve_actor(auth, user_repo)
+    return await user_repo.remaining_daily_hours(actor.id, date or moscow_today(), actor_status(auth, actor))
 
 
 @router.get("/users/user_id")
 async def get_user_id(
     user_repo: UserRepoDep,
-    verification: VerifiedDep,
+    auth: UserOrBotOrS2SDep,
     telegram_id: int | None = None,
-    email: str | None = None,
+    email: EmailStr | None = None,
     alias: str | None = None,
 ) -> int | None:
-    if verification.source not in (VerificationSource.BOT, VerificationSource.API):
-        raise ForbiddenException()
+    if S2S.matches(auth.claims):
+        if email is None or telegram_id is not None or alias is not None:
+            raise HTTPException(422, "Service lookups require an email only")
+    else:
+        await require_role(auth, user_repo, ADMIN_ROLES)
     return await user_repo.get_user_id(telegram_id=telegram_id, email=email, alias=alias)
 
 
 @router.post("/users/sync_telegram_alias")
-async def sync_telegram_alias(
-    user_repo: UserRepoDep,
-    data: SyncTelegramAliasRequest,
-    verified: VerifiedDep,
-) -> int | None:
-    if verified.source != VerificationSource.BOT or verified.telegram_id is not None:
-        raise ForbiddenException()
-
-    return await user_repo.sync_telegram_alias(data.telegram_id, data.username)
+async def sync_telegram_alias(user_repo: UserRepoDep, data: SyncTelegramAliasRequest, auth: UserOrBotDep) -> int | None:
+    telegram_id = auth.user.telegram_id
+    if telegram_id is None:
+        raise HTTPException(403, "Not enough permissions")
+    actor = await find_actor(auth, user_repo)
+    if actor is None or actor.telegram_id != telegram_id:
+        return None
+    actor.alias = data.username
+    return actor.id
 
 
 @router.get("/users/get_user")
 async def get_user(
     user_repo: UserRepoDep,
-    verification: VerifiedDep,
+    auth: UserOrBotDep,
     telegram_id: int | None = None,
     email: str | None = None,
     alias: str | None = None,
 ) -> ViewUser:
-    if verification.source not in (VerificationSource.BOT, VerificationSource.API):
-        raise ForbiddenException()
-
+    await require_role(auth, user_repo, ADMIN_ROLES)
     user_id = await user_repo.get_user_id(telegram_id=telegram_id, email=email, alias=alias)
-    # An unknown user fails response validation (HTTP 500), as in the standalone service
-    return cast(ViewUser, await user_repo.get_user(user_id=user_id))
+    user = await user_repo.get_user(user_id)
+    if user is None:
+        raise HTTPException(404, "No such user")
+    return user
 
 
 @router.post("/users/set_status")
 async def set_user_status(
     user_repo: UserRepoDep,
-    verified: VerifiedDep,
+    auth: UserOrBotDep,
     status: UserStatus,
     telegram_id: int | None = None,
     email: str | None = None,
     alias: str | None = None,
-    as_bot: bool = False,
-):
-    if as_bot:
-        if verified.source != VerificationSource.BOT:
-            raise ForbiddenException()
-    else:
-        if verified.user_id is None:
-            raise ForbiddenException()
-        issuer = await user_repo.get_user(verified.user_id)
-        if issuer is None or issuer.status != UserStatus.ADMIN:
-            raise ForbiddenException()
-
+) -> Response:
+    await require_role(auth, user_repo, frozenset({UserStatus.ADMIN}))
     user_id = await user_repo.get_user_id(telegram_id=telegram_id, email=email, alias=alias)
     try:
         await user_repo.set_status(user_id=user_id, status=status)
-        return {"status": "success"}
+        return JSONResponse(content={"status": "success"})
     except NoResultFound:
         return JSONResponse(status_code=404, content={"status": "error, no such user"})
 
@@ -213,21 +145,19 @@ async def set_user_status(
 @router.post("/users/is_using_music_room")
 async def set_is_using_music_room(
     user_repo: UserRepoDep,
-    verification: VerifiedDep,
+    auth: UserOrBotDep,
     is_using_music_room: bool,
     telegram_id: int | None = None,
     email: str | None = None,
     alias: str | None = None,
-):
-    if verification.source not in (VerificationSource.BOT, VerificationSource.API):
-        raise ForbiddenException()
-
-    user_id = await user_repo.get_user_id(telegram_id=telegram_id, email=email, alias=alias)
-    if user_id is None:
-        return JSONResponse(status_code=404, content={"status": "error, no such user"})
-
-    try:
-        await user_repo.set_is_using_music_room(user_id=user_id, value=is_using_music_room)
-        return {"status": "success"}
-    except NoResultFound:
-        return JSONResponse(status_code=404, content={"status": "error, no such user"})
+) -> Response:
+    actor = await resolve_actor(auth, user_repo)
+    if (
+        (telegram_id is None and email is None and alias is None)
+        or (telegram_id is not None and telegram_id != auth.user.telegram_id)
+        or (email is not None and email != auth.user.email)
+        or (alias is not None and alias != actor.alias)
+    ):
+        raise HTTPException(403, "Not enough permissions")
+    actor.is_using_music_room = is_using_music_room
+    return JSONResponse(content={"status": "success"})

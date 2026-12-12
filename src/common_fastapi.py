@@ -4,6 +4,7 @@ __all__ = [
     "configure_metrics",
     "generate_unique_operation_id",
     "popule_openapi_tags",
+    "register_client_errors",
     "tune_fastapi",
 ]
 
@@ -13,7 +14,7 @@ import secrets
 from inspect import cleandoc
 from logging import Logger
 from types import ModuleType
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, status
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
@@ -24,10 +25,13 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from fastapi_swagger import patch_fastapi
 from prometheus_fastapi_instrumentator import Instrumentator
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.logging_ import logger
+
+if TYPE_CHECKING:
+    from src.config_root_schema import Settings
 
 metrics_bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -59,6 +63,7 @@ def configure_metrics(app: FastAPI, namespace: str, api_key: SecretStr) -> None:
 
 def tune_fastapi(
     app: FastAPI,
+    root_settings: Settings,
     logger: Logger,
     metrics_namespace: str,
     use_auto_derive_route: bool = True,
@@ -78,9 +83,10 @@ def tune_fastapi(
     if use_custom_exception_handlers:
         register_exception_handlers(app)
 
-    from src.config_root_schema import load_root_settings
+    from src.auth.openapi import configure_service_openapi
 
-    metrics_settings = load_root_settings().metrics
+    configure_service_openapi(app, production=root_settings.environment == "production")
+    metrics_settings = root_settings.metrics
     if metrics_settings is None:
         return
 
@@ -89,6 +95,19 @@ def tune_fastapi(
         namespace=metrics_namespace,
         api_key=metrics_settings.api_key,
     )
+
+
+def register_client_errors(app: FastAPI, error_type: type[Exception], service: str) -> None:
+    """Map unhandled upstream failures to 502 without exposing response bodies."""
+
+    @app.exception_handler(error_type)
+    async def upstream_error(request: Request, error: Exception):
+        status_code = getattr(error, "status_code", None)
+        detail = f"{service} request failed"
+        if status_code is not None:
+            detail += f" with status {status_code}"
+        request.app.state.logger.warning(detail)
+        return await http_exception_handler(request, HTTPException(502, detail))
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -101,12 +120,9 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     Log validation errors and return human-readable error message.
     Based on https://github.com/dantetemplar/fastapi-how-to-log#exceptions
     """
-    as_validation_error = ValidationError.from_exception_data(
-        str(request.url.path),
-        line_errors=exc.errors(),  # type: ignore
-    )
-    error_str = str(as_validation_error)
-    request.app.state.logger.warning(error_str, exc_info=False)
+    # FastAPI strips exception objects from error contexts (e.g. EmailStr).
+    # Reconstructing a Pydantic error can then fail instead of returning 422.
+    request.app.state.logger.warning(str(exc), exc_info=False)
     return await request_validation_exception_handler(request, exc)
 
 

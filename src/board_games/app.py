@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
-from src.board_games.config import settings
+from src.board_games.config import root_settings, settings
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
@@ -18,25 +18,23 @@ from src.logging_ import logger
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from src.accounts_runtime import accounts_lifespan
     from src.board_games.modules.board_games.photos_repo import photos_repo
     from src.board_games.mongo import document_models
     from src.common_minio import setup_minio
-    from src.inh_accounts_sdk import inh_accounts
 
-    await inh_accounts.update_key_set()
+    async with accounts_lifespan(app, "board-games", settings.accounts, root_settings):
+        beanie_store = await setup_beanie(settings.mongo.uri, "board_games", document_models)
+        minio_store = setup_minio(settings.minio)
 
-    beanie_store = await setup_beanie(settings.mongo.uri, "board_games", document_models)
-    minio_store = setup_minio(settings.minio)
+        app.state.beanie_store = beanie_store
+        app.state.minio_store = minio_store
+        photos_repo.post_init(minio_store)
 
-    app.state.beanie_store = beanie_store
-    app.state.minio_store = minio_store
-    photos_repo.post_init(minio_store)
-
-    try:
-        yield
-    finally:
-        await inh_accounts.aclose()
-        await beanie_store.close()
+        try:
+            yield
+        finally:
+            await beanie_store.close()
 
 
 app = FastAPI(
@@ -55,7 +53,7 @@ app = FastAPI(
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="board_games")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="board_games")
 
 
 app.add_middleware(

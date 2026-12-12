@@ -1,0 +1,192 @@
+"""Service access to meeting ownership and participant privacy."""
+
+import datetime as dtm
+
+import httpx
+import pytest
+
+from scripts.service_openapi import select_service_operations
+from src.when2meet.mongo import Event
+
+ACTOR = "507f1f77bcf86cd799439011"
+OTHER = "507f1f77bcf86cd799439012"
+PREFIX = "/api/v0"
+
+
+def credentials(make_service_token, scope="when2meet/ai-tools", actor=ACTOR):
+    return {"Authorization": f"Bearer {make_service_token(scope, actor=actor)}"}
+
+
+def payload(name="Meeting", *, past=False):
+    offset = dtm.timedelta(days=-2 if past else 2)
+    slot = (dtm.datetime.now(dtm.UTC) + offset).replace(microsecond=0)
+    return {"name": name, "slots": [slot.isoformat(), (slot + dtm.timedelta(hours=1)).isoformat()]}
+
+
+def create(client, headers, name="Meeting", *, past=False):
+    response = client.post(f"{PREFIX}/meetings/", headers=headers, json=payload(name, past=past))
+    assert response.status_code == 201
+    return response.json()
+
+
+def test_ai_creation_and_own_lists_never_take_actor_from_body_or_query(
+    when2meet_client, make_service_token, auth_header_factory
+):
+    own = create(when2meet_client, credentials(make_service_token), "Own")
+    other = create(when2meet_client, auth_header_factory(OTHER, "guard-other@innopolis.university"), "Other")
+    assert own["owner_id"] == ACTOR
+    listed = when2meet_client.get(
+        f"{PREFIX}/meetings/", headers=credentials(make_service_token), params={"user_id": OTHER}
+    )
+    assert listed.status_code == 200
+    assert [meeting["id"] for meeting in listed.json()] == [own["id"]]
+    spoofed = when2meet_client.post(
+        f"{PREFIX}/meetings/", headers=credentials(make_service_token), json={**payload(), "owner_id": OTHER}
+    )
+    assert spoofed.status_code == 422
+    assert other["id"] != own["id"]
+
+
+def test_ai_sees_every_participant_but_updates_only_the_actor(
+    when2meet_client, user_headers, make_service_token, auth_header_factory
+):
+    owner = auth_header_factory(OTHER, "guard-other@innopolis.university")
+    meeting = create(when2meet_client, owner)
+    ref = meeting["slug"]
+    availability = [meeting["slots"][0]]
+    other_update = when2meet_client.put(
+        f"{PREFIX}/meetings/{ref}/participants", headers=owner, json={"availability": availability}
+    )
+    assert other_update.status_code == 200
+    hidden_slot = (dtm.datetime.fromisoformat(meeting["slots"][0]) - dtm.timedelta(hours=1)).isoformat()
+    assert (
+        when2meet_client.put(
+            f"{PREFIX}/meetings/{ref}/participants", headers=user_headers, json={"availability": [hidden_slot]}
+        ).status_code
+        == 200
+    )
+    ai = credentials(make_service_token)
+    response = when2meet_client.put(
+        f"{PREFIX}/meetings/{ref}/participants", headers=ai, json={"availability": availability}
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["owner_id"] == OTHER
+    assert len(result["participants"]) == 2
+    own = next(p for p in result["participants"] if p["user_id"] == ACTOR)
+    assert own["email"] == "guard-author@innopolis.university"
+    assert {dtm.datetime.fromisoformat(value) for value in own["availability"]} == {
+        dtm.datetime.fromisoformat(value) for value in (hidden_slot, *availability)
+    }
+    for key in (meeting["id"], ref):
+        assert when2meet_client.get(f"{PREFIX}/meetings/{key}", headers=ai).json() == result
+    participating = when2meet_client.get(f"{PREFIX}/meetings/participating", headers=ai)
+    assert [item["id"] for item in participating.json()] == [meeting["id"]]
+    user_view = when2meet_client.get(f"{PREFIX}/meetings/{ref}", headers=owner).json()
+    assert result == user_view
+    foreign = next(p for p in user_view["participants"] if p["user_id"] == OTHER)
+    assert foreign["email"] == "guard-other@innopolis.university"
+    assert foreign["availability"] == availability
+    spoofed = when2meet_client.put(
+        f"{PREFIX}/meetings/{ref}/participants", headers=ai, json={"availability": [], "user_id": OTHER}
+    )
+    assert spoofed.status_code == 422
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_archived_ai_reads_and_own_archive_lists_preserve_write_barrier(
+    when2meet_client, make_service_token, user_headers, manual
+):
+    ai = credentials(make_service_token)
+    meeting = create(when2meet_client, ai, past=not manual)
+    if manual:
+        assert (
+            when2meet_client.post(f"{PREFIX}/meetings/{meeting['slug']}/archive", headers=user_headers).status_code
+            == 200
+        )
+    read = when2meet_client.get(f"{PREFIX}/meetings/{meeting['slug']}", headers=ai)
+    assert read.status_code == 200
+    assert read.json()["is_archived"] is True
+    assert when2meet_client.get(f"{PREFIX}/meetings/", headers=ai).json() == []
+    archived = when2meet_client.get(f"{PREFIX}/meetings/", headers=ai, params={"status": "archived"})
+    assert [item["id"] for item in archived.json()] == [meeting["id"]]
+    assert (
+        when2meet_client.put(
+            f"{PREFIX}/meetings/{meeting['slug']}/participants", headers=ai, json={"availability": []}
+        ).status_code
+        == 409
+    )
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("patch", "/meetings/{ref}"),
+        ("delete", "/meetings/{ref}"),
+        ("post", "/meetings/{ref}/archive"),
+        ("delete", "/meetings/{ref}/participants/someone"),
+        ("post", "/meetings/{ref}/book-room"),
+        ("patch", "/meetings/{ref}/book-room"),
+        ("delete", "/meetings/{ref}/book-room"),
+        ("get", "/meetings/{ref}/available-rooms"),
+    ],
+)
+def test_ai_owner_has_no_adjacent_mutation_or_room_booking_authority(
+    when2meet_client, make_service_token, method, path
+):
+    auth = credentials(make_service_token)
+    meeting = create(when2meet_client, auth)
+    assert (
+        when2meet_client.request(method, PREFIX + path.format(ref=meeting["slug"]), headers=auth, json={}).status_code
+        == 403
+    )
+
+
+def test_ai_and_owner_see_the_same_booking_references(when2meet_client, make_service_token, user_headers):
+    meeting = create(when2meet_client, user_headers)
+
+    async def set_room():
+        event = await Event.get(meeting["id"])
+        assert event is not None
+        from src.when2meet.modules.events.schemas import BookedRoom
+
+        event.booked_room = BookedRoom(
+            room_id="3.1", outlook_booking_id="private-ews-id", outlook_entry_id="private-entry"
+        )
+        await event.save()
+
+    when2meet_client.portal.call(set_room)
+    ai = when2meet_client.get(f"{PREFIX}/meetings/{meeting['slug']}", headers=credentials(make_service_token))
+    assert ai.status_code == 200
+    assert ai.json()["owner_id"] == ACTOR
+    normal = when2meet_client.get(f"{PREFIX}/meetings/{meeting['slug']}", headers=user_headers)
+    assert ai.json() == normal.json()
+    assert ai.json()["booked_room"]["outlook_booking_id"] == "private-ews-id"
+
+
+def test_generated_meeting_client(when2meet_client, make_service_token):
+    from src.clients.when2meet import EventCreate, ParticipantUpdate, When2MeetClient
+
+    selected = select_service_operations("when2meet", when2meet_client.app)
+    assert not any(path.startswith("/s2s/") for path in selected["paths"])
+
+    async def roundtrip():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=when2meet_client.app)) as http:
+            api = When2MeetClient(
+                http,
+                "http://receiver",
+                headers={"Authorization": "Bearer " + make_service_token("when2meet/ai-tools", actor=ACTOR)},
+            )
+            created = await api.meetings_create_meeting(EventCreate.model_validate(payload("Generated")))
+            assert created.owner_id == ACTOR
+            updated = await api.meetings_update_participant(
+                created.slug, ParticipantUpdate(availability=[created.slots[0]])
+            )
+            assert updated.participants[0].user_id == ACTOR
+            assert (await api.meetings_get_meeting(created.slug)).id == created.id
+            assert [item.id for item in await api.meetings_get_my_meetings()] == [created.id]
+            assert await api.meetings_get_participating_meetings() == []
+            assert not hasattr(api, "meetings_book_room_for_meeting")
+            assert not hasattr(api, "meetings_update_meeting")
+
+    when2meet_client.portal.call(roundtrip)

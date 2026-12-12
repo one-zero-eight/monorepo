@@ -1,8 +1,7 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from src.inh_accounts_sdk import UserTokenData
-from src.schedule_assistant.dependencies import verify_token_dep
+from src.auth import Accept, Auth, UserClaims, UserJWT
 
 
 @pytest.mark.asyncio
@@ -18,15 +17,15 @@ async def test_me_returns_moderator_false(fastapi_app, monkeypatch: pytest.Monke
         ["moderator@innopolis.university"],
     )
 
-    async def fake_verify_token_dep() -> tuple[UserTokenData, str]:
-        return UserTokenData(innohassle_id="123", email="user@innopolis.university"), "token"
+    async def fake_current_user() -> Auth:
+        return Auth(UserClaims(uid="123", email="user@innopolis.university"))
 
-    fastapi_app.dependency_overrides[verify_token_dep] = fake_verify_token_dep
+    fastapi_app.dependency_overrides[Accept(UserJWT())] = fake_current_user
     try:
         async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as client:
             response = await client.get("/me")
     finally:
-        fastapi_app.dependency_overrides.pop(verify_token_dep)
+        fastapi_app.dependency_overrides.pop(Accept(UserJWT()))
 
     assert response.status_code == 200
     assert response.json() == {
@@ -42,15 +41,15 @@ async def test_me_returns_moderator_true(fastapi_app, monkeypatch: pytest.Monkey
         ["moderator@innopolis.university"],
     )
 
-    async def fake_verify_token_dep() -> tuple[UserTokenData, str]:
-        return UserTokenData(innohassle_id="123", email="moderator@innopolis.university"), "token"
+    async def fake_current_user() -> Auth:
+        return Auth(UserClaims(uid="123", email="moderator@innopolis.university"))
 
-    fastapi_app.dependency_overrides[verify_token_dep] = fake_verify_token_dep
+    fastapi_app.dependency_overrides[Accept(UserJWT())] = fake_current_user
     try:
         async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as client:
             response = await client.get("/me")
     finally:
-        fastapi_app.dependency_overrides.pop(verify_token_dep)
+        fastapi_app.dependency_overrides.pop(Accept(UserJWT()))
 
     assert response.status_code == 200
     assert response.json() == {

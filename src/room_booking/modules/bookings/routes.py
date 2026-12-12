@@ -1,19 +1,26 @@
-"""
-Lists of bookings for rooms.
-"""
+"""Create, update and cancel room bookings."""
 
 __all__ = ["router"]
 
 import datetime as dtm
-from typing import Annotated, cast
+from typing import Annotated
 
-import httpx
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, EmailStr
 
-from src.inh_accounts_sdk import inh_accounts
+from src.accounts_runtime import AccountsDep
+from src.auth import UserDep
 from src.logging_ import logger
-from src.room_booking.dependencies import ApiKeyDep, VerifiedDep, VerifiedOrApiKeyDep, VerifiedOrRoomTvDep
+from src.room_booking.dependencies import (
+    S2S,
+    BookingEditorDep,
+    BookingReaderDep,
+    BookingWriterDep,
+    UserOrAiDep,
+    UserOrTvDep,
+    tv_room,
+)
+from src.room_booking.modules.bookings import operations
 from src.room_booking.modules.bookings.exchange_repository import exchange_booking_repository
 from src.room_booking.modules.bookings.schemas import (
     Booking,
@@ -21,29 +28,11 @@ from src.room_booking.modules.bookings.schemas import (
     PatchBookingRequest,
 )
 from src.room_booking.modules.bookings.service import (
-    apply_related_to_me,
     calendar_item_to_booking,
     get_emails_to_attendees_index,
-    get_first_room_from_emails,
     set_related_to_me,
 )
-from src.room_booking.modules.bookings.tz_utils import msk_timezone
 from src.room_booking.modules.rooms.repository import room_repository
-from src.room_booking.modules.rules.service import can_book, can_use_recurrence
-
-
-def _default_date_range(
-    start: dtm.datetime | None,
-    end: dtm.datetime | None,
-) -> tuple[dtm.datetime, dtm.datetime]:
-    now_msk = dtm.datetime.now(msk_timezone)
-    today = now_msk.replace(hour=0, minute=0, second=0, microsecond=0)
-    if start is None:
-        start = today - dtm.timedelta(days=7)
-    if end is None:
-        end = today + dtm.timedelta(days=14)
-    return start, end
-
 
 router = APIRouter(
     tags=["Bookings"],
@@ -59,7 +48,7 @@ router = APIRouter(
     responses={400: {"description": "Start must be before end"}, 404: {"description": "Room not found"}},
 )
 async def bookings(
-    auth: VerifiedOrApiKeyDep,
+    auth: BookingReaderDep,
     room_id: Annotated[str | None, Query(title="ID for getting single room bookings")] = None,
     room_ids: Annotated[list[str] | None, Query(title="IDs for multiple rooms bookings")] = None,
     start: Annotated[
@@ -81,34 +70,13 @@ async def bookings(
     `include_red` only applies when getting all rooms and is `False` be default.
     """
 
-    start, end = _default_date_range(start, end)
-    if start >= end:
-        raise HTTPException(400, "Start must be before end")
-
-    room_ids_to_fetch: list[str] = []
-
-    if not room_ids and not room_id:  # nothing provided, get all rooms
-        room_ids_to_fetch = [room.id for room in room_repository.get_all(include_red)]
-    elif room_id and not room_ids:  # only room id is provided
-        if room_repository.get_by_id(room_id) is None:
-            raise HTTPException(404, "Room not found")
-        room_ids_to_fetch = [room_id]
-    elif room_id and room_ids:  # both room id and room ids are provided
-        room_ids_to_fetch = [room_id, *room_ids] if room_id not in room_ids else room_ids
-    elif room_ids:  # only room ids are provided
-        room_ids_to_fetch = room_ids
-    else:
-        raise AssertionError("Invalid combination of room_id and room_ids, not even possible")
-
-    bookings = await exchange_booking_repository.get_bookings_for_certain_rooms(
-        room_ids=room_ids_to_fetch, from_dt=start, to_dt=end
-    )
-    return apply_related_to_me(bookings, auth)
+    result = await operations.list_bookings(room_id, room_ids, start, end, include_red)
+    return set_related_to_me(result, None if S2S.matches(auth.claims) else auth.user.email)
 
 
 @router.get("/bookings/my")
 async def my_bookings(
-    user: VerifiedDep,
+    auth: UserOrAiDep,
     start: Annotated[
         dtm.datetime | None, Query(description="Start date, if not provided, will be set to 7 days before current date")
     ] = None,
@@ -116,11 +84,11 @@ async def my_bookings(
         dtm.datetime | None, Query(description="End date, if not provided, will be set to 14 days after current date")
     ] = None,
 ) -> list[Booking]:
-    start, end = _default_date_range(start, end)
-    if start >= end:
-        raise HTTPException(400, "Start must be before end")
-    bookings = await exchange_booking_repository.fetch_user_bookings(attendee_email=user.email, start=start, end=end)
-    return set_related_to_me(bookings, user.email)
+    start, end = operations.booking_window(start, end)
+    bookings = await exchange_booking_repository.fetch_user_bookings(
+        attendee_email=auth.user.email, start=start, end=end
+    )
+    return set_related_to_me(bookings, auth.user.email)
 
 
 @router.post(
@@ -133,46 +101,8 @@ async def my_bookings(
         },
     },
 )
-async def create_booking(user: VerifiedDep, request: CreateBookingRequest) -> Booking:
-    if request.start >= request.end:
-        raise HTTPException(400, "Start must be before end")
-    room = room_repository.get_by_id(room_id=request.room_id)
-    if room is None:
-        raise HTTPException(404, "Room not found")
-
-    innohassle_user = await inh_accounts.get_user(innohassle_id=user.innohassle_id)
-
-    if innohassle_user is None:
-        raise HTTPException(403, "Invalid user")
-
-    can, why = can_book(user=innohassle_user.innopolis_info, room=room, start=request.start, end=request.end)
-    if not can:
-        raise HTTPException(403, why)
-
-    if request.recurrence is not None and not can_use_recurrence(
-        email=innohassle_user.innopolis_info.email, user=innohassle_user
-    ):
-        raise HTTPException(403, "Recurrence is not allowed for your account")
-
-    ews_recurrence = None
-    if request.recurrence is not None:
-        try:
-            ews_recurrence = request.recurrence.to_exchangelib_recurrence()
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-
-    booking = await exchange_booking_repository.create_booking(
-        room=room,
-        start=request.start,
-        end=request.end,
-        title=request.title,
-        organizer=innohassle_user,
-        participant_emails=request.participant_emails or [],
-        recurrence=ews_recurrence,
-        categories=request.categories,
-        description=request.description,
-    )
-    return set_related_to_me(booking, innohassle_user.innopolis_info.email)
+async def create_booking(auth: BookingWriterDep, request: CreateBookingRequest) -> Booking:
+    return await operations.create_booking(auth.user, request)
 
 
 class AttendeeDetails(BaseModel):
@@ -191,9 +121,11 @@ class AttendeeDetails(BaseModel):
 async def get_attendee_details(
     outlook_booking_id: str,
     user_email: EmailStr,
-    auth: VerifiedOrRoomTvDep,
+    accounts: AccountsDep,
+    auth: UserOrTvDep,
 ) -> AttendeeDetails:
-    identification = auth.user.email if auth.user is not None else auth.room.resource_email if auth.room else None
+    room = tv_room(auth)
+    identification = room.resource_email if room else auth.user.email
     logger.info(f"{identification=} trying to get attendee details for {user_email} in booking {outlook_booking_id}")
     if not (user_email.endswith(("@innopolis.university", "@innopolis.ru"))):
         logger.warning(
@@ -201,7 +133,7 @@ async def get_attendee_details(
         )
         raise HTTPException(400, "Invalid email")
 
-    searched_user = await inh_accounts.get_user(email=user_email)
+    searched_user = await accounts.get_user(email=user_email)
 
     if searched_user is None:
         raise HTTPException(404, "Details not found")
@@ -221,10 +153,11 @@ async def get_attendee_details(
     responses={404: {"description": "Booking not found OR Room attendee not found in booking attendees"}},
 )
 async def get_booking_by_entry_id(
-    auth: VerifiedOrRoomTvDep,
+    auth: UserOrTvDep,
     outlook_entry_id: str,
     room_id: str,
 ) -> Booking:
+    display = tv_room(auth)
     room = room_repository.get_by_id(room_id=room_id)
     if room is None:
         raise HTTPException(404, "Room not found")
@@ -236,7 +169,7 @@ async def get_booking_by_entry_id(
     if booking is None:
         raise HTTPException(404, "Booking not found")
 
-    if auth.user is not None:
+    if display is None:
         return set_related_to_me(booking, auth.user.email)
     return booking
 
@@ -251,7 +184,7 @@ async def get_booking_by_entry_id(
     },
 )
 async def delete_booking_by_entry_id(
-    user: VerifiedDep,
+    auth: UserDep,
     outlook_entry_id: str,
     room_id: str,
 ) -> None:
@@ -266,10 +199,9 @@ async def delete_booking_by_entry_id(
     if calendar_item is None:
         raise HTTPException(404, "Booking not found")
 
-    if user.email not in get_emails_to_attendees_index(calendar_item):
-        raise HTTPException(403, "You are not the participant of the booking")
+    operations.require_booking_participant(auth.user.email, get_emails_to_attendees_index(calendar_item).keys())
 
-    canceled = await exchange_booking_repository.cancel_booking(calendar_item, email=user.email)
+    canceled = await exchange_booking_repository.cancel_booking(calendar_item, email=auth.user.email)
     if not canceled:
         raise HTTPException(404, "Booking not found")
 
@@ -278,15 +210,14 @@ async def delete_booking_by_entry_id(
     "/bookings/{outlook_booking_id:path}",
     responses={404: {"description": "Booking not found OR Room attendee not found in booking attendees"}},
 )
-async def get_booking(outlook_booking_id: str, user: VerifiedDep) -> Booking:
-    calendar_item = await exchange_booking_repository.get_booking(outlook_booking_id)
-    if calendar_item is None:
+async def get_booking(outlook_booking_id: str, auth: UserOrAiDep) -> Booking:
+    item = await exchange_booking_repository.get_booking(outlook_booking_id)
+    if item is None:
         raise HTTPException(404, "Booking not found")
-
-    if (booking := calendar_item_to_booking(calendar_item)) is None:
+    booking = calendar_item_to_booking(item)
+    if booking is None:
         raise HTTPException(404, "Room attendee not found in booking attendees")
-
-    return set_related_to_me(booking, user.email)
+    return set_related_to_me(booking, auth.user.email)
 
 
 @router.patch(
@@ -297,51 +228,8 @@ async def get_booking(outlook_booking_id: str, user: VerifiedDep) -> Booking:
         404: {"description": "Booking not found OR Room attendee not found in booking attendees"},
     },
 )
-async def update_booking(
-    outlook_booking_id: str,
-    user: VerifiedDep,
-    request: PatchBookingRequest,
-) -> Booking:
-    booking = await exchange_booking_repository.get_booking(item_id=outlook_booking_id)
-
-    if booking is None:
-        raise HTTPException(404, "Booking not found")
-
-    email_index = get_emails_to_attendees_index(booking)
-    room = get_first_room_from_emails(email_index.keys())
-
-    if user.email not in email_index:
-        raise HTTPException(403, "You are not the participant of the booking")
-
-    if room is None:
-        raise HTTPException(400, "Invalid booking")
-
-    innohassle_user = await inh_accounts.get_user(innohassle_id=user.innohassle_id)
-
-    if innohassle_user is None:
-        raise HTTPException(403, "Invalid user")
-
-    can, why = can_book(
-        user=innohassle_user.innopolis_info,
-        room=room,
-        start=cast(dtm.datetime, request.start or booking.start),
-        end=cast(dtm.datetime, request.end or booking.end),
-        is_update=True,
-    )
-    if not can:
-        raise HTTPException(403, why)
-
-    booking = await exchange_booking_repository.update_booking(
-        item_id=outlook_booking_id,
-        new_start=request.start,
-        new_end=request.end,
-        new_title=request.title,
-    )
-
-    if booking is None:
-        raise HTTPException(404, "Booking not found after update")
-
-    return set_related_to_me(booking, user.email)
+async def update_booking(outlook_booking_id: str, auth: BookingEditorDep, request: PatchBookingRequest) -> Booking:
+    return await operations.update_booking(outlook_booking_id, auth.user, request)
 
 
 @router.delete(
@@ -353,46 +241,5 @@ async def update_booking(
         404: {"description": "Booking not found"},
     },
 )
-async def delete_booking(user: VerifiedDep, outlook_booking_id: str):
-    booking = await exchange_booking_repository.get_booking(item_id=outlook_booking_id)
-    if booking is None:
-        raise HTTPException(404, "Booking not found")
-
-    if user.email not in get_emails_to_attendees_index(booking):
-        raise HTTPException(403, "You are not the participant of the booking")
-
-    await exchange_booking_repository.cancel_booking(booking, email=user.email)
-
-
-@router.get(
-    "/user/{user_id}/bookings",
-    responses={400: {"description": "Start must be before end"}, 404: {"description": "User not found"}},
-)
-async def get_user_bookings(
-    user_id: str,
-    _: ApiKeyDep,
-    start: Annotated[
-        dtm.datetime | None, Query(description="Start date, if not provided, will be set to 7 days before current date")
-    ] = None,
-    end: Annotated[
-        dtm.datetime | None, Query(description="End date, if not provided, will be set to 14 days after current date")
-    ] = None,
-) -> list[Booking]:
-    start, end = _default_date_range(start, end)
-    if start >= end:
-        raise HTTPException(400, "Start must be before end")
-
-    try:
-        innohassle_user = await inh_accounts.get_user(innohassle_id=user_id)
-    except httpx.HTTPStatusError as e:
-        raise HTTPException(e.response.status_code, e.response.json())
-
-    if innohassle_user is None:
-        raise HTTPException(404, "User not found")
-
-    bookings = await exchange_booking_repository.fetch_user_bookings(
-        attendee_email=innohassle_user.innopolis_info.email,
-        start=start,
-        end=end,
-    )
-    return set_related_to_me(bookings, innohassle_user.innopolis_info.email)
+async def delete_booking(auth: BookingWriterDep, outlook_booking_id: str) -> None:
+    await operations.cancel_booking(auth.user, outlook_booking_id, own_only=auth.via_ai)

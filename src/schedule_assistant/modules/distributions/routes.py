@@ -5,12 +5,8 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import Response as FastAPIResponse
 
-from src.schedule_assistant.dependencies import (
-    DistributionUploadRepoDep,
-    ModeratorDep,
-    ScheduleConfigRepoDep,
-    VerifyTokenDep,
-)
+from src.auth import UserDep
+from src.schedule_assistant.dependencies import DistributionUploadRepoDep, ModeratorDep, ScheduleConfigRepoDep
 from src.schedule_assistant.modules.distributions.mapping import (
     section_target_groups,
     sort_labels_by_suggested_mapping,
@@ -32,11 +28,6 @@ from src.schedule_assistant.modules.distributions.schemas import (
 from src.schedule_assistant.modules.schedule_config.schemas import SectionConfig
 
 router = APIRouter(prefix="/terms/{term_id}/distributions", tags=["Distributions"])
-
-
-def _moderator_email(moderator: ModeratorDep) -> str:
-    user, _token = moderator
-    return user.email
 
 
 def _set_revision_etag(response: Response, revision: int) -> None:
@@ -273,7 +264,7 @@ def _build_preview(
 @router.get("/uploads")
 async def list_distribution_uploads(
     uploads: DistributionUploadRepoDep,
-    _user_and_token: VerifyTokenDep,
+    _user: UserDep,
     section_code: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[DistributionUploadSummary]:
@@ -285,7 +276,7 @@ async def list_distribution_uploads(
 async def get_distribution_upload(
     uploads: DistributionUploadRepoDep,
     upload_id: str,
-    _user_and_token: VerifyTokenDep,
+    _user: UserDep,
 ) -> DistributionUploadDetail:
     record = uploads.get(upload_id)
     if record is None:
@@ -300,7 +291,7 @@ async def get_distribution_upload(
 async def download_distribution_upload(
     uploads: DistributionUploadRepoDep,
     upload_id: str,
-    _user_and_token: VerifyTokenDep,
+    _user: UserDep,
 ) -> FastAPIResponse:
     filename, content_type, file_bytes = uploads.get_file(upload_id)
     ascii_name = filename.encode("ascii", "ignore").decode("ascii") or "distribution.xlsx"
@@ -413,7 +404,7 @@ async def apply_distribution(
             )
         )
 
-    uploaded_by = _moderator_email(moderator)
+    uploaded_by = moderator.user.email
     revision = config_repo.replace_student_group_students(
         updates,
     )

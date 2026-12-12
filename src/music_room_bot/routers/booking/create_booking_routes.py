@@ -16,7 +16,7 @@ from src.clients.music_room import UserStatus
 from src.common_aiogram import callback_message, event_user
 from src.common_datetime import moscow_today
 from src.music_room_bot import constants
-from src.music_room_bot.api_client import api_client
+from src.music_room_bot.api_client import MusicRoomApi
 from src.music_room_bot.constants import ban_message
 from src.music_room_bot.i18n import I18NFormat
 from src.music_room_bot.routers.booking import router
@@ -31,7 +31,7 @@ from src.music_room_bot.validators import is_russian_name
 @router.message(
     any_state, (F.text == constants.create_booking_message) | (F.text == constants.create_booking_message_en)
 )
-async def start_booking(_message: Message, dialog_manager: DialogManager, state: FSMContext):
+async def start_booking(_message: Message, dialog_manager: DialogManager, state: FSMContext, api_client: MusicRoomApi):
     user = await api_client.get_me(event_user(_message).id)
     if user is None:
         raise ValueError("Registered user is not found in the Music Room API")
@@ -64,6 +64,7 @@ async def on_date_selected(
 
 
 async def on_time_confirmed(callback: CallbackQuery, _button: Button, dialog_manager: DialogManager):
+    api_client: MusicRoomApi = dialog_manager.middleware_data["api_client"]
     date_string: str = dialog_manager.dialog_data["selected_date"]
     date = dtm.date.fromisoformat(date_string)
 
@@ -123,6 +124,7 @@ time_selection_widget = TimeRangeWidget(
 
 
 async def getter_for_time_selection(dialog_manager: DialogManager, event_from_user: User, **_kwargs) -> dict:
+    api_client: MusicRoomApi = dialog_manager.middleware_data["api_client"]
     dialog_data: dict = dialog_manager.dialog_data
     date: str = dialog_data["selected_date"]
     data: dict[str, Any] = {"selected_date": date}
@@ -152,7 +154,7 @@ async def getter_for_time_selection(dialog_manager: DialogManager, event_from_us
     data["hours_per_day"] = hours_per_day
     data["hours_per_week"] = hours_per_week
     data["selected_date"] = dialog_data["selected_date"]
-    _, data["daily_bookings"] = await api_client.get_daily_bookings(date)
+    _, data["daily_bookings"] = await api_client.get_daily_bookings(event_from_user.id, date)
     return data
 
 

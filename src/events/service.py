@@ -1,4 +1,4 @@
-"""Shared business logic: draft access, status, submission guardrails, conversions."""
+"""Check draft access and prepare events for publication."""
 
 import datetime as dtm
 import json
@@ -9,7 +9,8 @@ from urllib.parse import quote_plus
 from beanie import PydanticObjectId
 from fastapi import HTTPException
 
-from src.events.clubs_client import ClubInfo, clubs_client
+from src.clients.clubs import ClubsClient
+from src.events.clubs_client import ClubInfo, get_clubs
 from src.events.config import settings
 from src.events.mongo import (
     Enrollment,
@@ -24,7 +25,7 @@ from src.events.mongo import (
     SubmissionLocale,
 )
 from src.events.schemas import DraftStatus, PublicHost, ResolvedLocation, RestoreSource, RestoreSourceItem, UserRoles
-from src.inh_accounts_sdk import inh_accounts
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.maps.maps_repo import get_all_scenes
 
 
@@ -123,8 +124,8 @@ def pick_event_name(locales: dict[str, Locale] | dict[str, SubmissionLocale]) ->
     return None
 
 
-async def resolve_invited_by_name(creator_id: str) -> str:
-    user = await inh_accounts.get_user(innohassle_id=creator_id)
+async def resolve_invited_by_name(accounts: InNoHassleAccounts, creator_id: str) -> str:
+    user = await accounts.get_user(innohassle_id=creator_id)
     if user is None:
         return creator_id
     name = (user.innopolis_info.name or "").strip()
@@ -184,8 +185,7 @@ def can_be_restored_from(event: Event) -> list[RestoreSourceItem]:
     return items
 
 
-def eligibility_reasons(event: Event, roles: UserRoles) -> list[str]:
-    del roles  # roles no longer gate host ownership at submit time
+def eligibility_reasons(event: Event) -> list[str]:
     reasons: list[str] = []
     for code, locale in event.draft.data.locales.items():
         name_empty = not (locale.name or "").strip()
@@ -254,11 +254,11 @@ def to_public_hosts(hosts: list[Host], clubs: dict[str, ClubInfo]) -> list[Publi
     return [to_public_host(host, clubs) for host in hosts]
 
 
-async def load_clubs_for_hosts(hosts: list[Host]) -> dict[str, ClubInfo]:
+async def load_clubs_for_hosts(hosts: list[Host], *, clubs_client: ClubsClient) -> dict[str, ClubInfo]:
     club_ids = {host.club_id for host in hosts if host.type == HostType.CLUB and host.club_id}
-    return await clubs_client.get_clubs(club_ids)
+    return await get_clubs(clubs_client, club_ids)
 
 
-async def resolve_public_hosts(hosts: list[Host]) -> list[PublicHost]:
-    clubs = await load_clubs_for_hosts(hosts)
+async def resolve_public_hosts(hosts: list[Host], *, clubs_client: ClubsClient) -> list[PublicHost]:
+    clubs = await load_clubs_for_hosts(hosts, clubs_client=clubs_client)
     return to_public_hosts(hosts, clubs)

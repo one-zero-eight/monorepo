@@ -6,7 +6,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_tools import discard_job_settings_message
 from src.printers_bot.routers.scanning.scanning_states import ScanWork
@@ -47,7 +47,9 @@ async def scan_options_crop(callback: CallbackQuery, state: PrinterFSMContext, b
 
 
 @router.callback_query(ScanWork.setup_crop, CropCallback.filter())
-async def apply_settings_crop(callback: CallbackQuery, callback_data: CropCallback, state: PrinterFSMContext, bot: Bot):
+async def apply_settings_crop(
+    callback: CallbackQuery, callback_data: CropCallback, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi
+):
     from src.printers_bot.routers.scanning.scanning_tools import format_configure_message
 
     await callback.answer()

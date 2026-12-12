@@ -23,23 +23,23 @@ def test_generate_link_rejects_malformed_token(student_affairs_client: TestClien
     assert response.json()["detail"] == "Unable to verify credentials"
 
 
-def test_generate_link_returns_400_when_accounts_user_missing(
+def test_generate_link_returns_400_when_signed_name_is_unavailable(
     student_affairs_client: TestClient,
     inh_accounts_mock_users: dict,
     make_user_token,
 ):
-    popped = inh_accounts_mock_users.pop("test-user-1", None)
+    popped = inh_accounts_mock_users.pop("507f1f77bcf86cd799439050", None)
     try:
-        token = make_user_token(uid="test-user-1", email="test-user-1@innopolis.university")
+        token = make_user_token(uid="507f1f77bcf86cd799439050", email="test-user-1@innopolis.university")
         response = student_affairs_client.post(
             "/sso/generate-link",
             headers={"Authorization": f"Bearer {token}"},
         )
         assert response.status_code == 400
-        assert response.json()["detail"] == "User not found"
+        assert response.json()["detail"] == "User name is unavailable"
     finally:
         if popped is not None:
-            inh_accounts_mock_users["test-user-1"] = popped
+            inh_accounts_mock_users["507f1f77bcf86cd799439050"] = popped
 
 
 def test_generate_link_success(
@@ -48,7 +48,7 @@ def test_generate_link_success(
 ):
     from src.student_affairs import routes as student_affairs_routes
 
-    token = make_user_token(uid="test-user-1", email="test-user-1@innopolis.university")
+    token = make_user_token(uid="507f1f77bcf86cd799439050", email="test-user-1@innopolis.university")
     with respx.mock(assert_all_called=True) as respx_mock:
         route = respx_mock.get(url__startswith=student_affairs_routes.omnidesk_jwt_access_base_url).mock(
             return_value=httpx.Response(200, text="https://student-affairs.omnidesk.ru/sso-redirect")
@@ -69,7 +69,7 @@ def test_generate_link_bubbles_omnidesk_http_error(
 ):
     from src.student_affairs import routes as student_affairs_routes
 
-    token = make_user_token(uid="test-user-1", email="test-user-1@innopolis.university")
+    token = make_user_token(uid="507f1f77bcf86cd799439050", email="test-user-1@innopolis.university")
     with respx.mock(assert_all_called=True) as respx_mock:
         route = respx_mock.get(url__startswith=student_affairs_routes.omnidesk_jwt_access_base_url).mock(
             return_value=httpx.Response(502)

@@ -15,24 +15,22 @@ from src.common_fastapi import (
 )
 from src.logging_ import logger
 
-from .config import settings
+from .config import root_settings, settings
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from src.accounts_runtime import accounts_lifespan
     from src.forms.mongo import document_models
-    from src.inh_accounts_sdk import inh_accounts
 
-    await inh_accounts.update_key_set()
+    async with accounts_lifespan(app, "forms", settings.accounts, root_settings):
+        beanie_store = await setup_beanie(settings.mongo.uri, "forms", document_models)
+        app.state.beanie_store = beanie_store
 
-    beanie_store = await setup_beanie(settings.mongo.uri, "forms", document_models)
-    app.state.beanie_store = beanie_store
-
-    try:
-        yield
-    finally:
-        await inh_accounts.aclose()
-        await beanie_store.close()
+        try:
+            yield
+        finally:
+            await beanie_store.close()
 
 
 app = FastAPI(
@@ -56,7 +54,7 @@ This is the API for Forms project developed by one-zero-eight community.
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="forms")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="forms")
 
 
 # CORS settings

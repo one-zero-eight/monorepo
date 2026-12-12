@@ -8,9 +8,7 @@ from .exceptions import (ApiError, ClientError, RequestValidationError, Response
 from .http_methods import HttpMethods
 from .transport import (AsyncHttpClient, BinaryContent, BinaryStream, HttpResponse, UploadFile)
 from .models import (
-    AccessToRoom,
     Attendee,
-    AttendeeDetails,
     BmpBooking,
     BmpCreateRequest,
     BmpCreated,
@@ -25,6 +23,7 @@ from .models import (
     BmpUpdated,
     Booking,
     BookingStatus,
+    CalendarDate,
     CanBookResponse,
     CreateBookingRequest,
     HTTPValidationError,
@@ -33,18 +32,14 @@ from .models import (
     RecurrencePattern,
     Room,
     RoomResponse,
-    Status,
-    UptimeSchema,
     ValidationError,
     Weekday,
 )
 
 __all__ = [
-    "AccessToRoom",
     "ApiError",
     "AsyncHttpClient",
     "Attendee",
-    "AttendeeDetails",
     "BinaryContent",
     "BinaryStream",
     "BmpBooking",
@@ -61,6 +56,7 @@ __all__ = [
     "BmpUpdated",
     "Booking",
     "BookingStatus",
+    "CalendarDate",
     "CanBookResponse",
     "ClientError",
     "CreateBookingRequest",
@@ -75,10 +71,8 @@ __all__ = [
     "Room",
     "RoomBookingClient",
     "RoomResponse",
-    "Status",
     "TransportError",
     "UploadFile",
-    "UptimeSchema",
     "ValidationError",
     "Weekday",
 ]

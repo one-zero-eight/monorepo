@@ -1,23 +1,11 @@
-from pydantic import Field, SecretStr
+from pydantic import Field
 
-from src.common_config import MinioSettings, MongoDatabaseSettings, ServiceSettingsBase
-from src.common_pydantic import BaseSchema
-
-
-class ClubsIntegrationSettings(BaseSchema):
-    """InNoHassle Clubs integration settings."""
-
-    api_url: str = "https://api.innohassle.ru/clubs/v0"
-    "URL of the Clubs API"
-    api_key: SecretStr
-    "API key for accessing the Clubs API as a service"
+from src.common_config import MinioSettings, MongoDatabaseSettings, ServiceSettingsBase, ServiceToServiceSettings
 
 
 class EventsSettings(ServiceSettingsBase):
     """Settings for the Events service."""
 
-    api_key: SecretStr | None = None
-    "Service API key for the Schedule personal calendar integration; disabled when unset"
     mongo: MongoDatabaseSettings = Field(default_factory=MongoDatabaseSettings)
     "Configuration for MongoDB"
     minio: MinioSettings = Field(default_factory=lambda: MinioSettings(bucket="events"))
@@ -34,5 +22,5 @@ class EventsSettings(ServiceSettingsBase):
     "Innomails of users who can act on behalf of any club"
     locales: list[str] = Field(default_factory=lambda: ["en", "ru"])
     "Allowed event locales"
-    clubs: ClubsIntegrationSettings
+    clubs_integration: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)
     "Clubs service integration settings"

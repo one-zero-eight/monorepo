@@ -1,16 +1,6 @@
 from pydantic import Field, SecretStr
 
-from src.common_config import ServiceSettingsBase, default_postgres_url
-from src.common_pydantic import BaseSchema
-
-
-class RoomBookingSettings(BaseSchema):
-    """Room Booking API integration settings."""
-
-    api_url: str = "https://api.innohassle.ru/room-booking/v0/"
-    "URL of the Room Booking API"
-    api_key: SecretStr
-    "Shared secret for accessing the room-booking API as a service"
+from src.common_config import ServiceSettingsBase, ServiceToServiceSettings, default_postgres_url
 
 
 class ScheduleAssistantSettings(ServiceSettingsBase):
@@ -27,5 +17,5 @@ class ScheduleAssistantSettings(ServiceSettingsBase):
         ],
     )
     "PostgreSQL database connection URL"
-    booking: RoomBookingSettings
+    room_booking_integration: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)
     "Room Booking API integration settings"

@@ -22,10 +22,10 @@ def test_list_players(tabletennis_client: TestClient, user_headers: dict[str, st
     portal = tabletennis_client.portal
     assert portal is not None
 
-    for uid in ["test-user-1"]:
+    for uid in ["507f1f77bcf86cd799439050"]:
         p = Player(
             innohassle_id=uid,
-            nickname=f"Player{uid}",
+            nickname=f"Player{uid[-6:]}",
             last_game=dtm.datetime(2025, 1, 1, tzinfo=dtm.UTC),
         )
         portal.call(p.insert)
@@ -42,7 +42,7 @@ def test_get_player(tabletennis_client: TestClient, user_headers: dict[str, str]
     assert portal is not None
 
     player = Player(
-        innohassle_id="test-user-1",
+        innohassle_id="507f1f77bcf86cd799439050",
         nickname="TestPlayer",
         last_game=dtm.datetime(2025, 1, 1, tzinfo=dtm.UTC),
     )
@@ -51,7 +51,7 @@ def test_get_player(tabletennis_client: TestClient, user_headers: dict[str, str]
     response = tabletennis_client.get("/get-player", headers=user_headers)
     assert response.status_code == 200
     data = response.json()
-    assert data["innohassle_id"] == "test-user-1"
+    assert data["innohassle_id"] == "507f1f77bcf86cd799439050"
     assert data["nickname"] == "TestPlayer"
 
 
@@ -68,7 +68,7 @@ def seeded_games(tabletennis_client: TestClient):
     for uid in ["gplayer1", "gplayer2", "gplayer3"]:
         p = Player(
             innohassle_id=uid,
-            nickname=f"Player{uid}",
+            nickname=f"Player{uid[-6:]}",
             last_game=dtm.datetime(2025, 1, 1, tzinfo=dtm.UTC),
         )
         portal.call(p.insert)

@@ -2,7 +2,6 @@ import asyncio
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import pytest
 from alembic import command
@@ -11,18 +10,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from tests import conftest_runtime_settings
 from tests.conftest_auth import MakeServiceToken
-from tests.conftest_runtime_settings import SUITE_POSTGRES_NETLOC, get_worker_id
+from tests.conftest_runtime_settings import SUITE_POSTGRES_NETLOC
 from tests.schedule.constants import SAMPLE_EVENT_GROUP, SAMPLE_TAG
-
-
-@pytest.hookimpl(trylast=True)
-def pytest_configure(config: pytest.Config) -> None:
-    database_name = f"worker-{get_worker_id()}-schedule-{uuid4().hex[:12]}"
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(conftest_runtime_settings, "schedule_test_database_name", lambda: database_name)
-    config.add_cleanup(monkeypatch.undo)
 
 
 async def _ensure_postgres_database(admin_dsn: str, database_name: str) -> None:
@@ -91,9 +83,16 @@ def schedule_portal(schedule_client: TestClient):
     return schedule_client.portal
 
 
+@pytest.fixture
+def schedule_assistant(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> ScheduleAssistantClient:
+    assistant = schedule_client.app.state.schedule_assistant
+    monkeypatch.setattr(assistant, "enabled", True)
+    return assistant
+
+
 @pytest.fixture(scope="session")
 def parser_headers(make_service_token: MakeServiceToken) -> dict[str, str]:
-    return {"Authorization": f"Bearer {make_service_token('parser')}"}
+    return {"Authorization": f"Bearer {make_service_token('schedule/import-schedule')}"}
 
 
 async def _truncate_schedule_tables(storage) -> None:

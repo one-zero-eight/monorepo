@@ -1,44 +1,15 @@
-"""
-Music Room authentication on top of the shared InNoHassle dependencies.
-
-Accepted Bearer credentials, checked in this order:
-- the service `api_key` (e.g. Schedule service);
-- the Music Room bot token, `<bot_token>` or `<telegram_id>:<bot_token>` on behalf of a Telegram user;
-- an InNoHassle Accounts user token.
-"""
-
-__all__ = [
-    "BookingRepoDep",
-    "SessionDep",
-    "UserRepoDep",
-    "VerifiedDep",
-    "VerifiedUserDep",
-    "get_booking_repository",
-    "get_session",
-    "get_user_repository",
-    "verify_request",
-    "verify_request_with_user_id",
-]
-
-import secrets
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
-from fastapi import Depends, Request
-from fastapi.security import HTTPAuthorizationCredentials
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.dependencies import IncorrectCredentialsException, bearer_scheme, get_innohassle_token_auth, parse_bot_token
-from src.inh_accounts_sdk import inh_accounts
-from src.music_room.config import settings
-from src.music_room.exceptions import ForbiddenException
-from src.music_room.modules.auth.schemas import (
-    SucceedVerificationResult,
-    VerificationResultWithUserId,
-    VerificationSource,
-)
+from src.auth import Accept, Auth, NoToken, ServiceJWT, UserJWT
+from src.music_room.models import User as MusicUser
 from src.music_room.modules.bookings.repository import SqlBookingRepository
 from src.music_room.modules.users.repository import SqlUserRepository
+from src.music_room.modules.users.schemas import UserStatus
 from src.music_room.storage import SQLAlchemyStorage
 
 
@@ -61,53 +32,43 @@ def get_booking_repository(session: SessionDep) -> SqlBookingRepository:
 
 UserRepoDep = Annotated[SqlUserRepository, Depends(get_user_repository)]
 BookingRepoDep = Annotated[SqlBookingRepository, Depends(get_booking_repository)]
+User = UserJWT()
+Bot = ServiceJWT("music-room/bot", act_sub="uid")
+AiTools = ServiceJWT("music-room/ai-tools", act_sub="uid")
+S2S = ServiceJWT("music-room/s2s", act_sub="all")
+
+UserOrBotDep = Annotated[Auth, Depends(Accept(User, Bot))]
+UserOrBotOrAiDep = Annotated[Auth, Depends(Accept(User, Bot, AiTools))]
+PublicOrBotDep = Annotated[Auth | None, Depends(Accept(User, Bot, NoToken()))]
+PublicOrBotOrAiDep = Annotated[Auth | None, Depends(Accept(User, Bot, AiTools, NoToken()))]
+UserOrS2SDep = Annotated[Auth, Depends(Accept(User, S2S))]
+PublicOrS2SDep = Annotated[Auth | None, Depends(Accept(User, S2S, NoToken()))]
+UserOrBotOrS2SDep = Annotated[Auth, Depends(Accept(User, Bot, S2S))]
 
 
-async def verify_request(
-    user_repo: UserRepoDep,
-    bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
-) -> SucceedVerificationResult:
-    token = bearer.credentials if bearer else None
-    if not token:
-        raise IncorrectCredentialsException(no_credentials=True)
-
-    if secrets.compare_digest(token.encode(), settings.api_key.get_secret_value().encode()):
-        return SucceedVerificationResult(source=VerificationSource.API)
-
-    bot_auth = parse_bot_token(token, settings.bot_token)
-    if bot_auth is not None:
-        user_id = None
-        if bot_auth.telegram_id is not None:
-            user_id = await user_repo.get_user_id(telegram_id=bot_auth.telegram_id)
-        return SucceedVerificationResult(
-            source=VerificationSource.BOT,
-            telegram_id=bot_auth.telegram_id,
-            user_id=user_id,
-        )
-
-    token_data = await get_innohassle_token_auth(bearer)
-    # Telegram and email are taken from the current Accounts record, as they may change after the token was issued
-    user_data = await inh_accounts.get_user(innohassle_id=token_data.innohassle_id)
-    if user_data is None:
-        raise IncorrectCredentialsException(no_credentials=False)
-    telegram_id = user_data.telegram_info.id if user_data.telegram_info else None
-    email = user_data.innopolis_info.email
-    return SucceedVerificationResult(
-        source=VerificationSource.USER,
-        telegram_id=telegram_id,
-        email=email,
-        innohassle_id=token_data.innohassle_id,
-        user_id=await user_repo.get_user_id(telegram_id=telegram_id, email=email),
-    )
+async def find_actor(auth: Auth, users: SqlUserRepository) -> MusicUser | None:
+    user = auth.user
+    try:
+        return await users.find_by_identity(user.email, user.telegram_id)
+    except MultipleResultsFound as error:
+        raise HTTPException(403, "Conflicting Music Room identities") from error
 
 
-VerifiedDep = Annotated[SucceedVerificationResult, Depends(verify_request)]
+async def resolve_actor(auth: Auth, users: SqlUserRepository) -> MusicUser:
+    actor = await find_actor(auth, users)
+    if actor is None:
+        raise HTTPException(403, "Not enough permissions")
+    return actor
 
 
-def verify_request_with_user_id(verification: VerifiedDep) -> VerificationResultWithUserId:
-    if verification.user_id is None:
-        raise ForbiddenException()
-    return VerificationResultWithUserId.model_validate(verification.model_dump())
+def actor_status(auth: Auth, actor: MusicUser) -> UserStatus:
+    status = UserStatus(actor.status)
+    if auth.via_ai and status in (UserStatus.ADMIN, UserStatus.LORD):
+        return UserStatus.FREE
+    return status
 
 
-VerifiedUserDep = Annotated[VerificationResultWithUserId, Depends(verify_request_with_user_id)]
+async def require_role(auth: Auth, users: SqlUserRepository, roles: frozenset[UserStatus]) -> None:
+    actor = await resolve_actor(auth, users)
+    if actor_status(auth, actor) not in roles:
+        raise HTTPException(403, "Not enough permissions")

@@ -28,12 +28,6 @@ class BodyPrintActualPrint(BaseModel):
     printing_options: PrintingOptions = {}
 
 
-class BodyPrintCreateJob(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    file_upload_file: bytes
-
-
 class BodyPrintPreparePrinting(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -158,18 +152,6 @@ class PrintCancelPreparationParams(BaseModel):
     filename: str
 
 
-class PrintCreateJobParams(BaseModel):
-    printer: str
-
-
-class PrintGetJobAttributesParams(BaseModel):
-    job_id: int
-
-
-class PrintGetPrinterAttributesParams(BaseModel):
-    printer_cups_name: str
-
-
 class PrintGetFileParams(BaseModel):
     filename: str
 
@@ -188,14 +170,6 @@ class PrintActualPrintParams(BaseModel):
 
 
 class ScanGetScannerStatusParams(BaseModel):
-    scanner_name: str
-
-
-class ScanScanOnePageParams(BaseModel):
-    scanner_name: str
-
-
-class ScanStartScanParams(BaseModel):
     scanner_name: str
 
 

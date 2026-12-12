@@ -1,8 +1,8 @@
 import datetime as dtm
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
-import httpx
+from fastapi import Depends, Request
 from pydantic import Field
 
 from src.clients.room_booking import (
@@ -18,7 +18,6 @@ from src.clients.room_booking import (
     BmpUpdateRequest,
     RoomBookingClient,
 )
-from src.schedule_assistant.config import settings
 from src.schedule_assistant.schema_base import ScheduleAssistantSchema
 
 MSK = ZoneInfo("Europe/Moscow")
@@ -141,30 +140,8 @@ def auto_booking_dtos(booking: BmpBooking) -> list[BookingDTO]:
 
 
 class BookingClient:
-    def __init__(self, url: str, api_key: str) -> None:
-        self.url = url if url.endswith("/") else f"{url}/"
-        self._api_key = api_key
-        self._http_client: httpx.AsyncClient | None = None
-
-    @property
-    def http_client(self) -> httpx.AsyncClient:
-        if self._http_client is None:
-            self._http_client = httpx.AsyncClient()
-        return self._http_client
-
-    @property
-    def api(self) -> RoomBookingClient:
-        return RoomBookingClient(
-            self.http_client,
-            base_url=self.url,
-            credentials={"Bearer": self._api_key},
-            timeout=HTTP_TIMEOUT_SECONDS,
-        )
-
-    async def aclose(self) -> None:
-        if self._http_client is not None:
-            await self._http_client.aclose()
-            self._http_client = None
+    def __init__(self, api: RoomBookingClient) -> None:
+        self.api = api
 
     async def get_all_bookings(
         self, start: dtm.datetime, end: dtm.datetime, *, room_ids: list[str] | None = None
@@ -196,7 +173,8 @@ class BookingClient:
         return await self.api.bmp_specialist_delete_bookings(requests)
 
 
-booking_client: BookingClient = BookingClient(
-    url=settings.booking.api_url,
-    api_key=settings.booking.api_key.get_secret_value(),
-)
+async def get_booking_client(request: Request) -> BookingClient:
+    return request.app.state.booking_client
+
+
+BookingClientDep = Annotated[BookingClient, Depends(get_booking_client)]

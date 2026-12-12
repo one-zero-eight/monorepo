@@ -1,12 +1,16 @@
 """Wait on suite Mongo/MinIO; point ``load_root_settings`` at suite-sized ``Settings``."""
 
+import datetime as dtm
 import os
 import tempfile
 import time as tm
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import urllib3
+from joserfc import jwt
+from joserfc.jwk import OKPKey
 from minio import Minio
 from minio.error import MinioException
 from pydantic import SecretStr
@@ -16,9 +20,16 @@ from urllib3.exceptions import HTTPError
 
 from src.board_games.config_schema import BoardGamesMinioSettings, BoardGamesSettings
 from src.clubs.config_schema import ClubsSettings
-from src.common_config import Environment, MinioSettings, MongoDatabaseSettings
-from src.config_root_schema import AccountsSettings, MetricsSettings, Settings
-from src.events.config_schema import ClubsIntegrationSettings, EventsSettings
+from src.common_config import (
+    AccountsSettings,
+    Environment,
+    MinioSettings,
+    MongoDatabaseSettings,
+    OptionalServiceToServiceSettings,
+    ServiceToServiceSettings,
+)
+from src.config_root_schema import MetricsSettings, Settings
+from src.events.config_schema import EventsSettings
 from src.forms.config_schema import FormsSettings, LinksSettings
 from src.guard.config_schema import GuardSettings
 from src.maps.config_schema import MapsSettings
@@ -27,17 +38,14 @@ from src.music_room_bot.config_schema import MusicRoomBotSettings
 from src.printers.config_schema import Printer, PrintersSettings, Scanner
 from src.printers_bot.config_schema import PrintersBotSettings
 from src.room_booking.config_schema import BmpExchange, Exchange, RoomBookingSettings
-from src.schedule.config_schema import ScheduleSettings
-from src.schedule_assistant.config_schema import (
-    RoomBookingSettings as ScheduleAssistantRoomBookingSettings,
-)
+from src.schedule.config_schema import ScheduleSettings, SportSettings
 from src.schedule_assistant.config_schema import (
     ScheduleAssistantSettings,
 )
 from src.student_affairs.config_schema import OmnideskSettings, StudentAffairsSettings
 from src.tabletennis.config_schema import TabletennisSettings
 from src.timer.config_schema import TimerSettings
-from src.when2meet.config_schema import RoomBookingIntegrationSettings, When2MeetSettings
+from src.when2meet.config_schema import When2MeetSettings
 from tests.metrics import METRICS_API_KEY
 
 # Host ports for docker-compose.test.yaml and CI service containers; override via SUITE_* env.
@@ -52,6 +60,9 @@ SUITE_POSTGRES_NETLOC = os.environ.get("SUITE_POSTGRES_NETLOC", "127.0.0.1:35432
 MUSIC_ROOM_API_KEY = "test-music-room-api-key"
 MUSIC_ROOM_BOT_TOKEN = "123456789:music-room-test-token"  # noqa: S105 # test-only token
 PRINTERS_BOT_TOKEN = "987654321:printers-test-token"  # noqa: S105 # test-only token
+TEST_INTERNAL_SIGNING_KEY = OKPKey.generate_key("Ed25519", {"kid": "test-internal"})
+TEST_RUN_ID = uuid4().hex[:12]
+"Assigned before collection so early settings imports and late service fixtures agree."
 
 
 def is_xdist_worker() -> bool:
@@ -67,15 +78,15 @@ def timer_test_database_name() -> str:
 
 
 def schedule_test_database_name() -> str:
-    return f"worker-{get_worker_id()}-schedule"
+    return f"worker-{get_worker_id()}-schedule-{TEST_RUN_ID}"
 
 
 def schedule_test_predefined_dir() -> Path:
-    return Path(tempfile.gettempdir()) / f"worker-{get_worker_id()}-schedule-predefined"
+    return Path(tempfile.gettempdir()) / f"worker-{get_worker_id()}-schedule-predefined-{TEST_RUN_ID}"
 
 
 def schedule_assistant_test_database_name() -> str:
-    return f"worker-{get_worker_id()}-schedule-assistant"
+    return f"worker-{get_worker_id()}-sa-{TEST_RUN_ID}"
 
 
 def music_room_test_database_name() -> str:
@@ -90,19 +101,35 @@ def load_root_settings() -> Settings:
     mongo_uri = f"mongodb://{SUITE_MONGO_USER}:{SUITE_MONGO_AUTH}@{SUITE_MONGO_NETLOC}/worker-{get_worker_id()}-<service_name>?authSource=admin&replicaSet=rs0&directConnection=true"
     minio_bucket = f"worker-{get_worker_id()}-<service_name>"
 
+    def local_s2s_token(audience: str) -> SecretStr:
+        from scripts.generate_local_internal_token import service_claims
+
+        now = dtm.datetime.now(dtm.UTC)
+        return SecretStr(
+            jwt.encode(
+                {"alg": "Ed25519", "kid": TEST_INTERNAL_SIGNING_KEY.kid},
+                {
+                    **service_claims(sub="local-test-caller", scope=f"{audience}/s2s", act_sub="all"),
+                    "aud": audience,
+                    "iss": "innohassle-internal-dev",
+                    "iat": now,
+                    "exp": now + dtm.timedelta(hours=1),
+                },
+                TEST_INTERNAL_SIGNING_KEY,
+                algorithms=["Ed25519"],
+            )
+        )
+
+    def accounts() -> AccountsSettings:
+        return AccountsSettings(api_key=SecretStr("test-token"))
+
     return Settings(
-        accounts=AccountsSettings(
-            mock=False,
-            api_jwt_token=SecretStr("test-token"),
-        ),
+        environment=Environment.TESTING,
         metrics=MetricsSettings(api_key=SecretStr(METRICS_API_KEY)),
-        maps_service=MapsSettings(
-            environment=Environment.TESTING,
-        ),
+        maps_service=MapsSettings(accounts=accounts()),
         clubs_service=ClubsSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             superadmin_emails=["admin@innopolis.university"],
-            api_key=SecretStr("test-clubs-api-key"),
             mongo=MongoDatabaseSettings(
                 uri=SecretStr(mongo_uri.replace("<service_name>", "clubs")),
             ),
@@ -114,8 +141,7 @@ def load_root_settings() -> Settings:
             ),
         ),
         events_service=EventsSettings(
-            environment=Environment.TESTING,
-            api_key=SecretStr("test-events-api-key"),
+            accounts=accounts(),
             mongo=MongoDatabaseSettings(
                 uri=SecretStr(mongo_uri.replace("<service_name>", "events")),
             ),
@@ -128,17 +154,16 @@ def load_root_settings() -> Settings:
             event_manager_emails=["test-user-1@innopolis.university"],
             moderator_emails=["admin@innopolis.university"],
             club_moderator_emails=["club-moderator@innopolis.university"],
-            clubs=ClubsIntegrationSettings(
-                api_url="https://clubs.test/api/v0",
-                api_key=SecretStr("test-clubs-api-key"),
+            clubs_integration=ServiceToServiceSettings(
+                api_url="https://clubs.test/api/v0", local_token=local_s2s_token("clubs")
             ),
         ),
         student_affairs_service=StudentAffairsSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             omnidesk=OmnideskSettings(jwt_marker=SecretStr("test-marker-0123456789abcdef")),
         ),
         board_games_service=BoardGamesSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             superadmin_emails=["admin@innopolis.university"],
             mongo=MongoDatabaseSettings(
                 uri=SecretStr(mongo_uri.replace("<service_name>", "board_games")),
@@ -151,43 +176,42 @@ def load_root_settings() -> Settings:
             ),
         ),
         timer_service=TimerSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             db_url=SecretStr(
                 f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/{timer_test_database_name()}"
             ),
         ),
         when2meet_service=When2MeetSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             app_root_path="/api/v0",
             mongo=MongoDatabaseSettings(
                 uri=SecretStr(mongo_uri.replace("<service_name>", "when2meet")),
             ),
-            room_booking=RoomBookingIntegrationSettings(
-                api_url="https://room-booking.test/api/v0",
+            room_booking_integration=OptionalServiceToServiceSettings(
+                api_url="https://api.innohassle.ru/room-booking/v0",
             ),
         ),
         tabletennis_service=TabletennisSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             mongo=MongoDatabaseSettings(
                 uri=SecretStr(mongo_uri.replace("<service_name>", "tabletennis")),
             ),
         ),
         guard_service=GuardSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             mongo=MongoDatabaseSettings(
                 uri=SecretStr(mongo_uri.replace("<service_name>", "guard")),
             ),
         ),
         forms_service=FormsSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             mongo=MongoDatabaseSettings(
                 uri=SecretStr(mongo_uri.replace("<service_name>", "forms")),
             ),
             links=LinksSettings(signature_secret=SecretStr("test-secret")),
         ),
         room_booking_service=RoomBookingSettings(
-            environment=Environment.TESTING,
-            api_key=SecretStr("test-room-booking-api-key"),
+            accounts=accounts(),
             exchange=Exchange(
                 username="test@innopolis.ru",
                 password=SecretStr("test-password"),
@@ -198,7 +222,20 @@ def load_root_settings() -> Settings:
             ),
         ),
         schedule_service=ScheduleSettings(
-            environment=Environment.TESTING,
+            music_room_integration=OptionalServiceToServiceSettings(
+                api_url="https://music-room.test/v0", local_token=SecretStr("local-test-token")
+            ),
+            events_integration=OptionalServiceToServiceSettings(
+                api_url="https://events.test", local_token=SecretStr("local-test-token")
+            ),
+            room_booking_integration=OptionalServiceToServiceSettings(
+                api_url="https://booking.test/prefix/v0", local_token=SecretStr("local-test-token")
+            ),
+            schedule_assistant_integration=OptionalServiceToServiceSettings(
+                api_url="https://assistant.test", local_token=SecretStr("local-test-token"), enabled=False
+            ),
+            sport_integration=SportSettings(api_url="https://sport.test/api/v3"),
+            accounts=accounts(),
             app_root_path="/schedule/v0",
             db_url=SecretStr(
                 f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/{schedule_test_database_name()}"
@@ -206,41 +243,39 @@ def load_root_settings() -> Settings:
             predefined_dir=schedule_test_predefined_dir(),
         ),
         schedule_assistant_service=ScheduleAssistantSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             app_root_path="/schedule-assistant/v0",
             db_url=SecretStr(
                 f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/{schedule_assistant_test_database_name()}"
             ),
-            booking=ScheduleAssistantRoomBookingSettings(api_key=SecretStr("test-room-booking-api-key")),
         ),
         music_room_service=MusicRoomServiceSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             db_url=SecretStr(
                 f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/{music_room_test_database_name()}"
             ),
-            api_key=SecretStr(MUSIC_ROOM_API_KEY),
-            bot_token=SecretStr(MUSIC_ROOM_BOT_TOKEN),
-            bot_webhook_url="https://music-room-bot.test",
+            music_room_bot_integration=ServiceToServiceSettings(
+                api_url="https://music-room-bot.test", local_token=local_s2s_token("music-room-bot")
+            ),
         ),
         music_room_bot_service=MusicRoomBotSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             bot_token=SecretStr(MUSIC_ROOM_BOT_TOKEN),
-            api_url="https://music-room.test",
+            music_room_integration=ServiceToServiceSettings(api_url="https://music-room.test"),
             mongo=MongoDatabaseSettings(uri=SecretStr(mongo_uri.replace("<service_name>", "music-room-bot"))),
             fsm_database_name=f"worker-{get_worker_id()}-music-room-bot",
         ),
         printers_service=PrintersSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             mongo=MongoDatabaseSettings(uri=SecretStr(mongo_uri.replace("<service_name>", "printers"))),
-            bot_token=SecretStr(PRINTERS_BOT_TOKEN),
             printers_list=[Printer(display_name="Test printer", cups_name="test-printer", ipp="printer.test:631")],
             scanners_list=[Scanner(display_name="Test scanner", name="test-scanner", escl="https://scanner.test/eSCL")],
             temp_dir=printers_test_temp_dir(),
         ),
         printers_bot_service=PrintersBotSettings(
-            environment=Environment.TESTING,
+            accounts=accounts(),
             bot_token=SecretStr(PRINTERS_BOT_TOKEN),
-            api_url="https://printers.test",
+            printers_integration=ServiceToServiceSettings(api_url="https://printers.test"),
             mongo=MongoDatabaseSettings(uri=SecretStr(mongo_uri.replace("<service_name>", "printers-bot"))),
             fsm_database_name=f"worker-{get_worker_id()}-printers-bot",
         ),
