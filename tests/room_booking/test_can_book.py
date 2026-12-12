@@ -1,9 +1,8 @@
-import datetime as dtm
 from typing import Literal
 
 import pytest
 
-from src.inh_accounts_sdk import InnopolisInfo, UserSchema
+from src.auth import UserClaims
 from src.room_booking.config_schema import Room
 from src.room_booking.modules.rules import service as rules_service
 from src.room_booking.modules.rules.service import can_book, can_use_recurrence
@@ -31,12 +30,11 @@ def _user(
     email: str = "student@innopolis.university",
     is_student: bool = True,
     is_staff: bool = False,
-) -> InnopolisInfo:
-    return InnopolisInfo(
+) -> UserClaims:
+    return UserClaims(
+        uid="u1",
         email=email,
-        is_student=is_student,
-        is_staff=is_staff,
-        updated_at=dtm.datetime.now(dtm.UTC),
+        roles=[role for role, enabled in (("student", is_student), ("staff", is_staff)) if enabled],
     )
 
 
@@ -179,15 +177,11 @@ def test_is_restricted_time_cross_midnight_outside_lecture_window():
     assert rules_service._is_restricted_time(start=start, end=end) is False
 
 
-def _user_schema(*, is_staff: bool = False, innohassle_admin: bool = False) -> UserSchema:
-    return UserSchema(
-        id="u1",
-        innopolis_info=InnopolisInfo(
-            email="user@innopolis.university",
-            is_staff=is_staff,
-            updated_at=dtm.datetime.now(dtm.UTC),
-        ),
-        innohassle_admin=innohassle_admin,
+def _user_schema(*, is_staff: bool = False, innohassle_admin: bool = False) -> UserClaims:
+    return UserClaims(
+        uid="u1",
+        email="user@innopolis.university",
+        roles=[role for role, enabled in (("innohassle_admin", innohassle_admin), ("staff", is_staff)) if enabled],
     )
 
 

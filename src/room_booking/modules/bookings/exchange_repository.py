@@ -29,7 +29,7 @@ from exchangelib.services.get_user_availability import FreeBusyView
 from fastapi import HTTPException
 
 import src.room_booking.modules.bookings.patch_exchangelib  # noqa
-from src.inh_accounts_sdk import UserSchema
+from src.auth import UserClaims
 from src.logging_ import logger
 from src.room_booking.config import settings
 from src.room_booking.config_schema import Room
@@ -170,19 +170,19 @@ class ExchangeBookingRepository:
         *,
         room: Room,
         participant_emails: list[str],
-        organizer: UserSchema | None = None,
+        organizer: UserClaims | None = None,
         description: str | None = None,
         **kwargs,
     ) -> str:
         if organizer is not None:
             roles: list[str] = []
-            if organizer.innopolis_info.is_staff:
+            if "staff" in organizer.roles:
                 roles.append("staff")
-            if organizer.innopolis_info.is_student:
+            if "student" in organizer.roles:
                 roles.append("student")
-            if organizer.innopolis_info.is_college:
+            if "college" in organizer.roles:
                 roles.append("college")
-            intro_line = f"Booking on request from {organizer.innopolis_info.email} ({', '.join(roles) or 'no roles'})"
+            intro_line = f"Booking on request from {organizer.email} ({', '.join(roles) or 'no roles'})"
         else:
             intro_line = f"Booking on request from {self.account_email}"
 
@@ -205,7 +205,7 @@ class ExchangeBookingRepository:
         end: dtm.datetime,
         title: str,
         participant_emails: list[str],
-        organizer: UserSchema | None = None,
+        organizer: UserClaims | None = None,
         recurrence: Recurrence | None = None,
         categories: list[str] | None = None,
         description: str | None = None,
@@ -214,10 +214,10 @@ class ExchangeBookingRepository:
         start = to_msk(start)
         end = to_msk(end)
         if organizer is not None:
-            location_email = organizer.innopolis_info.email
+            location_email = organizer.email
             required_attendees = [
                 room.resource_email,
-                organizer.innopolis_info.email,
+                organizer.email,
                 *participant_emails,
             ]
         else:
@@ -671,7 +671,7 @@ class ExchangeBookingRepository:
         end: dtm.datetime,
         title: str,
         participant_emails: list[str],
-        organizer: UserSchema | None = None,
+        organizer: UserClaims | None = None,
         recurrence: Recurrence | None = None,
         categories: list[str] | None = None,
         description: str | None = None,
