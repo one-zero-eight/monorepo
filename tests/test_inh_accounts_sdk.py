@@ -161,23 +161,28 @@ async def test_local_signing_key_is_development_only(make_internal_token):
 
 
 @pytest.mark.asyncio
-async def test_service_to_service_auth_uses_api_key_for_gateway_and_explicit_token_locally(accounts):
+async def test_service_to_service_auth_uses_api_key_for_gateway_and_explicit_token_locally(
+    accounts, make_internal_token
+):
+    local = make_internal_token(
+        "printers", scope="printers/bot", act_sub=UID, email="user@example.org", telegram_id=101
+    )
     accounts.api_key = "inh_svc_dev_example"
     for url, expected in [
         ("https://api.innohassle.ru/clubs/v0", "inh_svc_dev_example"),
         ("https://p.inh.tatar/clubs/v0", "inh_svc_dev_example"),
         ("http://gateway:8080/clubs/v0", "inh_svc_dev_example"),
-        ("http://127.0.0.1:8014", "local"),
+        ("http://127.0.0.1:8014", local),
     ]:
         auth = ServiceToServiceAuth(
-            accounts, ServiceToServiceSettings(api_url=url, local_token=SecretStr("local")), audience="clubs"
+            accounts, ServiceToServiceSettings(api_url=url, local_token=SecretStr(local)), audience="printers"
         )
         async with httpx.AsyncClient(
             auth=auth, transport=httpx.MockTransport(lambda req: httpx.Response(200))
         ) as client:
             request = (await client.get(url, headers={"X-Telegram-User-Id": "101"})).request
             assert request.headers["Authorization"] == f"Bearer {expected}"
-            assert ("X-Telegram-User-Id" in request.headers) == (expected != "local")
+            assert ("X-Telegram-User-Id" in request.headers) == (expected != local)
 
 
 @pytest.mark.asyncio
@@ -316,3 +321,27 @@ async def test_service_to_service_auth_refuses_different_origin(accounts):
     async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(lambda req: httpx.Response(200))) as client:
         with pytest.raises(ValueError, match="different origin"):
             await client.get("https://other.test/clubs/v0")
+
+
+@pytest.mark.asyncio
+async def test_direct_delegation_checks_the_signed_token_owner(accounts, make_internal_token):
+    token = make_internal_token(
+        "room-booking", scope="room-booking/book-for-user", act_sub=UID, email="user@example.org"
+    )
+    url = "http://localhost:8008"
+    auth = ServiceToServiceAuth(
+        accounts, ServiceToServiceSettings(api_url=url, local_token=SecretStr(token)), audience="room-booking"
+    )
+    sent = []
+
+    def respond(request):
+        sent.append(request)
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(respond)) as http:
+        await http.post(url, headers={"X-Innohassle-User-Id": UID})
+        with pytest.raises(ValueError, match="does not match"):
+            await http.post(url, headers={"X-Innohassle-User-Id": "507f1f77bcf86cd799439099"})
+    assert len(sent) == 1
+    assert sent[0].headers["Authorization"] == f"Bearer {token}"
+    assert "X-Innohassle-User-Id" not in sent[0].headers

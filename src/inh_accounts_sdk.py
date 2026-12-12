@@ -196,7 +196,8 @@ class InNoHassleAccounts:
         key_set = KeySet.import_key_set({"keys": keys}) if keys else KeySet([])
         return jwt.decode(token, key_set, algorithms=["Ed25519"])
 
-    async def verify(self, token: str) -> Claims | None:
+    async def verify(self, token: str, *, audience: str | None = None) -> Claims | None:
+        expected_audience = self.service_name if audience is None else audience
         try:
             try:
                 decoded = self._decode(token)
@@ -215,13 +216,13 @@ class InNoHassleAccounts:
             payload = decoded.claims
             JWTClaimsRegistry(
                 iss={"essential": True, "value": issuer},
-                aud={"essential": True, "value": self.service_name},
+                aud={"essential": True, "value": expected_audience},
                 exp={"essential": True},
                 iat={"essential": True},
             ).validate(payload)
-            if payload["aud"] != self.service_name:
+            if payload["aud"] != expected_audience:
                 return None
-            return parse_claims(payload, self.service_name)
+            return parse_claims(payload, expected_audience)
         except (ValueError, TypeError, IndexError, KeyError, JoseError):
             self.logger.warning("Invalid Accounts credential")
             return None

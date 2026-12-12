@@ -34,6 +34,7 @@ class ServiceProfile(StrEnum):
     S2S = "s2s"
     BOT = "bot"
     AI_TOOLS = "ai-tools"
+    BOOK_FOR_USER = "book-for-user"
 
 
 def select_service_operations(service: str, app: FastAPI) -> dict[str, Any]:
@@ -60,7 +61,6 @@ def select_service_operations(service: str, app: FastAPI) -> dict[str, Any]:
 
 
 def verify_operation(service: Service, path: str, operation: dict[str, Any], spec: dict[str, Any]) -> None:
-    is_s2s = path.startswith("/s2s/")
     options = operation.get("x-accepts", [])
     if options == [] and "x-accepts" in operation:
         raise ValueError(f"Empty x-accepts: {path}")
@@ -72,17 +72,17 @@ def verify_operation(service: Service, path: str, operation: dict[str, Any], spe
         raise ValueError(f"Invalid x-accepts: {path}")
     grants = set()
     for item in options:
-        if not is_s2s and item in ("UserJWT", "NoToken", "TvJWT"):
+        if item in ("UserJWT", "NoToken", "TvJWT"):
             continue
         match = re.fullmatch(r"ServiceJWT\(([^,]+), act_sub=(all|uid)\)", item)
         if not match:
             raise ValueError(f"Unknown authentication alternative: {item}")
         scope = ServiceScope(match[1])
-        if not scope.startswith(service + "/") or is_s2s != scope.endswith("/s2s"):
+        if not scope.startswith(service + "/"):
             raise ValueError(f"Service policy mismatch: {path}")
         if scope == ServiceScope.SCHEDULE_IMPORT:
             continue  # The standalone parser does not use a domain client.
-        if not is_s2s and match[2] != "uid":
+        if not scope.endswith("/s2s") and match[2] != "uid":
             raise ValueError(f"Missing actor: {path}")
         grants.add(scope)
     if not grants:
@@ -91,8 +91,8 @@ def verify_operation(service: Service, path: str, operation: dict[str, Any], spe
     security = operation.get("security", spec.get("security", []))
     if not security or not any(requirement == {"Bearer": []} for requirement in security):
         raise ValueError(f"Service operation requires Bearer security: {path}")
-    if is_s2s and {} in security:
-        raise ValueError(f"S2S cannot allow anonymous security: {path}")
+    if ({} in security) != ("NoToken" in options):
+        raise ValueError(f"Anonymous security must match NoToken: {path}")
     if any(requirement not in ({}, {"Bearer": []}) for requirement in security):
         raise ValueError(f"Unexpected service security alternative: {path}")
     bearer = spec.get("components", {}).get("securitySchemes", {}).get("Bearer", {})
@@ -102,9 +102,9 @@ def verify_operation(service: Service, path: str, operation: dict[str, Any], spe
     headers = {parameter["name"].lower(): parameter for parameter in parameters if parameter["in"] == "header"}
     actor = headers.get(ACCOUNTS_ID_HEADER.lower())
     telegram = headers.get(TELEGRAM_ID_HEADER.lower())
-    if is_s2s:
+    if kinds == {ServiceProfile.S2S}:
         if actor is not None or telegram is not None:
-            raise ValueError(f"S2S uses typed actor/target parameters, not identity headers: {path}")
+            raise ValueError(f"Actorless service operations do not accept identity headers: {path}")
     else:
         if actor is None or actor.get("required", False):
             raise ValueError(f"On-behalf operation requires an optional Accounts identity header: {path}")

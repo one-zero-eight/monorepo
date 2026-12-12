@@ -30,15 +30,8 @@ def protected_routes(app: FastAPI) -> Iterator[tuple[RouteContext, Alternatives]
         if not isinstance(route.original_route, APIRoute) or not route.path:
             continue
         policy = route_auth(route)
-        s2s = route.path.startswith("/s2s/")
-        if policy is None:
-            if s2s:
-                raise ValueError(f"Missing S2S policy: {route.path}")
-            continue
-        for option in policy.options:
-            if s2s != (isinstance(option, ServiceJWT) and option.scope.endswith("/s2s")):
-                raise ValueError(f"S2S policy and route namespace disagree: {route.path}")
-        yield route, policy
+        if policy is not None:
+            yield route, policy
 
 
 def validate_routes(app: FastAPI, service: str) -> None:
@@ -56,7 +49,7 @@ def apply_service_openapi(
             continue
         services = [o for o in policy.options if isinstance(o, ServiceJWT)]
         headers = []
-        if any(o.scope.endswith(("/ai-tools", "/bot")) for o in services):
+        if any(o.act_sub == "uid" and not o.scope.endswith("/s2s") for o in services):
             headers.append((ACCOUNTS_ID_HEADER, {"type": "string", "pattern": f"^{ACCOUNTS_ID_PATTERN}$"}))
         if any(o.scope.endswith("/bot") for o in services):
             headers.append((TELEGRAM_ID_HEADER, {"type": "integer", "minimum": 1, "maximum": 2**63 - 1}))

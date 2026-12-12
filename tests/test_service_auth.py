@@ -125,13 +125,11 @@ def test_nested_openapi(app, production):
 @pytest.mark.parametrize(
     "path,options",
     [
-        ("/ordinary", [S2S]),
-        ("/s2s/private", [User]),
-        ("/s2s/private", [S2S, NoToken()]),
+        ("/s2s/private", [ServiceJWT("printers/bot", act_sub="uid")]),
         ("/ordinary", [ServiceJWT("printers/bot", act_sub="uid")]),
     ],
 )
-def test_startup_rejects_misplaced_grants(path, options):
+def test_startup_rejects_foreign_grants(path, options):
     app = FastAPI()
 
     @app.get(path, dependencies=[Depends(Accept(*options))])
@@ -187,3 +185,19 @@ def test_ai_uses_membership_without_inheriting_admin_rights(app, make_internal_t
         )
         response = client.get("/roles", headers={"Authorization": f"Bearer {token}"})
         assert response.json() == (["student", "innohassle_admin"] if scope == Bot.scope else ["student"])
+
+
+def test_shared_route_accepts_users_bots_and_services_without_a_prefix(app, make_internal_token, make_service_token):
+    @app.get("/export")
+    def export(auth: Annotated[Auth, Depends(Accept(User, Bot, S2S))]):
+        return "all" if S2S.matches(auth.claims) else auth.user.uid
+
+    validate_routes(app, "music-room")
+    client = TestClient(app)
+    for token, expected in [
+        (make_internal_token("music-room", uid=UID), UID),
+        (make_service_token(Bot.scope, actor=UID), UID),
+        (make_service_token(S2S.scope), "all"),
+    ]:
+        assert client.get("/export", headers={"Authorization": "Bearer " + token}).json() == expected
+    assert client.get("/export").status_code == 401

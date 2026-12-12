@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 
+from src.auth.claims import ServiceClaims, UserClaims
 from src.auth.scopes import ACCOUNTS_ID_HEADER, TELEGRAM_ID_HEADER
 from src.common_config import ServiceToServiceSettings
 from src.inh_accounts_sdk import OFFICIAL_ACCOUNTS_HOSTS, InNoHassleAccounts
@@ -29,10 +30,20 @@ class ServiceToServiceAuth(httpx.Auth):
             if not token:
                 raise ValueError("Accounts API key is required for gateway calls")
         else:
-            request.headers.pop(ACCOUNTS_ID_HEADER, None)
-            request.headers.pop(TELEGRAM_ID_HEADER, None)
             local = self.target.local_token
             token = local.get_secret_value() if local else await self.accounts.dev_internal_token(self.audience)
+            uid = request.headers.pop(ACCOUNTS_ID_HEADER, None)
+            telegram = request.headers.pop(TELEGRAM_ID_HEADER, None)
+            if uid is not None or telegram is not None:
+                # Direct calls bypass the gateway. Never silently substitute the local key owner.
+                claims = await self.accounts.verify(token, audience=self.audience)
+                user = claims.actor if isinstance(claims, ServiceClaims) else claims
+                if (
+                    not isinstance(user, UserClaims)
+                    or (uid is not None and uid != user.uid)
+                    or (telegram is not None and (user.telegram_id is None or telegram != str(user.telegram_id)))
+                ):
+                    raise ValueError("Local token does not match the requested actor")
         request.headers["Authorization"] = f"Bearer {token}"
         yield request
 

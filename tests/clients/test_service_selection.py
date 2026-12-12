@@ -52,7 +52,7 @@ def contract():
         return body
 
     @app.get("/s2s/feed/{user_id}", operation_id="feed")
-    def feed(user_id: str, actor_user_id: str, auth: Annotated[Auth, Depends(Accept(S2S))]) -> str:
+    def feed(user_id: str, target_id: str, auth: Annotated[Auth, Depends(Accept(S2S))]) -> str:
         return user_id
 
     @app.post("/upload", operation_id="upload")
@@ -74,7 +74,7 @@ def test_selects_methods_and_their_models(contract):
     }
     assert "Private" not in contract["components"]["schemas"]
     parameters = contract["paths"]["/s2s/feed/{user_id}"]["get"]["parameters"]
-    assert {(p["in"], p["name"]) for p in parameters} == {("path", "user_id"), ("query", "actor_user_id")}
+    assert {(p["in"], p["name"]) for p in parameters} == {("path", "user_id"), ("query", "target_id")}
     profile = contract["paths"]["/profile"]["get"]
     actor = next(p for p in profile["parameters"] if p["name"] == ACCOUNTS_ID_HEADER)
     assert not actor["required"] and actor["schema"]["pattern"] == f"^{ACCOUNTS_ID_PATTERN}$"
@@ -100,14 +100,12 @@ def test_generation_rejects_malformed_or_wrong_grants(contract, profiles):
         client_schema("music_room", contract)
 
 
-@pytest.mark.parametrize("change", ["missing-policy", "user", "bot", "anonymous", "actor-header"])
+@pytest.mark.parametrize("change", ["missing-policy", "bot", "anonymous", "actor-header"])
 def test_s2s_requires_an_explicit_service_policy(contract, change):
     op = contract["paths"]["/s2s/feed/{user_id}"]["get"]
     match change:
         case "missing-policy":
             op.pop("x-accepts")
-        case "user":
-            op["x-accepts"].append("UserJWT")
         case "bot":
             op["x-accepts"] = [str(Bot)]
         case "anonymous":
@@ -216,3 +214,10 @@ def test_default_explicit_service_generate_and_check_use_identical_selection(con
     generated = (tmp_path / "src/clients/music_room/client.py").read_text(encoding="utf-8")
     assert "private_write" not in generated
     assert "read_profile" in generated
+
+
+def test_generation_accepts_mixed_operations_independent_of_path(contract):
+    contract["paths"]["/profile"]["get"]["x-accepts"].extend(["UserJWT", str(S2S)])
+    contract["paths"]["/feed/{user_id}"] = contract["paths"].pop("/s2s/feed/{user_id}")
+    schema = client_schema("music_room", contract)
+    assert "/profile" in schema.paths and "/feed/{user_id}" in schema.paths
