@@ -1,0 +1,35 @@
+from collections.abc import AsyncGenerator
+
+import httpx
+
+from src.auth.scopes import ACCOUNTS_ID_HEADER, TELEGRAM_ID_HEADER
+from src.common_config import ServiceToServiceSettings
+from src.inh_accounts_sdk import InNoHassleAccounts
+
+
+class ServiceToServiceAuth(httpx.Auth):
+    """Authenticate calls to one service via the gateway or directly in development."""
+
+    def __init__(self, accounts: InNoHassleAccounts, target: ServiceToServiceSettings, *, audience: str):
+        self.accounts = accounts
+        self.target = target
+        self.audience = audience
+        self.origin = httpx.URL(target.api_url)
+        self.uses_gateway = self.origin.host in {"api.innohassle.ru", "p.inh.tatar", "gateway"}
+        if accounts.environment == "production" and not self.uses_gateway:
+            raise ValueError("Service-to-service requests must use the gateway in production")
+
+    async def async_auth_flow(self, request: httpx.Request) -> AsyncGenerator[httpx.Request, httpx.Response]:
+        if (request.url.scheme, request.url.netloc) != (self.origin.scheme, self.origin.netloc):
+            raise ValueError("Service credentials cannot be sent to a different origin")
+        if self.uses_gateway:
+            token = self.accounts.api_key_value()
+            if not token:
+                raise ValueError("Accounts API key is required for gateway calls")
+        else:
+            request.headers.pop(ACCOUNTS_ID_HEADER, None)
+            request.headers.pop(TELEGRAM_ID_HEADER, None)
+            local = self.target.local_token
+            token = local.get_secret_value() if local else await self.accounts.dev_internal_token(self.audience)
+        request.headers["Authorization"] = f"Bearer {token}"
+        yield request

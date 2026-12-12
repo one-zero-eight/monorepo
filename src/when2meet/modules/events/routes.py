@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from src.accounts_runtime import get_accounts
 from src.auth import Auth, UserClaims
-from src.auth.neighbors import NeighborAuth
+from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.room_booking import (
     ApiError,
     CreateBookingRequest,
@@ -168,7 +168,7 @@ def room_booking_client() -> RoomBookingClient:
         )
     if room_booking_transport.api is None:
         http = room_booking_transport.client
-        http.auth = NeighborAuth(get_accounts("when2meet"), room_booking_settings, "room-booking")
+        http.auth = ServiceToServiceAuth(get_accounts("when2meet"), room_booking_settings, audience="room-booking")
         room_booking_transport.api = RoomBookingClient(http, room_booking_settings.api_url)
     return room_booking_transport.api
 

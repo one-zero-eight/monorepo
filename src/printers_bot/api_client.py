@@ -5,7 +5,7 @@ import io
 import httpx
 
 from src.accounts_runtime import get_accounts
-from src.auth.neighbors import NeighborAuth
+from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.printers import (
     ApiError,
     BodyPrintActualPrint,
@@ -45,8 +45,8 @@ class PrintersApi:
         if self._client is None:
             if self._http is None:
                 self._http = httpx.AsyncClient()
-            neighbor = settings.printers.model_copy(update={"api_url": self._api_url})
-            self._http.auth = NeighborAuth(get_accounts("printers-bot"), neighbor, "printers")
+            printers_settings = settings.printers.model_copy(update={"api_url": self._api_url})
+            self._http.auth = ServiceToServiceAuth(get_accounts("printers-bot"), printers_settings, audience="printers")
             self._client = PrintersClient(self._http, self._api_url, timeout=TIMEOUT)
         return self._client
 

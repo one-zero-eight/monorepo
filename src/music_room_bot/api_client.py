@@ -6,7 +6,7 @@ from typing import Any
 import httpx
 
 from src.accounts_runtime import get_accounts
-from src.auth.neighbors import NeighborAuth
+from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.music_room import (
     ApiError,
     CreateBooking,
@@ -48,8 +48,10 @@ class MusicRoomApi:
         if self._client is None:
             if self._http is None:
                 self._http = httpx.AsyncClient()
-            neighbor = settings.music_room.model_copy(update={"api_url": self._api_url})
-            self._http.auth = NeighborAuth(get_accounts("music-room-bot"), neighbor, "music-room")
+            music_room_settings = settings.music_room.model_copy(update={"api_url": self._api_url})
+            self._http.auth = ServiceToServiceAuth(
+                get_accounts("music-room-bot"), music_room_settings, audience="music-room"
+            )
             self._client = MusicRoomClient(self._http, self._api_url, timeout=TIMEOUT)
         return self._client
 

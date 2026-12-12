@@ -1,9 +1,9 @@
 from pydantic import Field
 
-from src.common_config import MongoDatabaseSettings, NeighborSettings, ServiceSettingsBase
+from src.common_config import MongoDatabaseSettings, ServiceSettingsBase, ServiceToServiceSettings
 
 
-class RoomBookingIntegrationSettings(NeighborSettings):
+class RoomBookingIntegrationSettings(ServiceToServiceSettings):
     pass
 
 

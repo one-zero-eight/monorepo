@@ -1,12 +1,12 @@
 from pydantic import Field, SecretStr
 
-from src.common_config import MongoDatabaseSettings, NeighborSettings, ServiceSettingsBase
+from src.common_config import MongoDatabaseSettings, ServiceSettingsBase, ServiceToServiceSettings
 
 
 class PrintersBotSettings(ServiceSettingsBase):
     bot_token: SecretStr
     "Token from BotFather"
-    printers: NeighborSettings = Field(default_factory=NeighborSettings)
+    printers: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)
     mongo: MongoDatabaseSettings = Field(default_factory=MongoDatabaseSettings)
     "MongoDB connection for FSM storage"
     fsm_database_name: str = "db"

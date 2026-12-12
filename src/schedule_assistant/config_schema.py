@@ -1,9 +1,9 @@
 from pydantic import Field, SecretStr
 
-from src.common_config import NeighborSettings, ServiceSettingsBase, default_postgres_url
+from src.common_config import ServiceSettingsBase, ServiceToServiceSettings, default_postgres_url
 
 
-class RoomBookingSettings(NeighborSettings):
+class RoomBookingSettings(ServiceToServiceSettings):
     pass
 
 

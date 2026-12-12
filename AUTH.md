@@ -78,9 +78,9 @@ events_service:
     api_url: http://127.0.0.1:8014
 ```
 
-Production Accounts/neighbor URLs default to the internal Angie listener, e.g.
+In production, calls to Accounts and other services use the internal Angie listener by default, e.g.
 `http://gateway:8080/accounts/v0` and `http://gateway:8080/clubs/v0`. Official public/mirror gateway URLs are also
-supported. The SDK sends API keys to the gateway, never directly to a neighboring service.
+supported. Services send their API keys to the gateway, not directly to the target service.
 
 ### SDK
 
@@ -120,8 +120,25 @@ UserOrBotDep = Annotated[Auth, Depends(Accept(User, Bot))]
 Use `auth.user` for the signed user. Never read actor headers in services. Add `NoToken()` only
 for public operations. A malformed credential is not an anonymous request. The OpenAPI extension
 `x-accepts` lists the actual alternatives including nested dependencies. Use
-`uv run -m scripts.generate_clients` after changing service access. Attach `NeighborAuth` to
-the HTTP client; generated clients don't manage credentials.
+`uv run -m scripts.generate_clients` after changing service access.
+
+### Service-to-service authentication
+
+Attach [ServiceToServiceAuth](src/auth/service_to_service.py) to the HTTP client once at startup.
+For example, Events calls Clubs using its own Accounts credentials:
+
+```python
+import httpx
+
+from src.accounts_runtime import get_accounts
+from src.auth.service_to_service import ServiceToServiceAuth
+from src.events.config import settings
+
+http = httpx.AsyncClient(
+    base_url=settings.clubs.api_url,
+    auth=ServiceToServiceAuth(get_accounts("events"), settings.clubs, audience="clubs"),
+)
+```
 
 ## Local development
 
@@ -132,11 +149,14 @@ For Swagger, call `POST /dev/internal-token?aud=<service>` in official Accounts 
 your developer key for a service credential. Paste the returned JWT into the local service's Authorize dialog.
 The endpoint accepts only sessions and developer keys, not normal service/TV keys.
 
-For neighbors, the SDK chooses by URL: official public/mirror or internal gateway addresses receive the process
-API key. Other addresses are local: an explicit neighbor `local_token` wins; otherwise the SDK calls
-`POST /dev/internal-token?aud=<neighbor>`. It privately caches the one-day JWT in `~/.cache/innohassle/`
-(0600, atomic replacement), isolated by Accounts URL, audience and an API-key-derived opaque identifier.
-Direct production S2S access with a developer key is still forbidden unless the route explicitly allows bound access.
+`ServiceToServiceAuth` selects credentials by the target service’s URL:
+
+- For the public gateway, its mirror or the internal gateway, it sends the caller’s `accounts.api_key`.
+- For a local service, it uses that service’s `local_token` if configured. Otherwise the SDK requests
+  `POST /dev/internal-token?aud=<service>` and caches the one-day JWT in `~/.cache/innohassle/`.
+  Cache files are private (0600) and separate for each Accounts URL, audience and API key.
+
+A developer key works only on routes that explicitly allow access to the owner’s data.
 
 Once published and synced, the official public dev JWKS permits offline verification; network access is needed to obtain a
 new one-day token, refresh an unknown rotated kid or make real production API calls. If the official host is
@@ -164,8 +184,8 @@ uv run -m scripts.generate_local_internal_token clubs --scope clubs/s2s --act-su
 User flags include `--uid`, `--email`, `--name`, `--telegram-id`, `--telegram-username`, repeated `--role`.
 Service flags use repeated registered `--scope <aud>/...`, `--sub` and `--act-sub all|<uid>`; for on-behalf testing,
 provide the actor UID/profile. Tokens use `kid=local`, `iss=innohassle-internal-local` and default to one day
-(`--ttl` overrides seconds). Use a user token in Swagger, or put a service token in the caller's neighbor
-`local_token`, e.g. `events_service.clubs.local_token`. The audience must match the receiver. Local-key-only startup
+(`--ttl` overrides seconds). Use a user token in Swagger, or set `local_token` for the target service,
+e.g. `events_service.clubs.local_token`. The audience must match the receiver. Local-key-only startup
 makes no Accounts HTTP request; these credentials cannot authenticate to production.
 
 ### Local Accounts
@@ -182,8 +202,8 @@ The local session cookie is `inh-session`, without Secure, for HTTP localhost.
 
 Point local receivers' `accounts.api_url` at this Accounts instance; they fetch its dev JWKS instead of official
 committed keys. Exercise `GET /internal/token?aud=clubs` directly with the local cookie or a local service key;
-the JWT comes back in `X-Internal-Authorization`. Normal local service keys require a local gateway when calling
-neighbors; they cannot use `/dev/internal-token`. Accounts Swagger uses the local session automatically.
+the JWT comes back in `X-Internal-Authorization`. Local service keys require a local gateway for
+service-to-service calls; they cannot use `/dev/internal-token`. Accounts Swagger uses the local session automatically.
 
 ## Gateway operation (Accounts repository)
 

@@ -28,7 +28,7 @@ class AccountsSettings(ApiSettings):
     api_key: SecretStr | None = None
 
 
-class NeighborSettings(ApiSettings):
+class ServiceToServiceSettings(ApiSettings):
     local_token: SecretStr | None = None
     "Internal JWT for a local service in development"
 

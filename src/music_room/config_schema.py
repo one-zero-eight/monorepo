@@ -1,6 +1,6 @@
 from pydantic import Field, SecretStr
 
-from src.common_config import NeighborSettings, ServiceSettingsBase, default_postgres_url
+from src.common_config import ServiceSettingsBase, ServiceToServiceSettings, default_postgres_url
 
 
 class MusicRoomServiceSettings(ServiceSettingsBase):
@@ -12,4 +12,4 @@ class MusicRoomServiceSettings(ServiceSettingsBase):
         ],
     )
     "PostgreSQL database connection URL"
-    music_room_bot: NeighborSettings = Field(default_factory=NeighborSettings)
+    music_room_bot: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)

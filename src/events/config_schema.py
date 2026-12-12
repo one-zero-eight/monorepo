@@ -1,9 +1,9 @@
 from pydantic import Field
 
-from src.common_config import MinioSettings, MongoDatabaseSettings, NeighborSettings, ServiceSettingsBase
+from src.common_config import MinioSettings, MongoDatabaseSettings, ServiceSettingsBase, ServiceToServiceSettings
 
 
-class ClubsIntegrationSettings(NeighborSettings):
+class ClubsIntegrationSettings(ServiceToServiceSettings):
     pass
 
 

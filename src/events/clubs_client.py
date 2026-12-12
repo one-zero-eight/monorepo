@@ -5,7 +5,7 @@ import asyncio
 import httpx
 
 from src.accounts_runtime import get_accounts
-from src.auth.neighbors import NeighborAuth
+from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.clubs import ApiError
 from src.clients.clubs import ClubsClient as GeneratedClubsClient
 from src.common_pydantic import BaseSchema
@@ -29,8 +29,8 @@ class ClubsClient:
         if self._client is None:
             if self._http is None:
                 self._http = httpx.AsyncClient()
-            neighbor = settings.clubs.model_copy(update={"api_url": self._api_url})
-            self._http.auth = NeighborAuth(get_accounts("events"), neighbor, "clubs")
+            clubs_settings = settings.clubs.model_copy(update={"api_url": self._api_url})
+            self._http.auth = ServiceToServiceAuth(get_accounts("events"), clubs_settings, audience="clubs")
             self._client = GeneratedClubsClient(self._http, self._api_url)
         return self._client
 

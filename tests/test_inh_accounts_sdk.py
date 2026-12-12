@@ -13,8 +13,8 @@ from joserfc.jwk import OKPKey
 from pydantic import SecretStr
 
 from src.auth import ServiceClaims, UserClaims
-from src.auth.neighbors import NeighborAuth
-from src.common_config import NeighborSettings
+from src.auth.service_to_service import ServiceToServiceAuth
+from src.common_config import ServiceToServiceSettings
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
 
@@ -149,7 +149,7 @@ async def test_local_signing_key_is_development_only(make_internal_token):
 
 
 @pytest.mark.asyncio
-async def test_gateway_uses_api_key_while_local_neighbor_uses_explicit_token(accounts):
+async def test_service_to_service_auth_uses_api_key_for_gateway_and_explicit_token_locally(accounts):
     accounts.api_key = "inh_svc_dev_example"
     for url, expected in [
         ("https://api.innohassle.ru/clubs/v0", "inh_svc_dev_example"),
@@ -157,7 +157,9 @@ async def test_gateway_uses_api_key_while_local_neighbor_uses_explicit_token(acc
         ("http://gateway:8080/clubs/v0", "inh_svc_dev_example"),
         ("http://127.0.0.1:8014", "local"),
     ]:
-        auth = NeighborAuth(accounts, NeighborSettings(api_url=url, local_token=SecretStr("local")), "clubs")
+        auth = ServiceToServiceAuth(
+            accounts, ServiceToServiceSettings(api_url=url, local_token=SecretStr("local")), audience="clubs"
+        )
         async with httpx.AsyncClient(
             auth=auth, transport=httpx.MockTransport(lambda req: httpx.Response(200))
         ) as client:
@@ -167,7 +169,7 @@ async def test_gateway_uses_api_key_while_local_neighbor_uses_explicit_token(acc
 
 
 @pytest.mark.asyncio
-async def test_local_neighbor_dev_token_is_cached_on_disk(accounts, make_internal_token, monkeypatch, tmp_path):
+async def test_local_service_dev_token_is_cached_on_disk(accounts, make_internal_token, monkeypatch, tmp_path):
     from pathlib import Path
 
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
@@ -249,10 +251,10 @@ async def test_internal_user_subject_cannot_disagree_with_uid(accounts, internal
 
 
 @pytest.mark.asyncio
-async def test_production_cannot_send_api_keys_directly_to_a_neighbor():
+async def test_production_cannot_send_api_keys_directly_to_a_service():
     sdk = InNoHassleAccounts(service_name="clubs", environment="production", api_key="fixture-key")
     with pytest.raises(ValueError, match="gateway"):
-        NeighborAuth(sdk, NeighborSettings(api_url="http://events-api:8000"), "events")
+        ServiceToServiceAuth(sdk, ServiceToServiceSettings(api_url="http://events-api:8000"), audience="events")
 
 
 @pytest.mark.asyncio
@@ -293,8 +295,10 @@ async def test_production_rotation_to_local_named_kid_still_refreshes(internal_s
 
 
 @pytest.mark.asyncio
-async def test_neighbor_refuses_different_origin(accounts):
-    auth = NeighborAuth(accounts, NeighborSettings(api_url="https://api.innohassle.ru/clubs/v0"), "clubs")
+async def test_service_to_service_auth_refuses_different_origin(accounts):
+    auth = ServiceToServiceAuth(
+        accounts, ServiceToServiceSettings(api_url="https://api.innohassle.ru/clubs/v0"), audience="clubs"
+    )
     async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(lambda req: httpx.Response(200))) as client:
         with pytest.raises(ValueError, match="different origin"):
             await client.get("https://other.test/clubs/v0")

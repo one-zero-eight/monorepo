@@ -2,11 +2,11 @@ from pathlib import Path
 
 from pydantic import Field, SecretStr
 
-from src.common_config import NeighborSettings, ServiceSettingsBase, default_postgres_url
+from src.common_config import ServiceSettingsBase, ServiceToServiceSettings, default_postgres_url
 from src.common_pydantic import BaseSchema
 
 
-class MusicRoomSettings(NeighborSettings):
+class MusicRoomSettings(ServiceToServiceSettings):
     pass
 
 
@@ -17,15 +17,15 @@ class SportSettings(BaseSchema):
     "URL of the Sport v3 API"
 
 
-class EventsSettings(NeighborSettings):
+class EventsSettings(ServiceToServiceSettings):
     pass
 
 
-class RoomBookingIntegrationSettings(NeighborSettings):
+class RoomBookingIntegrationSettings(ServiceToServiceSettings):
     pass
 
 
-class ScheduleAssistantIntegrationSettings(NeighborSettings):
+class ScheduleAssistantIntegrationSettings(ServiceToServiceSettings):
     pass
 
 

@@ -15,14 +15,14 @@ import icalendar
 from fastapi import HTTPException
 
 from src.accounts_runtime import get_accounts
-from src.auth.neighbors import NeighborAuth
+from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.events import EventsClient
 from src.clients.music_room import MusicRoomClient
 from src.clients.music_room.exceptions import ApiError as MusicRoomApiError
 from src.clients.room_booking import RoomBookingClient
 from src.clients.room_booking.models import Booking
 from src.clients.sport_v3.models import TrainingInfoPersonalSchema
-from src.common_config import NeighborSettings
+from src.common_config import ServiceToServiceSettings
 from src.logging_ import logger
 from src.schedule.config import settings
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
@@ -53,16 +53,16 @@ class InternalIntegrationClients:
         if settings.music_room is not None:
             self.music_room()
 
-    def _session(self, aud: str, integration: NeighborSettings) -> httpx.AsyncClient:
+    def _session(self, aud: str, integration: ServiceToServiceSettings) -> httpx.AsyncClient:
         if aud not in self._sessions:
             self._sessions[aud] = httpx.AsyncClient(transport=self._transport)
         http = self._sessions[aud]
-        http.auth = NeighborAuth(get_accounts("schedule"), integration, aud)
+        http.auth = ServiceToServiceAuth(get_accounts("schedule"), integration, audience=aud)
         return http
 
-    def _configured(self, aud: str, integration: NeighborSettings) -> bool:
+    def _configured(self, aud: str, integration: ServiceToServiceSettings) -> bool:
         http = self._sessions.get(aud)
-        return http is not None and isinstance(http.auth, NeighborAuth) and http.auth.neighbor is integration
+        return http is not None and isinstance(http.auth, ServiceToServiceAuth) and http.auth.target is integration
 
     def events(self) -> EventsClient:
         integration = settings.events

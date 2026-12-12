@@ -20,7 +20,13 @@ from urllib3.exceptions import HTTPError
 
 from src.board_games.config_schema import BoardGamesMinioSettings, BoardGamesSettings
 from src.clubs.config_schema import ClubsSettings
-from src.common_config import AccountsSettings, Environment, MinioSettings, MongoDatabaseSettings, NeighborSettings
+from src.common_config import (
+    AccountsSettings,
+    Environment,
+    MinioSettings,
+    MongoDatabaseSettings,
+    ServiceToServiceSettings,
+)
 from src.config_root_schema import MetricsSettings, Settings
 from src.events.config_schema import ClubsIntegrationSettings, EventsSettings
 from src.forms.config_schema import FormsSettings, LinksSettings
@@ -201,11 +207,11 @@ def load_root_settings() -> Settings:
             db_url=SecretStr(
                 f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/{music_room_test_database_name()}"
             ),
-            music_room_bot=NeighborSettings(api_url="https://music-room-bot.test"),
+            music_room_bot=ServiceToServiceSettings(api_url="https://music-room-bot.test"),
         ),
         music_room_bot_service=MusicRoomBotSettings(
             bot_token=SecretStr(MUSIC_ROOM_BOT_TOKEN),
-            music_room=NeighborSettings(api_url="https://music-room.test"),
+            music_room=ServiceToServiceSettings(api_url="https://music-room.test"),
             mongo=MongoDatabaseSettings(uri=SecretStr(mongo_uri.replace("<service_name>", "music-room-bot"))),
             fsm_database_name=f"worker-{get_worker_id()}-music-room-bot",
         ),
@@ -217,7 +223,7 @@ def load_root_settings() -> Settings:
         ),
         printers_bot_service=PrintersBotSettings(
             bot_token=SecretStr(PRINTERS_BOT_TOKEN),
-            printers=NeighborSettings(api_url="https://printers.test"),
+            printers=ServiceToServiceSettings(api_url="https://printers.test"),
             mongo=MongoDatabaseSettings(uri=SecretStr(mongo_uri.replace("<service_name>", "printers-bot"))),
             fsm_database_name=f"worker-{get_worker_id()}-printers-bot",
         ),
@@ -259,9 +265,9 @@ def load_root_settings() -> Settings:
         ("when2meet_service", "room_booking", "room-booking"),
     ]:
         service = getattr(root, service_name)
-        neighbor = getattr(service, field)
-        if neighbor is not None:
-            neighbor.local_token = local_s2s_token(audience)
+        target_settings = getattr(service, field)
+        if target_settings is not None:
+            target_settings.local_token = local_s2s_token(audience)
     assert root.music_room_service is not None
     root.music_room_service.music_room_bot.local_token = local_s2s_token("music-room-bot")
     return root

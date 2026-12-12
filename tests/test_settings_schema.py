@@ -110,7 +110,7 @@ def test_settings_save_schema(tmp_path):
     assert "properties" in saved
 
 
-def test_production_accounts_and_default_neighbors_use_internal_gateway():
+def test_production_defaults_to_internal_gateway_for_all_services():
     root = Settings.model_validate(
         {
             "environment": "production",
@@ -139,7 +139,7 @@ def test_production_accounts_and_default_neighbors_use_internal_gateway():
     assert root.printers_bot_service.printers.api_url == "http://gateway:8080/printers/v0"
 
 
-def test_development_keeps_explicit_neighbors():
+def test_development_keeps_explicit_service_urls():
     root = Settings.model_validate(
         {
             "environment": "development",

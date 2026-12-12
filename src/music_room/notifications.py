@@ -14,7 +14,7 @@ import httpx
 from sqlalchemy import func, select
 
 from src.accounts_runtime import get_accounts
-from src.auth.neighbors import NeighborAuth
+from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.music_room_bot import BookingInfo, ClientError, MusicRoomBotClient
 from src.common_datetime import MOSCOW_TZ, moscow_now
 from src.logging_ import logger
@@ -80,9 +80,11 @@ async def check_bookings(client: MusicRoomBotClient, storage: SQLAlchemyStorage)
 
 async def run_booking_notifications(storage: SQLAlchemyStorage) -> None:
     """Send booking reminders while this process owns the advisory lock, otherwise wait for the owner to stop."""
-    neighbor = settings.music_room_bot
-    async with httpx.AsyncClient(auth=NeighborAuth(get_accounts("music-room"), neighbor, "music-room-bot")) as http:
-        client = MusicRoomBotClient(http, neighbor.api_url, timeout=5)
+    bot_settings = settings.music_room_bot
+    async with httpx.AsyncClient(
+        auth=ServiceToServiceAuth(get_accounts("music-room"), bot_settings, audience="music-room-bot")
+    ) as http:
+        client = MusicRoomBotClient(http, bot_settings.api_url, timeout=5)
         while True:
             try:
                 async with storage.engine.connect() as connection:

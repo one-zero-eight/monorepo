@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.accounts_runtime import get_accounts
-from src.auth.neighbors import NeighborAuth
+from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.schedule_assistant import ScheduleAssistantClient as GeneratedScheduleAssistantClient
 from src.clients.schedule_assistant.exceptions import ApiError, ClientError
 from src.clients.schedule_assistant.models import BatchAliasesIcsRequest
@@ -43,7 +43,7 @@ class ScheduleAssistantClient:
             self._http = httpx.AsyncClient()
         if self._api is None or self._integration is not integration:
             self._integration = integration
-            self._http.auth = NeighborAuth(get_accounts("schedule"), integration, "schedule-assistant")
+            self._http.auth = ServiceToServiceAuth(get_accounts("schedule"), integration, audience="schedule-assistant")
             self._api = GeneratedScheduleAssistantClient(self._http, integration.api_url, timeout=TIMEOUT)
         return self._api
 

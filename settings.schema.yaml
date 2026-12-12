@@ -522,7 +522,7 @@ $defs:
         type: string
         writeOnly: true
       music_room:
-        $ref: '#/$defs/NeighborSettings'
+        $ref: '#/$defs/ServiceToServiceSettings'
       webserver_port:
         default: 8027
         description: Port of the notification webserver called by the Music Room API
@@ -618,7 +618,7 @@ $defs:
         type: string
         writeOnly: true
       music_room_bot:
-        $ref: '#/$defs/NeighborSettings'
+        $ref: '#/$defs/ServiceToServiceSettings'
     title: MusicRoomServiceSettings
     type: object
   MusicRoomSettings:
@@ -639,25 +639,6 @@ $defs:
         description: Internal JWT for a local service in development
         title: Local Token
     title: MusicRoomSettings
-    type: object
-  NeighborSettings:
-    additionalProperties: false
-    properties:
-      api_url:
-        description: Defaults to the gateway URL for this service in the root environment
-        minLength: 1
-        title: Api Url
-        type: string
-      local_token:
-        anyOf:
-        - format: password
-          type: string
-          writeOnly: true
-        - type: 'null'
-        default: null
-        description: Internal JWT for a local service in development
-        title: Local Token
-    title: NeighborSettings
     type: object
   OmnideskSettings:
     additionalProperties: false
@@ -731,7 +712,7 @@ $defs:
         type: string
         writeOnly: true
       printers:
-        $ref: '#/$defs/NeighborSettings'
+        $ref: '#/$defs/ServiceToServiceSettings'
       mongo:
         $ref: '#/$defs/MongoDatabaseSettings'
         description: MongoDB connection for FSM storage
@@ -1025,6 +1006,25 @@ $defs:
         default: null
         description: Schedule Assistant integration settings
     title: ScheduleSettings
+    type: object
+  ServiceToServiceSettings:
+    additionalProperties: false
+    properties:
+      api_url:
+        description: Defaults to the gateway URL for this service in the root environment
+        minLength: 1
+        title: Api Url
+        type: string
+      local_token:
+        anyOf:
+        - format: password
+          type: string
+          writeOnly: true
+        - type: 'null'
+        default: null
+        description: Internal JWT for a local service in development
+        title: Local Token
+    title: ServiceToServiceSettings
     type: object
   SportSettings:
     additionalProperties: false
