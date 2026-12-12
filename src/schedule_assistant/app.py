@@ -1,6 +1,6 @@
 __all__ = ["app"]
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 
 from fastapi import FastAPI
@@ -24,7 +24,6 @@ from src.schedule_assistant.config import root_settings, settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-
     from src.schedule_assistant.modules.bookings.client import HTTP_TIMEOUT_SECONDS, BookingClient
     from src.schedule_assistant.modules.bookings.jobs import resume_jobs, stop_background_jobs
     from src.schedule_assistant.storage import clear_engine_cache, get_engine, get_session_factory
@@ -37,20 +36,17 @@ async def lifespan(app: FastAPI):
             "room-booking",
             partial(RoomBookingClient, timeout=HTTP_TIMEOUT_SECONDS),
         ) as client,
+        AsyncExitStack() as stack,
     ):
         engine = get_engine()
-        try:
-            app.state.engine = engine
-            app.state.sessionmaker = get_session_factory()
-            app.state.booking_client = BookingClient(client)
-            resume_jobs(app.state.booking_client)
-            yield
-        finally:
-            try:
-                await stop_background_jobs()
-            finally:
-                engine.dispose()
-                clear_engine_cache()
+        stack.callback(clear_engine_cache)
+        stack.callback(engine.dispose)
+        app.state.engine = engine
+        app.state.sessionmaker = get_session_factory()
+        app.state.booking_client = BookingClient(client)
+        stack.push_async_callback(stop_background_jobs)
+        resume_jobs(app.state.booking_client)
+        yield
 
 
 app = FastAPI(

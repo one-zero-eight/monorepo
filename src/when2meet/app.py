@@ -26,15 +26,16 @@ async def lifespan(app: FastAPI):
     from src.when2meet.mongo import document_models
     from src.when2meet.room_booking import RoomBookings
 
-    async with accounts_lifespan(app, "when2meet", settings.accounts, root_settings) as accounts:
+    integration = settings.room_booking_integration
+    async with (
+        accounts_lifespan(app, "when2meet", settings.accounts, root_settings) as accounts,
+        service_client(accounts, integration, "room-booking", RoomBookingClient) as client,
+    ):
         beanie_store = await setup_beanie(settings.mongo.uri, settings.service_name, document_models)
-        app.state.beanie_store = beanie_store
-
         try:
-            integration = settings.room_booking_integration
-            async with service_client(accounts, integration, "room-booking", RoomBookingClient) as client:
-                app.state.room_bookings = RoomBookings(client, enabled=integration.enabled)
-                yield
+            app.state.beanie_store = beanie_store
+            app.state.room_bookings = RoomBookings(client, enabled=integration.enabled)
+            yield
         finally:
             await beanie_store.close()
 

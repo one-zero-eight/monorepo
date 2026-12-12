@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
-from src.clients.clubs import ClientError
+from src.clients.clubs import ClientError, ClubsClient
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
@@ -24,24 +24,21 @@ from .config import root_settings, settings
 async def lifespan(app: FastAPI):
     from src.accounts_runtime import accounts_lifespan
     from src.auth.service_to_service import service_client
-    from src.clients.clubs import ClubsClient
     from src.common_minio import setup_minio
     from src.events.images_repo import images_repo
     from src.events.mongo import document_models
 
-    async with accounts_lifespan(app, "events", settings.accounts, root_settings) as accounts:
+    async with (
+        accounts_lifespan(app, "events", settings.accounts, root_settings) as accounts,
+        service_client(accounts, settings.clubs_integration, "clubs", ClubsClient) as clubs,
+    ):
         beanie_store = await setup_beanie(settings.mongo.uri, "events", document_models)
-        minio_store = setup_minio(settings.minio)
-
-        app.state.beanie_store = beanie_store
-        app.state.minio_store = minio_store
-
-        images_repo.post_init(minio_store)
-
         try:
-            async with service_client(accounts, settings.clubs_integration, "clubs", ClubsClient) as clubs:
-                app.state.clubs = clubs
-                yield
+            app.state.beanie_store = beanie_store
+            app.state.minio_store = setup_minio(settings.minio)
+            images_repo.post_init(app.state.minio_store)
+            app.state.clubs = clubs
+            yield
         finally:
             await beanie_store.close()
 

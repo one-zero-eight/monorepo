@@ -30,11 +30,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.logging_ import logger
 
-metrics_bearer_scheme = HTTPBearer(auto_error=False)
-
-
 if TYPE_CHECKING:
     from src.config_root_schema import Settings
+
+metrics_bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def configure_metrics(app: FastAPI, namespace: str, api_key: SecretStr) -> None:

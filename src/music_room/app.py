@@ -4,12 +4,15 @@ import asyncio
 import contextlib
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from functools import partial
 
 from fastapi import FastAPI
 from sqlalchemy import select
 from starlette.middleware.cors import CORSMiddleware
 
 from src.accounts_runtime import accounts_lifespan
+from src.auth.service_to_service import service_client
+from src.clients.music_room_bot import MusicRoomBotClient
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
@@ -25,7 +28,12 @@ from src.music_room.storage import SQLAlchemyStorage
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    async with accounts_lifespan(app, "music-room", settings.accounts, root_settings) as accounts:
+    async with (
+        accounts_lifespan(app, "music-room", settings.accounts, root_settings) as accounts,
+        service_client(
+            accounts, settings.music_room_bot_integration, "music-room-bot", partial(MusicRoomBotClient, timeout=5)
+        ) as bot_client,
+    ):
         storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
         notifications: asyncio.Task[None] | None = None
         try:
@@ -33,7 +41,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 await connection.execute(select(1))
             app.state.sql_storage = storage
             notifications = asyncio.create_task(
-                run_booking_notifications(storage, accounts), name="booking-notifications"
+                run_booking_notifications(storage, bot_client), name="booking-notifications"
             )
             yield
         finally:

@@ -1,24 +1,15 @@
-"""
-Booking reminders sent through the Music Room bot.
-
-Exactly one API worker owns the reminders: the owner holds a PostgreSQL session-level advisory lock,
-other workers retry acquiring it, so only one scheduler runs across workers or replicas.
-"""
+"""Send Music Room booking reminders from one worker at a time."""
 
 __all__ = ["run_booking_notifications"]
 
 import asyncio
 import datetime as dtm
-from functools import partial
 
 from sqlalchemy import func, select
 
-from src.auth.service_to_service import service_client
 from src.clients.music_room_bot import BookingInfo, ClientError, MusicRoomBotClient
 from src.common_datetime import MOSCOW_TZ, moscow_now
-from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
-from src.music_room.config import settings
 from src.music_room.modules.bookings.repository import SqlBookingRepository
 from src.music_room.modules.bookings.schemas import ViewBooking
 from src.music_room.modules.users.repository import SqlUserRepository
@@ -78,29 +69,24 @@ async def check_bookings(client: MusicRoomBotClient, storage: SQLAlchemyStorage)
                 await asyncio.sleep(RETRY_DELAY_SECONDS)
 
 
-async def run_booking_notifications(storage: SQLAlchemyStorage, accounts: InNoHassleAccounts) -> None:
+async def run_booking_notifications(storage: SQLAlchemyStorage, client: MusicRoomBotClient) -> None:
     """Send booking reminders while this process owns the advisory lock, otherwise wait for the owner to stop."""
-    async with service_client(
-        accounts, settings.music_room_bot_integration, "music-room-bot", partial(MusicRoomBotClient, timeout=5)
-    ) as client:
-        while True:
-            try:
-                async with storage.engine.connect() as connection:
-                    await connection.execution_options(isolation_level="AUTOCOMMIT")
-                    if await connection.scalar(select(func.pg_try_advisory_lock(NOTIFICATIONS_LOCK_ID))):
-                        logger.info("This worker owns booking notifications")
-                        try:
-                            while True:
-                                await check_bookings(client, storage)
-                                await asyncio.sleep(CHECK_INTERVAL.total_seconds())
-                                # Ensure the lock connection is still alive before the next check
-                                await connection.scalar(select(1))
-                        finally:
-                            await asyncio.shield(
-                                connection.scalar(select(func.pg_advisory_unlock(NOTIFICATIONS_LOCK_ID)))
-                            )
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001 # e.g. a lost database connection, ownership is acquired again
-                logger.error("Booking notifications loop failed", exc_info=True)
-            await asyncio.sleep(CHECK_INTERVAL.total_seconds())
+    while True:
+        try:
+            async with storage.engine.connect() as connection:
+                await connection.execution_options(isolation_level="AUTOCOMMIT")
+                if await connection.scalar(select(func.pg_try_advisory_lock(NOTIFICATIONS_LOCK_ID))):
+                    logger.info("This worker owns booking notifications")
+                    try:
+                        while True:
+                            await check_bookings(client, storage)
+                            await asyncio.sleep(CHECK_INTERVAL.total_seconds())
+                            # Ensure the lock connection is still alive before the next check
+                            await connection.scalar(select(1))
+                    finally:
+                        await asyncio.shield(connection.scalar(select(func.pg_advisory_unlock(NOTIFICATIONS_LOCK_ID))))
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 # e.g. a lost database connection, ownership is acquired again
+            logger.error("Booking notifications loop failed", exc_info=True)
+        await asyncio.sleep(CHECK_INTERVAL.total_seconds())
