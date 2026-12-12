@@ -48,8 +48,8 @@ class Event(BeanieDocumentMixin, Document):
     "Time when the owner manually archived the meeting"
     booked_room: BookedRoom | None = None
     "Booked room reference"
-    room_booking_in_progress: bool = False
-    "Internal guard preventing concurrent room bookings for one meeting"
+    room_booking_lock_until: dtm.datetime | None = None
+    "The deadline also identifies the worker that acquired the booking lock."
 
     class Settings(BeanieSettings):
         name = "events"

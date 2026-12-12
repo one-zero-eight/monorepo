@@ -148,72 +148,39 @@ async def _update_room_booking(
     )
 
 
-async def _acquire_room_booking_lock(event: Event, require_unbooked: bool = True) -> bool:
-    filters: list[object] = [
-        Event.id == event.id,
-        {"$or": [{"room_booking_in_progress": False}, {"room_booking_in_progress": {"$exists": False}}]},
-    ]
-    if require_unbooked:
-        filters.append({"booked_room": None})
-
-    result = await Event.find_one(*filters).update(
-        {"$set": {"room_booking_in_progress": True}},
-        response_type=UpdateResponse.UPDATE_RESULT,
-    )
-    return result is not None and result.modified_count == 1
-
-
-async def _release_room_booking_lock(event: Event) -> None:
-    await Event.find_one(Event.id == event.id).update({"$set": {"room_booking_in_progress": False}})
-
-
-async def _save_booked_room(event: Event, booked_room: BookedRoom) -> Event:
-    updated_event = await Event.find_one(
-        Event.id == event.id,
-        {"booked_room": None},
-        {"room_booking_in_progress": True},
-    ).update(
-        {
-            "$set": {
-                "booked_room": booked_room.model_dump(),
-                "room_booking_in_progress": False,
-            }
-        },
-        response_type=UpdateResponse.NEW_DOCUMENT,
-    )
-    if updated_event is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Room is already booked for this meeting",
-        )
-    return updated_event
-
-
-async def _replace_booked_room(event: Event, booked_room: BookedRoom | None) -> Event:
-    updated_event = await Event.find_one(
-        Event.id == event.id,
-        {"room_booking_in_progress": True},
-    ).update(
-        {
-            "$set": {
-                "booked_room": booked_room.model_dump() if booked_room is not None else None,
-                "room_booking_in_progress": False,
-            }
-        },
-        response_type=UpdateResponse.NEW_DOCUMENT,
-    )
-    if updated_event is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Room booking is already being changed for this meeting",
-        )
-    return updated_event
+# Covers can-book, creation, cancellation and rollback (30 seconds per upstream request).
+ROOM_BOOKING_LOCK_TTL = dtm.timedelta(minutes=5)
 
 
 async def _require_room_booking_lock(event: Event, require_unbooked: bool, detail: str) -> None:
-    if await _acquire_room_booking_lock(event, require_unbooked=require_unbooked):
-        return
-    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+    now = dtm.datetime.now(dtm.UTC)
+    filters: list[object] = [Event.id == event.id, events_repo.booking_unlocked(now)]
+    if require_unbooked:
+        filters.append({"booked_room": None})
+    locked = await Event.find_one(*filters).update(
+        {"$set": {"room_booking_lock_until": now + ROOM_BOOKING_LOCK_TTL}},
+        response_type=UpdateResponse.NEW_DOCUMENT,
+    )
+    if locked is None:
+        raise HTTPException(409, detail)
+    event.room_booking_lock_until = locked.room_booking_lock_until
+
+
+async def _release_room_booking_lock(event: Event) -> None:
+    # A worker returning after its deadline must not unlock a newer reservation.
+    await Event.find_one(Event.id == event.id, Event.room_booking_lock_until == event.room_booking_lock_until).update(
+        {"$unset": {"room_booking_lock_until": ""}}
+    )
+
+
+async def _save_booked_room(event: Event, booked_room: BookedRoom | None, **changes: object) -> Event:
+    saved = await Event.find_one(Event.id == event.id, events_repo.booking_lock_owned(event)).update(
+        {"$set": {**changes, "booked_room": booked_room}, "$unset": {"room_booking_lock_until": ""}},
+        response_type=UpdateResponse.NEW_DOCUMENT,
+    )
+    if saved is None:
+        raise HTTPException(409, "Room booking lock expired")
+    return saved
 
 
 async def _locked_event_with_booked_room(event: Event) -> Event:
@@ -222,6 +189,8 @@ async def _locked_event_with_booked_room(event: Event) -> Event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meeting not found")
     if locked_event.booked_room is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Room is not booked for this meeting")
+    if locked_event.room_booking_lock_until != event.room_booking_lock_until:
+        raise HTTPException(409, "Room booking lock expired")
     return locked_event
 
 
@@ -255,8 +224,12 @@ async def _update_meeting_room_booking(
                 if exc.status_code != status.HTTP_404_NOT_FOUND:
                     raise
                 locked_event.booked_room = None
-        locked_event.room_booking_in_progress = False
-        return await locked_event.save()
+        return await _save_booked_room(
+            event,
+            locked_event.booked_room,
+            archive_after=locked_event.archive_after,
+            **event_update.model_dump(exclude_unset=True),
+        )
     except Exception:
         await _release_room_booking_lock(event)
         raise
@@ -277,11 +250,10 @@ async def _book_meeting_room(
 
     try:
         booked_room = await _book_room(event, room_id, booking_title, rooms_api=rooms_api)
+        return await _save_booked_room(event, booked_room)
     except Exception:
         await _release_room_booking_lock(event)
         raise
-
-    return await _save_booked_room(event, booked_room)
 
 
 async def _change_meeting_room(
@@ -303,7 +275,7 @@ async def _change_meeting_room(
         old_booked_room = cast(BookedRoom, locked_event.booked_room)
         new_booked_room = await _book_room(locked_event, room_id, booking_title, rooms_api=rooms_api)
         await _cancel_room_booking(old_booked_room, rooms_api=rooms_api)
-        return await _replace_booked_room(locked_event, new_booked_room)
+        return await _save_booked_room(event, new_booked_room)
     except Exception:
         if new_booked_room is not None:
             try:
@@ -334,8 +306,7 @@ async def _update_meeting_room_booking_title(event: Event, booking_title: str, *
             if exc.status_code != status.HTTP_404_NOT_FOUND:
                 raise
             locked_event.booked_room = None
-        locked_event.room_booking_in_progress = False
-        return await locked_event.save()
+        return await _save_booked_room(event, locked_event.booked_room)
     except Exception:
         await _release_room_booking_lock(event)
         raise
@@ -352,30 +323,7 @@ async def _cancel_meeting_room(event: Event, *, rooms_api: RoomBookings) -> Even
         locked_event = await _locked_event_with_booked_room(event)
         booked_room = cast(BookedRoom, locked_event.booked_room)
         await _cancel_room_booking(booked_room, rooms_api=rooms_api)
-        return await _replace_booked_room(locked_event, None)
-    except Exception:
-        await _release_room_booking_lock(event)
-        raise
-
-
-async def _cancel_room_before_delete(event: Event, *, rooms_api: RoomBookings) -> None:
-    if event.booked_room is None:
-        return
-
-    await _require_room_booking_lock(
-        event,
-        require_unbooked=False,
-        detail="Room booking is already being changed for this meeting",
-    )
-
-    try:
-        locked_event = await Event.get(event.id)
-        if locked_event is not None and locked_event.booked_room is not None:
-            await _cancel_room_booking(locked_event.booked_room, rooms_api=rooms_api)
-            await Event.find_one(
-                Event.id == event.id,
-                {"room_booking_in_progress": True},
-            ).update({"$set": {"booked_room": None}})
+        return await _save_booked_room(event, None)
     except Exception:
         await _release_room_booking_lock(event)
         raise
@@ -485,8 +433,18 @@ async def delete_meeting(meeting_ref: str, uid: str, rooms_api: RoomBookings) ->
     event = await get_meeting_or_404(meeting_ref)
     _ensure_owner(event, uid, "delete")
 
+    await _require_room_booking_lock(
+        event,
+        require_unbooked=event.booked_room is None,
+        detail="Room booking is already being changed for this meeting",
+    )
     try:
-        await _cancel_room_before_delete(event, rooms_api=rooms_api)
+        if event.booked_room is not None:
+            locked = await _locked_event_with_booked_room(event)
+            await _cancel_room_booking(cast(BookedRoom, locked.booked_room), rooms_api=rooms_api)
+            await Event.find_one(Event.id == event.id, events_repo.booking_lock_owned(event)).update(
+                {"$unset": {"booked_room": ""}}
+            )
         await events_repo.delete_event(event)
     finally:
         await _release_room_booking_lock(event)

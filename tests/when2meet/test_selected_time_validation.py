@@ -67,7 +67,7 @@ def test_past_selected_time_rejects_entire_update_without_changing_booking(
         assert after[field] == before[field]
     stored = portal.call(events_repo.read, PydanticObjectId(created["id"]))
     assert stored is not None
-    assert stored.room_booking_in_progress is False
+    assert stored.room_booking_lock_until is None
 
 
 @pytest.mark.parametrize("start", ["2027-06-15T12:00:01Z", "2027-06-15T15:00:01+03:00"])

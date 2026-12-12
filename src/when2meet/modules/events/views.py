@@ -15,7 +15,7 @@ from .schemas import AvailableRoom, EventSummary, EventView, ParticipantView, Ro
 def event_view(event: Event, participants: list[ParticipantView]) -> EventView:
     is_archived, archived_at = archive_state(event.archive_after, event.manually_archived_at, dtm.datetime.now(dtm.UTC))
     return EventView(
-        **event.model_dump(exclude={"participants", "room_booking_in_progress", "manually_archived_at"}),
+        **event.model_dump(exclude={"participants", "room_booking_lock_until", "manually_archived_at"}),
         participants=participants,
         is_archived=is_archived,
         archived_at=archived_at,

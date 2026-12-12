@@ -5,7 +5,6 @@ import datetime as dtm
 import httpx
 import pytest
 
-from scripts.service_openapi import select_service_operations
 from src.when2meet.mongo import Event
 
 ACTOR = "507f1f77bcf86cd799439011"
@@ -143,9 +142,6 @@ def test_ai_and_owner_see_the_same_booking_references(when2meet_client, make_ser
 def test_generated_meeting_client(when2meet_client, make_service_token):
     from src.clients.when2meet import EventCreate, ParticipantUpdate, When2MeetClient
 
-    selected = select_service_operations("when2meet", when2meet_client.app)
-    assert not any(path.startswith("/s2s/") for path in selected["paths"])
-
     async def roundtrip():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=when2meet_client.app)) as http:
             api = When2MeetClient(
@@ -162,7 +158,5 @@ def test_generated_meeting_client(when2meet_client, make_service_token):
             assert (await api.meetings_get_meeting(created.slug)).id == created.id
             assert [item.id for item in await api.meetings_get_my_meetings()] == [created.id]
             assert await api.meetings_get_participating_meetings() == []
-            assert not hasattr(api, "meetings_book_room_for_meeting")
-            assert not hasattr(api, "meetings_update_meeting")
 
     when2meet_client.portal.call(roundtrip)

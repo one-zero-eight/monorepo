@@ -3,12 +3,13 @@
 import datetime as dtm
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Request, status
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
 from src.accounts_runtime import AccountsDep
 from src.auth import UserDep
-from src.when2meet.dependencies import RoomBookingsDep, UserOrAiDep
+from src.when2meet.dependencies import UserOrAiDep
+from src.when2meet.room_booking import RoomBookings
 
 from . import events_repo, service, views
 from .schemas import (
@@ -116,10 +117,12 @@ async def get_meeting(meeting_ref: str, _: UserOrAiDep, accounts: AccountsDep) -
     },
 )
 async def update_meeting(
-    meeting_ref: str, event_update: EventUpdate, auth: UserDep, accounts: AccountsDep, *, rooms_api: RoomBookingsDep
+    meeting_ref: str, event_update: EventUpdate, auth: UserDep, accounts: AccountsDep, request: Request
 ) -> EventView:
     """Update meeting details (owner only)."""
-    event = await service.update_meeting(meeting_ref, auth.user.uid, event_update, rooms_api)
+    event = await service.update_meeting(
+        meeting_ref, auth.user.uid, event_update, RoomBookings(request.app.state.room_booking, auth.user.uid)
+    )
     return await views.full_event_view(event, accounts)
 
 
@@ -147,9 +150,11 @@ async def archive_meeting(meeting_ref: str, auth: UserDep, accounts: AccountsDep
     },
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_meeting(meeting_ref: str, auth: UserDep, *, rooms_api: RoomBookingsDep) -> None:
+async def delete_meeting(meeting_ref: str, auth: UserDep, request: Request) -> None:
     """Delete a meeting (owner only)."""
-    await service.delete_meeting(meeting_ref, auth.user.uid, rooms_api)
+    await service.delete_meeting(
+        meeting_ref, auth.user.uid, RoomBookings(request.app.state.room_booking, auth.user.uid)
+    )
 
 
 @router.put(
@@ -194,10 +199,12 @@ async def delete_participant(meeting_ref: str, user_id: str, auth: UserDep, acco
     },
 )
 async def book_room_for_meeting(
-    meeting_ref: str, request_body: BookRoomRequest, auth: UserDep, accounts: AccountsDep, *, rooms_api: RoomBookingsDep
+    meeting_ref: str, request_body: BookRoomRequest, auth: UserDep, accounts: AccountsDep, request: Request
 ) -> EventView:
     """Book a room for the meeting's selected time window (owner only)."""
-    event = await service.book_room_for_meeting(meeting_ref, auth.user.uid, request_body, rooms_api)
+    event = await service.book_room_for_meeting(
+        meeting_ref, auth.user.uid, request_body, RoomBookings(request.app.state.room_booking, auth.user.uid)
+    )
     return await views.full_event_view(event, accounts)
 
 
@@ -214,10 +221,12 @@ async def book_room_for_meeting(
     },
 )
 async def change_room_for_meeting(
-    meeting_ref: str, request_body: BookRoomRequest, auth: UserDep, accounts: AccountsDep, *, rooms_api: RoomBookingsDep
+    meeting_ref: str, request_body: BookRoomRequest, auth: UserDep, accounts: AccountsDep, request: Request
 ) -> EventView:
     """Change the booked room for a meeting (owner only)."""
-    event = await service.change_room_for_meeting(meeting_ref, auth.user.uid, request_body, rooms_api)
+    event = await service.change_room_for_meeting(
+        meeting_ref, auth.user.uid, request_body, RoomBookings(request.app.state.room_booking, auth.user.uid)
+    )
     return await views.full_event_view(event, accounts)
 
 
@@ -232,10 +241,12 @@ async def change_room_for_meeting(
     },
 )
 async def cancel_room_for_meeting(
-    meeting_ref: str, auth: UserDep, accounts: AccountsDep, *, rooms_api: RoomBookingsDep
+    meeting_ref: str, auth: UserDep, accounts: AccountsDep, request: Request
 ) -> EventView:
     """Cancel the booked room for a meeting (owner only)."""
-    event = await service.cancel_room_for_meeting(meeting_ref, auth.user.uid, rooms_api)
+    event = await service.cancel_room_for_meeting(
+        meeting_ref, auth.user.uid, RoomBookings(request.app.state.room_booking, auth.user.uid)
+    )
     return await views.full_event_view(event, accounts)
 
 
@@ -251,8 +262,9 @@ async def cancel_room_for_meeting(
 async def get_available_rooms(
     meeting_ref: str,
     auth: UserDep,
-    *,
-    rooms_api: RoomBookingsDep,
+    request: Request,
 ) -> list[AvailableRoom]:
     """Get rooms free and bookable by the verified meeting organizer (owner only)."""
-    return await service.get_available_rooms(meeting_ref, auth.user.uid, rooms_api)
+    return await service.get_available_rooms(
+        meeting_ref, auth.user.uid, RoomBookings(request.app.state.room_booking, auth.user.uid)
+    )

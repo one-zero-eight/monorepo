@@ -1428,27 +1428,26 @@ def test_save_booked_room_requires_booking_lock(when2meet_client: TestClient, us
         portal.call(service._save_booked_room, event, BookedRoom(room_id="3.2"))
 
     assert exc_info.value.status_code == 409
-    assert exc_info.value.detail == "Room is already booked for this meeting"
 
 
-def test_replace_booked_room_requires_booking_lock(when2meet_client: TestClient, user_headers):
-    """Verify booked room replacement requires the booking lock."""
-    create_resp = when2meet_client.post(
-        "/api/v0/meetings",
-        json={"name": "Replace Lost Lock", "slots": ["2027-06-15T10:00:00Z"]},
-        headers=user_headers,
+def test_expired_booking_lock_can_be_reclaimed_without_stale_writes(when2meet_client, user_headers):
+    response = when2meet_client.post(
+        "/api/v0/meetings", json={"name": "Recovery", "slots": ["2027-06-15T10:00:00Z"]}, headers=user_headers
     )
-    event_id = PydanticObjectId(create_resp.json()["id"])
-    portal = when2meet_client.portal
-    assert portal is not None
-    event = portal.call(events_repo.read, event_id)
-    assert event is not None
-
-    with pytest.raises(HTTPException) as exc_info:
-        portal.call(service._replace_booked_room, event, BookedRoom(room_id="3.2"))
-
-    assert exc_info.value.status_code == 409
-    assert exc_info.value.detail == "Room booking is already being changed for this meeting"
+    event_id = PydanticObjectId(response.json()["id"])
+    call = when2meet_client.portal.call
+    stale = call(events_repo.read, event_id)
+    stale.room_booking_lock_until = dtm.datetime.now(dtm.UTC) - dtm.timedelta(seconds=1)
+    call(stale.save)
+    current = call(events_repo.read, event_id)
+    call(service._require_room_booking_lock, current, True, "busy")
+    call(service._release_room_booking_lock, stale)
+    with pytest.raises(HTTPException) as conflict:
+        call(service._save_booked_room, stale, BookedRoom(room_id="3.2"))
+    assert conflict.value.status_code == 409
+    saved = call(service._save_booked_room, current, BookedRoom(room_id="3.1"))
+    assert saved.booked_room.room_id == "3.1"
+    assert saved.room_booking_lock_until is None
 
 
 def test_booked_room_management_requires_outlook_booking_id():
@@ -1553,7 +1552,7 @@ def test_book_room_rejects_unavailable_room(when2meet_client: TestClient, user_h
     assert portal is not None
     event = portal.call(events_repo.read, PydanticObjectId(event_id))
     assert event is not None
-    assert event.room_booking_in_progress is False
+    assert event.room_booking_lock_until is None
 
 
 def test_book_room_rejects_concurrent_booking_attempt(when2meet_client: TestClient, user_headers):
@@ -1573,7 +1572,7 @@ def test_book_room_rejects_concurrent_booking_attempt(when2meet_client: TestClie
     assert portal is not None
     event = portal.call(events_repo.read, PydanticObjectId(event_id))
     assert event is not None
-    event.room_booking_in_progress = True
+    event.room_booking_lock_until = dtm.datetime.now(dtm.UTC) + dtm.timedelta(minutes=5)
     portal.call(event.save)
 
     with respx.mock(assert_all_called=False) as respx_mock:
@@ -1773,7 +1772,7 @@ def test_owner_updates_meeting_when_room_booking_is_already_deleted(
     assert portal is not None
     event = portal.call(events_repo.read, PydanticObjectId(event_id))
     assert event is not None
-    assert event.room_booking_in_progress is False
+    assert event.room_booking_lock_until is None
 
 
 def test_owner_cannot_clear_selected_time_while_room_is_booked(when2meet_client: TestClient, user_headers):
@@ -1827,7 +1826,7 @@ def test_update_booked_room_lock_conflict_returns_conflict(when2meet_client: Tes
     assert portal is not None
     event = portal.call(events_repo.read, PydanticObjectId(event_id))
     assert event is not None
-    event.room_booking_in_progress = True
+    event.room_booking_lock_until = dtm.datetime.now(dtm.UTC) + dtm.timedelta(minutes=5)
     portal.call(event.save)
 
     response = when2meet_client.patch(
@@ -1860,7 +1859,7 @@ def test_update_booked_room_releases_lock_when_upstream_update_fails(
     assert portal is not None
     event = portal.call(events_repo.read, PydanticObjectId(event_id))
     assert event is not None
-    assert event.room_booking_in_progress is False
+    assert event.room_booking_lock_until is None
 
 
 def test_update_booked_room_returns_bad_request_if_locked_booking_disappears(
@@ -2015,7 +2014,7 @@ def test_change_booked_room_lock_conflict_returns_conflict(when2meet_client: Tes
     assert portal is not None
     event = portal.call(events_repo.read, PydanticObjectId(event_id))
     assert event is not None
-    event.room_booking_in_progress = True
+    event.room_booking_lock_until = dtm.datetime.now(dtm.UTC) + dtm.timedelta(minutes=5)
     portal.call(event.save)
 
     response = when2meet_client.patch(
@@ -2275,7 +2274,7 @@ def test_cancel_booked_room_lock_conflict_returns_conflict(when2meet_client: Tes
     assert portal is not None
     event = portal.call(events_repo.read, PydanticObjectId(event_id))
     assert event is not None
-    event.room_booking_in_progress = True
+    event.room_booking_lock_until = dtm.datetime.now(dtm.UTC) + dtm.timedelta(minutes=5)
     portal.call(event.save)
 
     response = when2meet_client.delete(f"/api/v0/meetings/{event_id}/book-room", headers=user_headers)
@@ -2335,7 +2334,7 @@ def test_cancel_booked_room_releases_lock_when_upstream_cancel_fails(when2meet_c
     assert portal is not None
     event = portal.call(events_repo.read, PydanticObjectId(event_id))
     assert event is not None
-    assert event.room_booking_in_progress is False
+    assert event.room_booking_lock_until is None
 
 
 def test_delete_meeting_cancels_booked_room(when2meet_client: TestClient, user_headers):
@@ -2399,7 +2398,7 @@ def test_delete_meeting_lock_conflict_returns_conflict(when2meet_client: TestCli
     assert portal is not None
     event = portal.call(events_repo.read, PydanticObjectId(event_id))
     assert event is not None
-    event.room_booking_in_progress = True
+    event.room_booking_lock_until = dtm.datetime.now(dtm.UTC) + dtm.timedelta(minutes=5)
     portal.call(event.save)
 
     response = when2meet_client.delete(f"/api/v0/meetings/{event_id}", headers=user_headers)
@@ -2421,7 +2420,7 @@ def test_delete_meeting_releases_lock_when_room_cancel_fails(when2meet_client: T
     assert portal is not None
     event = portal.call(events_repo.read, PydanticObjectId(event_id))
     assert event is not None
-    assert event.room_booking_in_progress is False
+    assert event.room_booking_lock_until is None
 
 
 def test_delete_meeting_clears_booked_room_when_db_delete_fails(
@@ -2447,7 +2446,7 @@ def test_delete_meeting_clears_booked_room_when_db_delete_fails(
     event = portal.call(events_repo.read, PydanticObjectId(event_id))
     assert event is not None
     assert event.booked_room is None
-    assert event.room_booking_in_progress is False
+    assert event.room_booking_lock_until is None
 
 
 def test_patch_event_not_found(when2meet_client: TestClient, user_headers):

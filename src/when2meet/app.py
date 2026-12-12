@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
+from src.auth.service_to_service import optional_service_client
 from src.clients.room_booking import ClientError
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
@@ -22,8 +24,6 @@ from .config import root_settings, settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.accounts_runtime import accounts_lifespan
-    from src.auth.service_to_service import optional_service_client
     from src.when2meet.mongo import document_models
     from src.when2meet.room_booking import room_booking_clients
 
