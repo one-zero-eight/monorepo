@@ -1,23 +1,28 @@
-"""Notification webserver called by the Music Room API."""
+"""Send upcoming booking reminders. A retry after a timeout may deliver a duplicate."""
 
 __all__ = ["app"]
 
 import datetime as dtm
+import sys
+from contextlib import asynccontextmanager
 
 from aiogram import Bot
 from fastapi import APIRouter, FastAPI, Request
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import BaseModel
 
+from src.accounts_runtime import accounts_lifespan
 from src.common_datetime import MOSCOW_TZ, moscow_now
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
     generate_unique_operation_id,
+    popule_openapi_tags,
     tune_fastapi,
 )
 from src.logging_ import logger
-from src.music_room_bot.dependencies import BotTokenDep
+from src.music_room_bot.config import settings
+from src.music_room_bot.dependencies import NotifyS2SDep
 
 router = APIRouter(tags=["Notifications"], route_class=AutoDeriveResponsesAPIRoute)
 
@@ -29,9 +34,10 @@ class BookingInfo(BaseModel):
     time_end: dtm.datetime
 
 
-@router.post("/booking/notify")
-async def notify_user_about_booking(booking: BookingInfo, _: BotTokenDep, request: Request) -> None:
+@router.post("/s2s/booking/notify")
+async def notify_user_about_booking(booking: BookingInfo, auth: NotifyS2SDep, request: Request) -> None:
     """Remind the user about the booking starting soon; outdated notifications are skipped."""
+    auth.audit_target("music-room-bot.notify", {"telegram_id": booking.telegram_id, "booking_id": booking.booking_id})
     bot: Bot = request.app.state.bot
     time_till_booking = booking.time_start.replace(tzinfo=MOSCOW_TZ) - moscow_now()
     if time_till_booking > dtm.timedelta(seconds=0):
@@ -47,6 +53,15 @@ async def notify_user_about_booking(booking: BookingInfo, _: BotTokenDep, reques
         logger.info(f"Notification booking(id={booking.booking_id}), user(id={booking.telegram_id}) is outdated")
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    from src.music_room_bot.api_client import api_client
+
+    async with accounts_lifespan(app, "music-room-bot", settings):
+        api_client.client()
+        yield
+
+
 app = FastAPI(
     title="InNoHassle Music Room Bot",
     summary="Notification webserver of the Music Room Telegram bot",
@@ -54,6 +69,7 @@ app = FastAPI(
     contact=ONE_ZERO_EIGHT_CONTACT_INFO,
     license_info=MIT_LICENSE_INFO,
     openapi_tags=[],
+    lifespan=lifespan,
     generate_unique_id_function=generate_unique_operation_id,
     docs_url=None,
     redoc_url=None,
@@ -61,3 +77,5 @@ app = FastAPI(
 )
 tune_fastapi(app, logger=logger, metrics_namespace="music_room_bot")
 app.include_router(router)
+# This module owns the router; publish its shared authorization/delivery rules.
+popule_openapi_tags(app, sys.modules[__name__])

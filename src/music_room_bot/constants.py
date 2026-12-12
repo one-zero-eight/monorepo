@@ -2,12 +2,13 @@ from aiogram import types
 from aiogram.utils.i18n import lazy_gettext as __
 
 from src.common_config import Environment
+from src.config_root_schema import load_root_settings
 from src.music_room_bot.config import settings
 
 instructions_url = "https://innohassle.ru/music-room/instructions"
 how_to_get_url = "https://www.youtube.com/watch?v=mGfdun8ah3g"
 tg_chat_url = "https://t.me/joinchat/DjhyZkBN-FmZStxTB40qwQ"
-bot_name = "Music Room Bot" if settings.environment == Environment.PRODUCTION else "[dev] Music Room Bot"
+bot_name = "Music Room Bot" if load_root_settings().environment == Environment.PRODUCTION else "[dev] Music Room Bot"
 support_contact = settings.support_contact
 bot_description = "Book a music room in the Innopolis Sport Complex. Made by @one_zero_eight"
 bot_short_description = "Book a music room in the Innopolis Sport Complex. Made by @one_zero_eight"

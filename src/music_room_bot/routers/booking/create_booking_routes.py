@@ -152,7 +152,7 @@ async def getter_for_time_selection(dialog_manager: DialogManager, event_from_us
     data["hours_per_day"] = hours_per_day
     data["hours_per_week"] = hours_per_week
     data["selected_date"] = dialog_data["selected_date"]
-    _, data["daily_bookings"] = await api_client.get_daily_bookings(date)
+    _, data["daily_bookings"] = await api_client.get_daily_bookings(event_from_user.id, date)
     return data
 
 

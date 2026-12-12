@@ -1,4 +1,4 @@
-from typing import Any, cast
+from typing import Any
 
 from aiogram import Bot, types
 from aiogram.filters import Command, Filter
@@ -91,7 +91,8 @@ async def on_status_selected(
 ):
     user_tg_id = dialog_manager.dialog_data["user_tg_id"]
 
-    success = await api_client.set_user_status_as_bot(
+    success = await api_client.set_user_status(
+        requester_tg_id=callback.from_user.id,
         telegram_id=user_tg_id,
         status=UserStatus(new_status),
     )
@@ -113,10 +114,8 @@ async def get_dialog_data(dialog_manager, **kwargs):
 CUSTOM_STATUSES = [status for status in UserStatus if status != UserStatus.FREE]
 
 
-async def get_users_with_status(dialog_manager: DialogManager, **_kwargs):
-    start_data = cast(dict[str, Any], dialog_manager.start_data)
-    requester_tg_id: int = start_data["requester_tg_id"]
-    users = await api_client.get_all_users(requester_tg_id)
+async def get_users_with_status(dialog_manager: DialogManager, event_from_user: User, **_kwargs):
+    users = await api_client.get_all_users(event_from_user.id)
 
     grouped: dict[UserStatus, list[str]] = {}
     for user in users:

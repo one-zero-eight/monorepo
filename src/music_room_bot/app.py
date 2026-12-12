@@ -61,7 +61,7 @@ dialog_i18n_middleware.setup(dp)
 
 
 async def fetch_users_list() -> BufferedInputFile:
-    response = await api_client.export_users_as_bot()
+    response = await api_client.export_users_for_receptionists()
     if not response:
         raise RuntimeError("Couldn't fetch the list of users from API")
     bytes_, filename = response

@@ -1,7 +1,7 @@
 import asyncio
 import os
 import signal
-from collections.abc import Generator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -24,6 +24,13 @@ class NotificationServer(uvicorn.Server):
         yield
 
 
+async def run_after_server_start(server: uvicorn.Server, job: Callable[[], Awaitable[None]]) -> None:
+    # The HTTP lifespan owns the process Accounts client. Do not handle bot updates before it is ready.
+    while not server.started:
+        await asyncio.sleep(0.01)
+    await job()
+
+
 async def main() -> None:
     app.state.bot = bot
     server = NotificationServer(
@@ -41,17 +48,23 @@ async def main() -> None:
     previous_handlers = {sig: signal.signal(sig, lambda *_: stopped.set()) for sig in (signal.SIGINT, signal.SIGTERM)}
     server_task = asyncio.create_task(server.serve(), name="webserver")
     tasks = [
-        asyncio.create_task(run_polling(), name="polling"),
+        asyncio.create_task(run_after_server_start(server, run_polling), name="polling"),
         server_task,
         asyncio.create_task(stopped.wait(), name="shutdown-signal"),
     ]
     if settings.users and settings.notification_time:
-        tasks.append(asyncio.create_task(run_receptionist_notifications(), name="receptionist-notifications"))
+        tasks.append(
+            asyncio.create_task(
+                run_after_server_start(server, run_receptionist_notifications), name="receptionist-notifications"
+            )
+        )
     try:
         # A normal poller/server stop must also stop the other services, not wait a week for the scheduler.
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             task.result()
+        if server_task in done and not server.started:
+            raise RuntimeError("Notification server failed before Accounts startup completed")
     finally:
         server.should_exit = True
         for task in tasks:
