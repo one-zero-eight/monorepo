@@ -20,28 +20,27 @@ from .config import settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from src.accounts_runtime import accounts_lifespan
     from src.common_minio import setup_minio
     from src.events.clubs_client import clubs_client
     from src.events.images_repo import images_repo
     from src.events.mongo import document_models
-    from src.inh_accounts_sdk import inh_accounts
 
-    await inh_accounts.update_key_set()
+    async with accounts_lifespan(app, "events", settings):
+        beanie_store = await setup_beanie(settings.mongo.uri, "events", document_models)
+        minio_store = setup_minio(settings.minio)
 
-    beanie_store = await setup_beanie(settings.mongo.uri, "events", document_models)
-    minio_store = setup_minio(settings.minio)
+        app.state.beanie_store = beanie_store
+        app.state.minio_store = minio_store
 
-    app.state.beanie_store = beanie_store
-    app.state.minio_store = minio_store
+        images_repo.post_init(minio_store)
 
-    images_repo.post_init(minio_store)
-
-    try:
-        yield
-    finally:
-        await clubs_client.aclose()
-        await inh_accounts.aclose()
-        await beanie_store.close()
+        try:
+            clubs_client.client()
+            yield
+        finally:
+            await clubs_client.aclose()
+            await beanie_store.close()
 
 
 app = FastAPI(
@@ -84,6 +83,7 @@ app.add_middleware(
 import src.events.modules.drafts.routes  # noqa: E402
 import src.events.modules.events.routes  # noqa: E402
 import src.events.modules.locales.routes  # noqa: E402
+import src.events.modules.s2s.routes  # noqa: E402
 import src.events.modules.submissions.routes  # noqa: E402
 import src.events.modules.users.routes  # noqa: E402
 
@@ -98,3 +98,5 @@ app.include_router(src.events.modules.users.routes.router)
 popule_openapi_tags(app, src.events.modules.users.routes)
 app.include_router(src.events.modules.locales.routes.router)
 popule_openapi_tags(app, src.events.modules.locales.routes)
+app.include_router(src.events.modules.s2s.routes.router)
+popule_openapi_tags(app, src.events.modules.s2s.routes)

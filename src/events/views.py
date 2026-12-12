@@ -1,5 +1,6 @@
 """Response builders with per-role visibility rules."""
 
+from src.auth import UserClaims
 from src.events.config import settings
 from src.events.mongo import Event, EventData, PublicEvent, Submission, SubmissionData
 from src.events.schemas import (
@@ -30,7 +31,6 @@ from src.events.service import (
     resolve_optional_location,
     submission_status,
 )
-from src.inh_accounts_sdk import UserTokenData
 
 
 def _draft_data_out(data: EventData) -> DraftDataOut:
@@ -108,8 +108,10 @@ def _event_list_data(data: SubmissionData, hosts: list[PublicHost]) -> EventList
     )
 
 
-def build_draft_out(event: Event, roles: UserRoles) -> DraftOut:
+def build_draft_out(event: Event, roles: UserRoles, *, ai_only: bool = False) -> DraftOut:
     reasons = eligibility_reasons(event, roles)
+    if ai_only:
+        reasons.append("AI profile cannot submit drafts")
     feedback = None
     if event.submission is not None and event.submission.moderation.feedback is not None:
         feedback = event.submission.moderation.feedback
@@ -168,20 +170,22 @@ def build_submission_list_item(event: Event, submission: Submission) -> Submissi
     )
 
 
-def _is_moderator(auth: UserTokenData | None) -> bool:
+def _is_moderator(auth: UserClaims | None) -> bool:
     return auth is not None and auth.email in settings.moderator_emails
 
 
-def _is_author(event: Event, auth: UserTokenData | None) -> bool:
-    return auth is not None and auth.innohassle_id == event.creator_id
+def _is_author(event: Event, auth: UserClaims | None) -> bool:
+    return auth is not None and auth.uid == event.creator_id
 
 
 def build_event_out(
     event: Event,
     public: PublicEvent,
-    auth: UserTokenData | None,
+    auth: UserClaims | None,
     hosts: list[PublicHost],
     roles: UserRoles | None = None,
+    *,
+    ai_only: bool = False,
 ) -> EventOut:
     out = EventOut(
         id=event.id,
@@ -192,17 +196,23 @@ def build_event_out(
     )
     if auth is not None:
         out.enrolled = auth.email in public.enrolled_emails
-        out.enrolled_emails = list(public.enrolled_emails)
-    if _is_author(event, auth) or _is_moderator(auth):
+        if not ai_only:
+            out.enrolled_emails = list(public.enrolled_emails)
+    if not ai_only and (_is_author(event, auth) or _is_moderator(auth)):
         out.revision = public.revision
         out.approved_at = public.approved_at
-    if _is_moderator(auth):
+    if not ai_only and _is_moderator(auth):
         out.approved_by = public.approved_by
     return out
 
 
 def build_event_list_item(
-    event: Event, public: PublicEvent, auth: UserTokenData | None, hosts: list[PublicHost]
+    event: Event,
+    public: PublicEvent,
+    auth: UserClaims | None,
+    hosts: list[PublicHost],
+    *,
+    ai_only: bool = False,
 ) -> EventListItem:
     item = EventListItem(
         id=event.id,
@@ -212,9 +222,9 @@ def build_event_list_item(
     )
     if auth is not None:
         item.enrolled = auth.email in public.enrolled_emails
-    if _is_author(event, auth) or _is_moderator(auth):
+    if not ai_only and (_is_author(event, auth) or _is_moderator(auth)):
         item.revision = public.revision
         item.approved_at = public.approved_at
-    if _is_moderator(auth):
+    if not ai_only and _is_moderator(auth):
         item.approved_by = public.approved_by
     return item

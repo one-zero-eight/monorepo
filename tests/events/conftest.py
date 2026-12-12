@@ -34,7 +34,6 @@ def club_payload(club_id: str = CLUB_ID, slug: str = CLUB_SLUG, title: str = CLU
         "leader_innohassle_id": None,
         "links": [],
         "sport_id": None,
-        "pending_update": None,
     }
 
 
@@ -71,9 +70,9 @@ def mock_clubs_service(clubs_owned_by: dict[str, list[dict]], clubs_by_id: dict[
     api_url = settings.clubs.api_url.rstrip("/")
 
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as respx_mock:
-        respx_mock.get(url__regex=rf"{re.escape(api_url)}/clubs/owned-by/.+").mock(side_effect=owned_by_handler)
-        respx_mock.get(url__regex=rf"{re.escape(api_url)}/clubs/by-id/.+").mock(side_effect=by_id_handler)
-        respx_mock.get(f"{api_url}/clubs/").mock(side_effect=all_clubs_handler)
+        respx_mock.get(url__regex=rf"{re.escape(api_url)}/s2s/clubs/owned-by/.+").mock(side_effect=owned_by_handler)
+        respx_mock.get(url__regex=rf"{re.escape(api_url)}/s2s/clubs/by-id/.+").mock(side_effect=by_id_handler)
+        respx_mock.get(f"{api_url}/s2s/clubs/").mock(side_effect=all_clubs_handler)
         yield
 
 
@@ -138,10 +137,12 @@ def club_leader_headers(
     clubs_by_id: dict[str, dict],
     inh_accounts_mock_users: dict,
 ):
-    _ensure_mock_user(inh_accounts_mock_users, "club-leader-1", "club-leader@innopolis.university", "Club Leader One")
-    clubs_owned_by["club-leader-1"] = [{"club_id": CLUB_ID, "title": CLUB_TITLE}]
+    _ensure_mock_user(
+        inh_accounts_mock_users, "507f1f77bcf86cd799439053", "club-leader@innopolis.university", "Club Leader One"
+    )
+    clubs_owned_by["507f1f77bcf86cd799439053"] = [{"club_id": CLUB_ID, "title": CLUB_TITLE}]
     clubs_by_id[CLUB_ID] = club_payload()
-    return auth_header_factory("club-leader-1", "club-leader@innopolis.university")
+    return auth_header_factory("507f1f77bcf86cd799439053", "club-leader@innopolis.university")
 
 
 @pytest.fixture
@@ -151,10 +152,12 @@ def other_club_leader_headers(
     clubs_by_id: dict[str, dict],
     inh_accounts_mock_users: dict,
 ):
-    _ensure_mock_user(inh_accounts_mock_users, "club-leader-2", "club-leader-2@innopolis.university", "Club Leader Two")
-    clubs_owned_by["club-leader-2"] = [{"club_id": CLUB_ID_2, "title": CLUB_TITLE_2}]
+    _ensure_mock_user(
+        inh_accounts_mock_users, "507f1f77bcf86cd799439054", "club-leader-2@innopolis.university", "Club Leader Two"
+    )
+    clubs_owned_by["507f1f77bcf86cd799439054"] = [{"club_id": CLUB_ID_2, "title": CLUB_TITLE_2}]
     clubs_by_id[CLUB_ID_2] = club_payload(CLUB_ID_2, CLUB_SLUG_2, CLUB_TITLE_2)
-    return auth_header_factory("club-leader-2", "club-leader-2@innopolis.university")
+    return auth_header_factory("507f1f77bcf86cd799439054", "club-leader-2@innopolis.university")
 
 
 @pytest.fixture
@@ -164,13 +167,13 @@ def club_moderator_headers(
     inh_accounts_mock_users: dict,
 ):
     _ensure_mock_user(
-        inh_accounts_mock_users, "club-moderator-1", "club-moderator@innopolis.university", "Club Moderator One"
+        inh_accounts_mock_users, "507f1f77bcf86cd799439056", "club-moderator@innopolis.university", "Club Moderator One"
     )
     clubs_by_id[CLUB_ID] = club_payload()
     clubs_by_id[CLUB_ID_2] = club_payload(CLUB_ID_2, CLUB_SLUG_2, CLUB_TITLE_2)
-    return auth_header_factory("club-moderator-1", "club-moderator@innopolis.university")
+    return auth_header_factory("507f1f77bcf86cd799439056", "club-moderator@innopolis.university")
 
 
 @pytest.fixture
 def plain_user_headers(auth_header_factory):
-    return auth_header_factory("plain-user-1", "plain-user@innopolis.university")
+    return auth_header_factory("507f1f77bcf86cd799439055", "plain-user@innopolis.university")

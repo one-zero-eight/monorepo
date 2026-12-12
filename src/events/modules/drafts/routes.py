@@ -1,3 +1,5 @@
+"""Edit drafts and translations. Adding a host requires permission to represent that club."""
+
 from io import BytesIO
 
 import filetype
@@ -10,7 +12,7 @@ from starlette.responses import RedirectResponse
 from src.dependencies import INH_TOKEN_AUTH
 from src.events import repo as events_repo
 from src.events.config import settings
-from src.events.dependencies import ROLES
+from src.events.dependencies import ROLES, AiRolesDep, PublicAuthDep, UserOrAiAuthDep
 from src.events.images_repo import images_repo
 from src.events.mongo import EventData, EventLink, Host, HostType, Locale, ModerationStatus
 from src.events.schemas import (
@@ -66,7 +68,7 @@ def _find_host(hosts: list[Host], host_id: str) -> Host | None:
 
 
 @router.post("/")
-async def create_draft(body: CreateDraft, auth: INH_TOKEN_AUTH, roles: ROLES) -> DraftOut:
+async def create_draft(body: CreateDraft, auth: UserOrAiAuthDep, roles: AiRolesDep) -> DraftOut:
     """Create a draft event."""
     if not roles.is_club_leader and not roles.is_event_manager:
         raise HTTPException(status_code=403, detail="Only club leaders or event managers can create drafts")
@@ -78,15 +80,16 @@ async def create_draft(body: CreateDraft, auth: INH_TOKEN_AUTH, roles: ROLES) ->
         duration_hours=body.duration_hours,
         enrollment=body.enrollment,
     )
-    event = await events_repo.create(auth.innohassle_id, data)
-    return build_draft_out(event, roles)
+    event = await events_repo.create(auth.user.uid, data)
+    auth.audit_target("events.create-draft", {"event_id": str(event.id)})
+    return build_draft_out(event, roles, ai_only=auth.has_scope("events/ai-tools"))
 
 
 @router.get("/")
 async def list_drafts(auth: INH_TOKEN_AUTH, roles: ROLES) -> list[DraftListItem]:
     """List drafts the user created, co-hosts, or was invited to."""
     club_ids = list(owned_club_ids(roles))
-    events = await events_repo.list_accessible_drafts(auth.innohassle_id, club_ids)
+    events = await events_repo.list_accessible_drafts(auth.uid, club_ids)
     items: list[DraftListItem] = []
     for event in events:
         invited_by = None
@@ -97,14 +100,15 @@ async def list_drafts(auth: INH_TOKEN_AUTH, roles: ROLES) -> list[DraftListItem]
 
 
 @router.get("/{id}")
-async def get_draft(id: PydanticObjectId, auth: INH_TOKEN_AUTH, roles: ROLES) -> DraftOut:
+async def get_draft(id: PydanticObjectId, auth: UserOrAiAuthDep, roles: AiRolesDep) -> DraftOut:
     """Get a draft the user can view."""
     event = await get_viewable_draft(id, roles)
-    return build_draft_out(event, roles)
+    auth.audit_target("events.get-draft", {"event_id": str(event.id)})
+    return build_draft_out(event, roles, ai_only=auth.has_scope("events/ai-tools"))
 
 
 @router.patch("/{id}")
-async def patch_draft(id: PydanticObjectId, body: PatchDraft, auth: INH_TOKEN_AUTH, roles: ROLES) -> DraftOut:
+async def patch_draft(id: PydanticObjectId, body: PatchDraft, auth: UserOrAiAuthDep, roles: AiRolesDep) -> DraftOut:
     """Change draft data (starts_at / location / duration / enrollment)."""
     event = await get_editable_draft(id, roles)
     if "starts_at" in body.model_fields_set:
@@ -117,12 +121,13 @@ async def patch_draft(id: PydanticObjectId, body: PatchDraft, auth: INH_TOKEN_AU
         event.draft.data.enrollment = body.enrollment
     event.draft.revision = utcnow()
     await event.save()
-    return build_draft_out(event, roles)
+    auth.audit_target("events.patch-draft", {"event_id": str(event.id)})
+    return build_draft_out(event, roles, ai_only=auth.has_scope("events/ai-tools"))
 
 
 @router.put("/{id}/locales/{locale}")
 async def put_locale(
-    id: PydanticObjectId, locale: str, body: PutLocale, auth: INH_TOKEN_AUTH, roles: ROLES
+    id: PydanticObjectId, locale: str, body: PutLocale, auth: UserOrAiAuthDep, roles: AiRolesDep
 ) -> DraftOut:
     """Replace name and description in a locale; auto-creates the locale if missing."""
     event = await get_editable_draft(id, roles)
@@ -130,7 +135,8 @@ async def put_locale(
     event.draft.data.locales[locale] = Locale(name=body.name, description=body.description)
     event.draft.revision = utcnow()
     await event.save()
-    return build_draft_out(event, roles)
+    auth.audit_target("events.put-locale", {"event_id": str(event.id)})
+    return build_draft_out(event, roles, ai_only=auth.has_scope("events/ai-tools"))
 
 
 @router.delete("/{id}/locales/{locale}")
@@ -179,7 +185,9 @@ async def patch_external_host(
 
 
 @router.post("/{id}/hosts/clubs")
-async def add_club_host(id: PydanticObjectId, body: AddClubHostBody, auth: INH_TOKEN_AUTH, roles: ROLES) -> DraftOut:
+async def add_club_host(
+    id: PydanticObjectId, body: AddClubHostBody, auth: UserOrAiAuthDep, roles: AiRolesDep
+) -> DraftOut:
     """Add one of the caller's clubs as a host."""
     if body.club_id not in owned_club_ids(roles):
         raise HTTPException(status_code=400, detail="You are not a leader of the specified club")
@@ -191,7 +199,8 @@ async def add_club_host(id: PydanticObjectId, body: AddClubHostBody, auth: INH_T
     event.draft.data.hosts.append(Host(id=new_host_id(), type=HostType.CLUB, club_id=body.club_id))
     event.draft.revision = utcnow()
     await event.save()
-    return build_draft_out(event, roles)
+    auth.audit_target("events.add-club-host", {"event_id": str(event.id)})
+    return build_draft_out(event, roles, ai_only=auth.has_scope("events/ai-tools"))
 
 
 @router.post("/{id}/hosts/invitations")
@@ -378,7 +387,7 @@ async def upload_image(
 
 
 @router.get("/{id}/image")
-async def get_draft_image(id: PydanticObjectId) -> RedirectResponse:
+async def get_draft_image(id: PydanticObjectId, _: PublicAuthDep) -> RedirectResponse:
     """Redirect to the draft image in MinIO (public; for <img src>)."""
     event = await events_repo.get(id)
     if event is None:
@@ -406,7 +415,7 @@ async def restore_draft(id: PydanticObjectId, body: RestoreBody, auth: INH_TOKEN
 async def delete_draft(id: PydanticObjectId, auth: INH_TOKEN_AUTH, roles: ROLES) -> None:
     """Delete the draft; allowed only when the event is not published and no submission is pending."""
     event = await get_editable_draft(id, roles)
-    if event.creator_id != auth.innohassle_id:
+    if event.creator_id != auth.uid:
         raise HTTPException(status_code=403, detail="Only the creator can delete the draft")
     if event.public is not None:
         raise HTTPException(status_code=400, detail="Cannot delete a draft while the event is published")

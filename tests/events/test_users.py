@@ -48,12 +48,12 @@ def test_users_me_club_moderator(events_client: TestClient, club_moderator_heade
 
 
 def test_users_me_clubs_sorted_by_title(events_client: TestClient, make_user_token, clubs_owned_by):
-    clubs_owned_by["test-user-1"] = [
+    clubs_owned_by["507f1f77bcf86cd799439050"] = [
         {"club_id": CLUB_ID, "title": "Test Club"},
         {"club_id": CLUB_ID_2, "title": "Other Club"},
     ]
     headers = {
-        "Authorization": f"Bearer {make_user_token(uid='test-user-1', email='test-user-1@innopolis.university')}"
+        "Authorization": f"Bearer {make_user_token(uid='507f1f77bcf86cd799439050', email='test-user-1@innopolis.university')}"
     }
     response = events_client.get("/users/me", headers=headers)
     assert response.status_code == 200
@@ -65,9 +65,9 @@ def test_users_me_clubs_sorted_by_title(events_client: TestClient, make_user_tok
 
 def test_users_me_combined_roles(events_client: TestClient, make_user_token, clubs_owned_by):
     # test-user-1 is an event manager by email; give them a club to become a club leader too.
-    clubs_owned_by["test-user-1"] = [{"club_id": CLUB_ID, "title": "Test Club"}]
+    clubs_owned_by["507f1f77bcf86cd799439050"] = [{"club_id": CLUB_ID, "title": "Test Club"}]
     headers = {
-        "Authorization": f"Bearer {make_user_token(uid='test-user-1', email='test-user-1@innopolis.university')}"
+        "Authorization": f"Bearer {make_user_token(uid='507f1f77bcf86cd799439050', email='test-user-1@innopolis.university')}"
     }
     response = events_client.get("/users/me", headers=headers)
     assert response.status_code == 200

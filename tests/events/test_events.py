@@ -88,7 +88,7 @@ def test_get_event_optional_auth(
     response = events_client.get(f"/events/{draft['id']}")
     assert response.status_code == 200
     event = response.json()
-    assert event["creator_id"] == "test-user-1"
+    assert event["creator_id"] == "507f1f77bcf86cd799439050"
     assert event["enrolled_count"] == 0
     assert event.get("enrolled") is None
     assert event.get("enrolled_emails") is None
