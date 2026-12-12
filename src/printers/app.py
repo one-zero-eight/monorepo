@@ -16,7 +16,7 @@ from src.common_fastapi import (
     tune_fastapi,
 )
 from src.logging_ import logger
-from src.printers.config import settings
+from src.printers.config import root_settings, settings
 from src.printers.modules.printing.repository import printing_repository
 from src.printers.modules.scanning.repository import scanning_repository
 from src.printers.modules.scanning.tools.auto_crop import auto_crop_model
@@ -26,7 +26,7 @@ from src.printers.temp_files import temp_directory
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    async with accounts_lifespan(app, "printers", settings):
+    async with accounts_lifespan(app, "printers", settings.accounts, root_settings):
         beanie_store = await setup_beanie(settings.mongo.uri, "printers", document_models)
         app.state.beanie_store = beanie_store
         try:

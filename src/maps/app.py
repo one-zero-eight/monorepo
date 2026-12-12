@@ -16,12 +16,12 @@ from src.common_fastapi import (
 )
 from src.logging_ import logger
 
-from .config import settings
+from .config import root_settings, settings
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    async with accounts_lifespan(app, "maps", settings):
+    async with accounts_lifespan(app, "maps", settings.accounts, root_settings):
         yield
 
 

@@ -14,14 +14,14 @@ from src.common_fastapi import (
     tune_fastapi,
 )
 from src.logging_ import logger
-from src.timer.config import settings
+from src.timer.config import root_settings, settings
 from src.timer.db.storage import SQLAlchemyStorage
 from src.timer.routes import router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with accounts_lifespan(app, "timer", settings):
+    async with accounts_lifespan(app, "timer", settings.accounts, root_settings):
         storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
         try:
             async with storage.engine.connect() as connection:

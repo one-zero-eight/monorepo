@@ -7,16 +7,17 @@ import pytest
 import respx
 from fastapi import FastAPI
 
-from src.accounts_runtime import AccountsDep, accounts_lifespan, request_accounts
+from src.accounts_runtime import AccountsDep, accounts_client, accounts_lifespan, request_accounts
 from src.auth import UserDep
-from src.common_config import AccountsSettings, ServiceSettingsBase
+from src.common_config import AccountsSettings, Environment
+from src.config_root_schema import Settings
 
 API_URL = "https://runtime-accounts.test/accounts/v0"
 
 
 @pytest.fixture
 def runtime_settings():
-    return ServiceSettingsBase(accounts=AccountsSettings(api_url=API_URL))
+    return Settings(environment=Environment.TESTING)
 
 
 @pytest.fixture
@@ -51,7 +52,7 @@ async def test_failed_or_cancelled_key_loading_closes_http_and_never_registers(
         else:
             route.respond(503)
         with pytest.raises(asyncio.CancelledError if cancelled else httpx.HTTPStatusError):
-            async with accounts_lifespan(app, "failed-runtime", runtime_settings):
+            async with accounts_lifespan(app, "failed-runtime", AccountsSettings(api_url=API_URL), runtime_settings):
                 pytest.fail("Lifespan started without verification keys")
     assert len(http_clients) == 1 and http_clients[0].is_closed
     assert not hasattr(app.state, "inh_accounts")
@@ -64,11 +65,15 @@ async def test_lifespans_isolate_two_apps_of_the_same_service(runtime_settings, 
         boundary.get(API_URL + "/.well-known/dev-jwks.json").respond(
             200, json={"keys": [internal_signing_key.as_dict(private=False)]}
         )
-        async with accounts_lifespan(first, "clubs", runtime_settings) as first_client:
+        async with accounts_lifespan(
+            first, "clubs", AccountsSettings(api_url=API_URL), runtime_settings
+        ) as first_client:
             assert first.state.inh_accounts is first_client
 
             async def fail_during_startup():
-                async with accounts_lifespan(second, "clubs", runtime_settings) as second_client:
+                async with accounts_lifespan(
+                    second, "clubs", AccountsSettings(api_url=API_URL), runtime_settings
+                ) as second_client:
                     assert second.state.inh_accounts is second_client and second_client is not first_client
                     raise RuntimeError("later resource failed")
 
@@ -108,3 +113,11 @@ async def test_accounts_dependency_override_is_shared_by_auth_and_route(internal
     assert response.status_code == 200 and response.json() == uid
     assert calls == [sdk]
     await sdk.aclose()
+
+
+@pytest.mark.asyncio
+async def test_outgoing_bot_client_needs_no_verification_keys(runtime_settings):
+    with respx.mock(assert_all_mocked=True, assert_all_called=False):
+        async with accounts_client("printers-bot", AccountsSettings(api_url=API_URL), runtime_settings) as client:
+            assert client.api_url == API_URL
+            assert client.environment == runtime_settings.environment

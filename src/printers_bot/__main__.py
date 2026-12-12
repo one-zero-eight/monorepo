@@ -11,10 +11,10 @@ from src.printers_bot.app import bot, create_dispatcher  # noqa: E402
 
 
 async def main() -> None:
-    from src.accounts_runtime import accounts_lifespan
-    from src.printers_bot.config import settings
+    from src.accounts_runtime import accounts_client
+    from src.printers_bot.config import root_settings, settings
 
-    async with accounts_lifespan(None, "printers-bot", settings) as accounts:
+    async with accounts_client("printers-bot", settings.accounts, root_settings) as accounts:
         dispatcher = create_dispatcher()
         try:
             api_client.start(accounts)

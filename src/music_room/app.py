@@ -18,14 +18,14 @@ from src.common_fastapi import (
     tune_fastapi,
 )
 from src.logging_ import logger
-from src.music_room.config import settings
+from src.music_room.config import root_settings, settings
 from src.music_room.notifications import run_booking_notifications
 from src.music_room.storage import SQLAlchemyStorage
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    async with accounts_lifespan(app, "music-room", settings) as accounts:
+    async with accounts_lifespan(app, "music-room", settings.accounts, root_settings) as accounts:
         storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
         notifications: asyncio.Task[None] | None = None
         try:

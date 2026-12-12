@@ -9,10 +9,9 @@ from starlette.middleware.cors import CORSMiddleware
 from src.accounts_runtime import accounts_lifespan
 from src.common_config import Environment
 from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, tune_fastapi
-from src.config_root_schema import load_root_settings
 from src.logging_ import logger
 from src.schedule import docs
-from src.schedule.config import settings
+from src.schedule.config import root_settings, settings
 from src.schedule.modules.predefined.storage import JsonPredefinedUsers
 from src.schedule.modules.predefined.utils import setup_predefined_data_from_object
 from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
@@ -38,7 +37,7 @@ def setup_predefined_data_from_file() -> None:
 async def lifespan(app: FastAPI):
     from src.schedule.modules.ics.utils import close_internal_integration_clients, start_internal_integration_clients
 
-    async with accounts_lifespan(app, "schedule", settings) as accounts:
+    async with accounts_lifespan(app, "schedule", settings.accounts, root_settings) as accounts:
         storage = SQLAlchemyStorage.from_url(settings.db_url.get_secret_value())
         app.state.sql_storage = storage
 
@@ -112,7 +111,7 @@ popule_openapi_tags(app, src.schedule.modules.tags.routes)
 app.include_router(src.schedule.modules.users.routes.router)
 popule_openapi_tags(app, src.schedule.modules.users.routes)
 
-if load_root_settings().environment == Environment.DEVELOPMENT:
+if root_settings.environment == Environment.DEVELOPMENT:
     import logging
 
     logger.warning("Enable sqlalchemy logging")

@@ -15,7 +15,7 @@ from src.common_fastapi import (
 )
 from src.logging_ import logger
 
-from .config import settings
+from .config import root_settings, settings
 
 _OMNIDESK_TIMEOUT_S = 30.0
 
@@ -24,7 +24,7 @@ _OMNIDESK_TIMEOUT_S = 30.0
 async def lifespan(app: FastAPI):
     from src.accounts_runtime import accounts_lifespan
 
-    async with accounts_lifespan(app, "student-affairs", settings):
+    async with accounts_lifespan(app, "student-affairs", settings.accounts, root_settings):
         app.state.httpx_client = httpx.AsyncClient(timeout=_OMNIDESK_TIMEOUT_S)
         try:
             yield

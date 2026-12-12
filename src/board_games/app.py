@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
-from src.board_games.config import settings
+from src.board_games.config import root_settings, settings
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
@@ -23,7 +23,7 @@ async def lifespan(app: FastAPI):
     from src.board_games.mongo import document_models
     from src.common_minio import setup_minio
 
-    async with accounts_lifespan(app, "board-games", settings):
+    async with accounts_lifespan(app, "board-games", settings.accounts, root_settings):
         beanie_store = await setup_beanie(settings.mongo.uri, "board_games", document_models)
         minio_store = setup_minio(settings.minio)
 

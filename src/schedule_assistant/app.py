@@ -16,7 +16,7 @@ from src.accounts_runtime import accounts_lifespan
 from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, tune_fastapi
 from src.logging_ import logger
 from src.schedule_assistant import docs
-from src.schedule_assistant.config import settings
+from src.schedule_assistant.config import root_settings, settings
 
 
 @asynccontextmanager
@@ -25,7 +25,7 @@ async def lifespan(app: FastAPI):
     from src.schedule_assistant.modules.bookings.jobs import resume_jobs, stop_background_jobs
     from src.schedule_assistant.storage import clear_engine_cache, get_engine, get_session_factory
 
-    async with accounts_lifespan(app, "schedule-assistant", settings) as accounts:
+    async with accounts_lifespan(app, "schedule-assistant", settings.accounts, root_settings) as accounts:
         engine = get_engine()
         app.state.engine = engine
         app.state.sessionmaker = get_session_factory()

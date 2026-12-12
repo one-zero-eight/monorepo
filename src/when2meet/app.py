@@ -15,7 +15,7 @@ from src.common_fastapi import (
 )
 from src.logging_ import logger
 
-from .config import settings
+from .config import root_settings, settings
 
 
 @asynccontextmanager
@@ -24,7 +24,7 @@ async def lifespan(app: FastAPI):
     from src.when2meet.modules.events.routes import room_booking_transport
     from src.when2meet.mongo import document_models
 
-    async with accounts_lifespan(app, "when2meet", settings) as accounts:
+    async with accounts_lifespan(app, "when2meet", settings.accounts, root_settings) as accounts:
         beanie_store = await setup_beanie(settings.mongo.uri, settings.service_name, document_models)
         app.state.beanie_store = beanie_store
 

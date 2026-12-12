@@ -6,10 +6,11 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, FastAPI, Request
 
-from src.common_config import ServiceSettingsBase
+from src.common_config import AccountsSettings
 from src.logging_ import logger
 
 if TYPE_CHECKING:
+    from src.config_root_schema import Settings
     from src.inh_accounts_sdk import InNoHassleAccounts
 
 
@@ -21,30 +22,36 @@ AccountsDep = Annotated["InNoHassleAccounts", Depends(request_accounts)]
 
 
 @asynccontextmanager
-async def accounts_lifespan(
-    app: FastAPI | None, service: str, settings: ServiceSettingsBase
+async def accounts_client(
+    service: str, accounts: AccountsSettings, root: Settings
 ) -> AsyncGenerator[InNoHassleAccounts]:
-    from src.auth.openapi import validate_routes
-    from src.config_root_schema import load_root_settings
     from src.inh_accounts_sdk import InNoHassleAccounts
 
-    if app is not None:
-        validate_routes(app, service)
-    root = load_root_settings()
     client = InNoHassleAccounts(
         service_name=service,
         environment=root.environment,
-        api_url=settings.accounts.resolve_api_url("accounts", root.environment),
-        api_key=settings.accounts.api_key,
+        api_url=accounts.resolve_api_url("accounts", root.environment),
+        api_key=accounts.api_key,
         local_signing_key=root.local_signing_key,
         logger=logger,
     )
     try:
-        await client.update_key_set()
-        if app is not None:
-            app.state.inh_accounts = client
         yield client
     finally:
-        if app is not None and getattr(app.state, "inh_accounts", None) is client:
-            del app.state.inh_accounts
         await client.aclose()
+
+
+@asynccontextmanager
+async def accounts_lifespan(
+    app: FastAPI, service: str, accounts: AccountsSettings, root: Settings
+) -> AsyncGenerator[InNoHassleAccounts]:
+    from src.auth.openapi import validate_routes
+
+    validate_routes(app, service)
+    async with accounts_client(service, accounts, root) as client:
+        await client.update_key_set()
+        app.state.inh_accounts = client
+        try:
+            yield client
+        finally:
+            del app.state.inh_accounts

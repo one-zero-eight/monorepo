@@ -14,7 +14,7 @@ from src.common_fastapi import (
 )
 from src.logging_ import logger
 
-from .config import settings
+from .config import root_settings, settings
 
 
 @asynccontextmanager
@@ -25,7 +25,7 @@ async def lifespan(app: FastAPI):
     from src.clubs.mongo import document_models
     from src.common_minio import setup_minio
 
-    async with accounts_lifespan(app, "clubs", settings):
+    async with accounts_lifespan(app, "clubs", settings.accounts, root_settings):
         beanie_store = await setup_beanie(settings.mongo.uri, "clubs", document_models)
         minio_store = setup_minio(settings.minio)
 

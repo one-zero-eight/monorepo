@@ -14,7 +14,7 @@ from src.common_fastapi import (
 )
 from src.logging_ import logger
 
-from .config import settings
+from .config import root_settings, settings
 
 
 @asynccontextmanager
@@ -23,7 +23,7 @@ async def lifespan(app: FastAPI):
     from src.common_beanie import setup_beanie
     from src.tabletennis.mongo import document_models
 
-    async with accounts_lifespan(app, "tabletennis", settings):
+    async with accounts_lifespan(app, "tabletennis", settings.accounts, root_settings):
         beanie_store = await setup_beanie(settings.mongo.uri, "tabletennis", document_models)
         app.state.beanie_store = beanie_store
 

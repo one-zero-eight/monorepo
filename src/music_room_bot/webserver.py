@@ -21,7 +21,7 @@ from src.common_fastapi import (
     tune_fastapi,
 )
 from src.logging_ import logger
-from src.music_room_bot.config import settings
+from src.music_room_bot.config import root_settings, settings
 from src.music_room_bot.dependencies import S2SDep
 
 router = APIRouter(tags=["Notifications"], route_class=AutoDeriveResponsesAPIRoute)
@@ -56,7 +56,7 @@ async def notify_user_about_booking(booking: BookingInfo, _: S2SDep, request: Re
 async def lifespan(app: FastAPI):
     from src.music_room_bot.api_client import api_client
 
-    async with accounts_lifespan(app, "music-room-bot", settings) as accounts:
+    async with accounts_lifespan(app, "music-room-bot", settings.accounts, root_settings) as accounts:
         api_client.start(accounts)
         yield
 

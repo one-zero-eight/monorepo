@@ -22,10 +22,9 @@ from src.common_fastapi import (
     popule_openapi_tags,
     tune_fastapi,
 )
-from src.config_root_schema import load_root_settings
 from src.logging_ import logger
 
-from .config import settings
+from .config import root_settings, settings
 
 DESCRIPTION = """
 ### About this project
@@ -47,14 +46,14 @@ async def lifespan(app: FastAPI):
     from src.room_booking.modules.bookings.ews_traffic import capture_ews_traffic
     from src.room_booking.modules.bookings.exchange_repository import exchange_booking_repository
 
-    async with accounts_lifespan(app, "room-booking", settings):
+    async with accounts_lifespan(app, "room-booking", settings.accounts, root_settings):
         traffic = ExitStack()
         if settings.exchange.traffic_dir is not None:
             directory = traffic.enter_context(capture_ews_traffic(Path(settings.exchange.traffic_dir), "room-booking"))
             logger.warning(f"EWS traffic capture is on: every Outlook request and response is saved to {directory}")
 
         exchange_subscription_task: asyncio.Task[None] | None = None
-        if load_root_settings().environment != Environment.TESTING:
+        if root_settings.environment != Environment.TESTING:
             await exchange_booking_repository.start_inbox_poller()
 
             async def print_exchanglelib_status_and_start_subscription():
@@ -84,7 +83,7 @@ async def lifespan(app: FastAPI):
         try:
             yield
         finally:
-            if load_root_settings().environment != Environment.TESTING:
+            if root_settings.environment != Environment.TESTING:
                 if exchange_subscription_task is not None:
                     exchange_subscription_task.cancel()
                     try:
