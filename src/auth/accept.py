@@ -120,10 +120,15 @@ class Alternatives:
         object.__setattr__(self, "options", options)
 
     async def verify(self, request: Request, bearer: BearerDep, accounts: AccountsDep) -> Auth | None:
+        from src.inh_accounts_sdk import VerificationKeysUnavailableError
+
         headers = request.headers.getlist("Authorization")
         claims = None
         if len(headers) == 1 and bearer and bearer.credentials:
-            claims = await accounts.verify(bearer.credentials)
+            try:
+                claims = await accounts.verify(bearer.credentials)
+            except VerificationKeysUnavailableError as error:
+                raise HTTPException(503, "Verification keys unavailable") from error
         invalid = bool(headers) and claims is None
         matched = None if invalid else next((option for option in self.options if option.matches(claims)), None)
         logger.info(

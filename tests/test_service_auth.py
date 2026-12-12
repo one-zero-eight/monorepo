@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserJWT
 from src.auth.openapi import configure_service_openapi, validate_routes
-from src.inh_accounts_sdk import InNoHassleAccounts
+from src.inh_accounts_sdk import InNoHassleAccounts, VerificationKeysUnavailableError
 
 UID = "507f1f77bcf86cd799439011"
 Other = "507f1f77bcf86cd799439012"
@@ -135,3 +135,12 @@ def test_startup_rejects_misplaced_grants(path, options):
 def test_typos_fail_on_declaration():
     with pytest.raises(ValueError):
         ServiceJWT("music-room/boo", act_sub="uid")
+
+
+def test_verification_outage_is_not_an_invalid_token(app, monkeypatch):
+    async def unavailable(token):
+        raise VerificationKeysUnavailableError
+
+    monkeypatch.setattr(app.state.inh_accounts, "verify", unavailable)
+    response = TestClient(app).get("/profile", headers={"Authorization": "Bearer token"})
+    assert response.status_code == 503

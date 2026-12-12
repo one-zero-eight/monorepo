@@ -15,7 +15,7 @@ from pydantic import SecretStr
 from src.auth import ServiceClaims, UserClaims
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.common_config import ServiceToServiceSettings
-from src.inh_accounts_sdk import InNoHassleAccounts
+from src.inh_accounts_sdk import InNoHassleAccounts, VerificationKeysUnavailableError
 from src.logging_ import logger
 
 UID = "507f1f77bcf86cd799439011"
@@ -133,7 +133,10 @@ async def test_unknown_kid_is_rejected_if_accounts_unavailable(accounts, make_in
     new = OKPKey.generate_key("Ed25519", {"kid": "rotated"})
     with respx.mock(assert_all_mocked=True) as boundary:
         boundary.get(accounts.api_url + "/.well-known/dev-jwks.json").respond(503)
-        assert await accounts.verify(make_internal_token("clubs", uid=UID, key=new)) is None
+        for _ in range(2):
+            with pytest.raises(VerificationKeysUnavailableError):
+                await accounts.verify(make_internal_token("clubs", uid=UID, key=new))
+        assert len(boundary.calls) == 1
     await accounts.aclose()
 
 
@@ -220,7 +223,7 @@ async def test_official_committed_dev_jwks_is_sufficient_offline(
 
     path = tmp_path / "dev-jwks.json"
     path.write_text(json.dumps({"keys": [internal_signing_key.as_dict(private=False)]}))
-    monkeypatch.setattr(module, "_DEV_JWKS_PATH", path)
+    monkeypatch.setattr(module, "DEV_JWKS_PATH", path)
     sdk = InNoHassleAccounts(service_name="clubs", environment="development")
     with respx.mock(assert_all_mocked=True, assert_all_called=False):
         await sdk.update_key_set()
@@ -282,6 +285,7 @@ async def test_concurrent_dev_refreshes_leave_one_complete_private_cache_file(
         )
         tokens = await asyncio.gather(*(accounts.dev_internal_token("clubs") for _ in range(12)))
         assert tokens == [token] * 12
+        assert len(boundary.calls) == 1
     files = list((tmp_path / ".cache/innohassle").iterdir())
     assert len(files) == 1 and files[0].read_text() == token
     assert files[0].stat().st_mode & 0o777 == 0o600

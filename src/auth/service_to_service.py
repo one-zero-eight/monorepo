@@ -4,7 +4,7 @@ import httpx
 
 from src.auth.scopes import ACCOUNTS_ID_HEADER, TELEGRAM_ID_HEADER
 from src.common_config import ServiceToServiceSettings
-from src.inh_accounts_sdk import InNoHassleAccounts
+from src.inh_accounts_sdk import OFFICIAL_ACCOUNTS_HOSTS, InNoHassleAccounts
 
 
 class ServiceToServiceAuth(httpx.Auth):
@@ -16,7 +16,7 @@ class ServiceToServiceAuth(httpx.Auth):
         self.audience = audience
         self.api_url = target.resolve_api_url(audience, accounts.environment)
         self.origin = httpx.URL(self.api_url)
-        self.uses_gateway = self.origin.host in {"api.innohassle.ru", "p.inh.tatar", "gateway"}
+        self.uses_gateway = self.origin.host in OFFICIAL_ACCOUNTS_HOSTS or self.origin.host == "gateway"
         if accounts.environment == "production" and not self.uses_gateway:
             raise ValueError("Service-to-service requests must use the gateway in production")
 

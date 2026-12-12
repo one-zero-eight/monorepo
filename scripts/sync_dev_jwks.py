@@ -2,17 +2,12 @@
 
 import argparse
 import json
-from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
 from joserfc.jwk import KeySet, KeySetSerialization
 
-ROOT = Path(__file__).resolve().parents[1]
-OUTPUT_PATHS = {
-    "inh_accounts_dev_jwks.json": ROOT / "inh_accounts_dev_jwks.json",
-    "src/inh_accounts_dev_jwks.json": ROOT / "src/inh_accounts_dev_jwks.json",
-}
+from src.inh_accounts_sdk import DEV_JWKS_PATH, OFFICIAL_ACCOUNTS_HOSTS
 
 
 def validate_dev_jwks(data: dict) -> KeySetSerialization:
@@ -39,12 +34,11 @@ def validate_dev_jwks(data: dict) -> KeySetSerialization:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api-url", default="https://api.innohassle.ru/accounts/v0")
-    parser.add_argument("--output", choices=tuple(OUTPUT_PATHS), default="src/inh_accounts_dev_jwks.json")
     args = parser.parse_args()
     parsed = urlparse(args.api_url)
-    if parsed.scheme != "https" or parsed.hostname not in {"api.innohassle.ru", "p.inh.tatar"}:
+    if parsed.scheme != "https" or parsed.hostname not in OFFICIAL_ACCOUNTS_HOSTS:
         parser.error("The committed development trust root must come from the official Accounts over HTTPS")
-    output = OUTPUT_PATHS[args.output]
+    output = DEV_JWKS_PATH
     if output.is_symlink():
         parser.error("The committed public JWKS output must not be a symlink")
     response = httpx.get(args.api_url.rstrip("/") + "/.well-known/dev-jwks.json", timeout=10)

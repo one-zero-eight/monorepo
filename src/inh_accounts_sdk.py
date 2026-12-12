@@ -1,22 +1,20 @@
 """Accounts API and internal token verification."""
 
 import asyncio
-import base64
 import datetime as dtm
-import hmac
+import hashlib
 import json
 import logging
-import os
 import tempfile
 import time as tm
-from collections import OrderedDict
+from collections import defaultdict
 from pathlib import Path
-from threading import Lock
 from urllib.parse import urlparse
 
 import httpx
-from joserfc import jwt
-from joserfc.errors import JoseError
+from cachetools import TTLCache
+from joserfc import jws, jwt
+from joserfc.errors import InvalidKeyIdError, JoseError
 from joserfc.jwk import KeySet, KeySetSerialization, OKPKey
 from joserfc.jwt import JWTClaimsRegistry
 from pydantic import BaseModel, SecretStr
@@ -25,15 +23,36 @@ from src.auth.claims import Claims, UserClaims, parse_claims
 
 _USER_CACHE_TTL_SECONDS = 300
 _USER_CACHE_MAXSIZE = 1024
-_DEV_JWKS_PATH = Path(__file__).with_name("inh_accounts_dev_jwks.json")
+DEV_JWKS_PATH = Path(__file__).with_name("inh_accounts_dev_jwks.json")
 
 
-def _peek(token: str, part: int) -> dict:
-    value = token.split(".")[part]
-    result = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
-    if not isinstance(result, dict):
-        raise TypeError("Invalid JWT object")
-    return result
+OFFICIAL_ACCOUNTS_HOSTS = frozenset({"api.innohassle.ru", "p.inh.tatar"})
+
+
+class VerificationKeysUnavailableError(Exception):
+    """Accounts could not provide signing keys during rotation."""
+
+
+def _cached_token(path: Path) -> str | None:
+    if not path.exists():
+        return None
+    token = path.read_text()
+    payload = jws.extract_compact(token.encode()).payload
+    if payload and json.loads(payload)["exp"] > tm.time() + 60:
+        return token
+    return None
+
+
+def _save_token(path: Path, token: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(token)
+            stream.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 class TelegramInfo(BaseModel):
@@ -107,9 +126,12 @@ class InNoHassleAccounts:
         self._http: httpx.AsyncClient | None = None
         self._last_key_refresh = float("-inf")
         self._refresh_lock = asyncio.Lock()
-        self._user_cache: OrderedDict[str, tuple[float, UserSchema]] = OrderedDict()
-        self._user_cache_lock = Lock()
-        self._pending_user_requests: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Task[UserSchema | None]] = {}
+        self._refresh_failed = False
+        self._token_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._user_cache = TTLCache(
+            maxsize=_USER_CACHE_MAXSIZE, ttl=_USER_CACHE_TTL_SECONDS, timer=self._user_cache_time
+        )
+        self._pending_user_requests: dict[str, asyncio.Task[UserSchema | None]] = {}
 
     def api_key_value(self) -> str | None:
         return self.api_key.get_secret_value() if isinstance(self.api_key, SecretStr) else self.api_key
@@ -123,14 +145,11 @@ class InNoHassleAccounts:
         return self._http
 
     async def aclose(self) -> None:
-        pending = [
-            task for (loop, _), task in list(self._pending_user_requests.items()) if loop is asyncio.get_running_loop()
-        ]
+        pending = list(self._pending_user_requests.values())
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
-        with self._user_cache_lock:
-            self._user_cache.clear()
+        self._user_cache.clear()
         if self._http is not None:
             await self._http.aclose()
             self._http = None
@@ -144,39 +163,56 @@ class InNoHassleAccounts:
         return result
 
     async def update_key_set(self) -> None:
-        # Only the official Accounts may use the committed development trust root.
-        if (
-            self.environment != "production"
-            and urlparse(self.api_url).hostname in {"api.innohassle.ru", "p.inh.tatar"}
-            and _DEV_JWKS_PATH.exists()
-        ):
-            self.key_set = json.loads(await asyncio.to_thread(_DEV_JWKS_PATH.read_text))
-        elif self.environment == "production" or not self.local_key:
-            self.key_set = await self.get_key_set()
-        if self.key_set is not None:
-            KeySet.import_key_set(self.key_set)
+        official = urlparse(self.api_url).hostname in OFFICIAL_ACCOUNTS_HOSTS
+        match self.environment:
+            case "development" | "testing" if official and DEV_JWKS_PATH.exists():
+                keys = json.loads(await asyncio.to_thread(DEV_JWKS_PATH.read_text))
+                KeySet.import_key_set(keys)
+                self.key_set = keys
+            case "development" | "testing" if self.local_key:
+                self.key_set = None
+            case _:
+                self.key_set = await self.get_key_set()
+
+    async def _refresh_keys(self) -> None:
+        async with self._refresh_lock:
+            if tm.monotonic() - self._last_key_refresh < 5:
+                if self._refresh_failed:
+                    raise VerificationKeysUnavailableError
+                return
+            self._last_key_refresh = tm.monotonic()
+            try:
+                self.key_set = await self.get_key_set()
+            except (httpx.HTTPError, ValueError, TypeError, KeyError, JoseError) as error:
+                self._refresh_failed = True
+                self.logger.error("Accounts JWKS refresh failed: %s", type(error).__name__)
+                raise VerificationKeysUnavailableError from error
+            self._refresh_failed = False
+
+    def _decode(self, token: str) -> jwt.Token:
+        keys = list(self.key_set["keys"]) if self.key_set else []
+        if self.local_key:
+            keys = [self.local_key, *(key for key in keys if key.get("kid") != "local")]
+        key_set = KeySet.import_key_set({"keys": keys}) if keys else KeySet([])
+        return jwt.decode(token, key_set, algorithms=["Ed25519"])
 
     async def verify(self, token: str) -> Claims | None:
         try:
-            header = _peek(token, 0)
-            kid = header.get("kid")
-            if header.get("alg") != "Ed25519" or not isinstance(kid, str) or not kid:
+            try:
+                decoded = self._decode(token)
+            except InvalidKeyIdError:
+                if self.local_key and self.key_set is None:
+                    return None
+                await self._refresh_keys()
+                decoded = self._decode(token)
+            kid = decoded.header.get("kid")
+            if not isinstance(kid, str) or not kid:
                 return None
-            keys: KeySetSerialization | None
-            if kid == "local" and self.local_key:
-                keys = {"keys": [self.local_key]}
+            if self.local_key and kid == "local":
                 issuer = "innohassle-internal-local"
             else:
                 issuer = "innohassle-internal" if self.environment == "production" else "innohassle-internal-dev"
-                if not any(k.get("kid") == kid for k in (self.key_set or {}).get("keys", [])):
-                    async with self._refresh_lock:
-                        if tm.monotonic() - self._last_key_refresh >= 5:
-                            self._last_key_refresh = tm.monotonic()
-                            self.key_set = await self.get_key_set()
-                keys = self.key_set
-            if keys is None:
-                return None
-            payload = jwt.decode(token, KeySet.import_key_set(keys), algorithms=["Ed25519"]).claims
+            payload = decoded.claims
             JWTClaimsRegistry(
                 iss={"essential": True, "value": issuer},
                 aud={"essential": True, "value": self.service_name},
@@ -186,8 +222,8 @@ class InNoHassleAccounts:
             if payload["aud"] != self.service_name:
                 return None
             return parse_claims(payload, self.service_name)
-        except (ValueError, TypeError, IndexError, KeyError, httpx.HTTPError, JoseError):
-            self.logger.warning("Invalid Accounts credential or unavailable verification keys")
+        except (ValueError, TypeError, IndexError, KeyError, JoseError):
+            self.logger.warning("Invalid Accounts credential")
             return None
 
     def get_authorized_client(self) -> httpx.AsyncClient:
@@ -198,52 +234,23 @@ class InNoHassleAccounts:
     async def dev_internal_token(self, audience: str) -> str:
         if self.environment == "production":
             raise ValueError("Development tokens are disabled in production")
-        # Cache by Accounts, audience and an opaque keyed fingerprint; never put the API key in a path.
         key = self.api_key_value()
         if not key:
             raise ValueError("A development API key or an explicit local_token is required")
-        # Domain-separated HMAC with the random API key creates a cache identifier, not a password verifier.
-        cache_id = hmac.digest(key.encode(), f"inh-dev-cache|{self.api_url}|{audience}".encode(), "sha256").hex()
-        path = Path.home() / ".cache" / "innohassle" / (cache_id + ".jwt")
-
-        def read_cached():
-            return path.read_text() if path.exists() else None
-
-        cached = await asyncio.to_thread(read_cached)
-        if cached and _peek(cached, 1).get("exp", 0) > tm.time() + 60:
-            return cached
-        response = await self.get_authorized_client().post("/dev/internal-token", params={"aud": audience})
-        response.raise_for_status()
-        token = response.json()["access_token"]
-
-        def write_cached():
-            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
-                temporary_path = Path(stream.name)
-                try:
-                    stream.write(token)
-                    stream.close()
-                    os.replace(temporary_path, path)
-                finally:
-                    temporary_path.unlink(missing_ok=True)
-
-        await asyncio.to_thread(write_cached)
-        return token
+        fingerprint = hashlib.sha256(f"{self.api_url}|{key}|{audience}".encode()).hexdigest()[:32]
+        path = Path.home() / ".cache" / "innohassle" / f"{fingerprint}.jwt"
+        async with self._token_locks[audience]:
+            cached = await asyncio.to_thread(_cached_token, path)
+            if cached:
+                return cached
+            response = await self.get_authorized_client().post("/dev/internal-token", params={"aud": audience})
+            response.raise_for_status()
+            token = response.json()["access_token"]
+            await asyncio.to_thread(_save_token, path, token)
+            return token
 
     def _user_cache_time(self) -> float:
         return tm.monotonic()
-
-    def _get_cached_user(self, url: str) -> UserSchema | None:
-        with self._user_cache_lock:
-            cached = self._user_cache.get(url)
-            if cached is None:
-                return None
-            expires_at, user = cached
-            if expires_at <= self._user_cache_time():
-                del self._user_cache[url]
-                return None
-            self._user_cache.move_to_end(url)
-            return user
 
     async def _fetch_user(self, client: httpx.AsyncClient, url: str) -> UserSchema | None:
         response = await client.get(url)
@@ -251,33 +258,21 @@ class InNoHassleAccounts:
             return None
         response.raise_for_status()
         user = UserSchema.model_validate(response.json())
-        now = self._user_cache_time()
-        with self._user_cache_lock:
-            # Discard expired entries before evicting any live least-recently-used entry.
-            if len(self._user_cache) >= _USER_CACHE_MAXSIZE:
-                expired = [key for key, (expires_at, _) in self._user_cache.items() if expires_at <= now]
-                for key in expired:
-                    del self._user_cache[key]
-            self._user_cache[url] = (now + _USER_CACHE_TTL_SECONDS, user)
-            self._user_cache.move_to_end(url)
-            while len(self._user_cache) > _USER_CACHE_MAXSIZE:
-                self._user_cache.popitem(last=False)
+        self._user_cache[url] = user
         return user
 
     async def _get_user_by_url(self, client: httpx.AsyncClient, url: str) -> UserSchema | None:
-        user = self._get_cached_user(url)
+        user = self._user_cache.get(url)
         if user is not None:
             return user.model_copy(deep=True)
-        # A shared SDK can be used by multiple application/test loops; never await a task from another loop.
-        key = (asyncio.get_running_loop(), url)
-        pending = self._pending_user_requests.get(key)
+        pending = self._pending_user_requests.get(url)
         if pending is None:
             pending = asyncio.create_task(self._fetch_user(client, url))
-            self._pending_user_requests[key] = pending
+            self._pending_user_requests[url] = pending
 
             def finish_request(task: asyncio.Task[UserSchema | None]) -> None:
-                if self._pending_user_requests.get(key) is task:
-                    del self._pending_user_requests[key]
+                if self._pending_user_requests.get(url) is task:
+                    del self._pending_user_requests[url]
                 # Retrieve errors even if every waiter was cancelled; active waiters still receive the exception.
                 if not task.cancelled():
                     task.exception()

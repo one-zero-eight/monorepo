@@ -30,7 +30,7 @@ def user_payload(user_id: str = "u-1", *, admin: bool = False) -> dict[str, Any]
 
 
 @pytest_asyncio.fixture
-async def accounts() -> AsyncGenerator[InNoHassleAccounts]:
+async def accounts(clock) -> AsyncGenerator[InNoHassleAccounts]:
     sdk = InNoHassleAccounts(service_name="clubs", environment="testing", api_url=API_URL, api_key=_TEST_API_JWT)
     try:
         yield sdk
@@ -39,9 +39,9 @@ async def accounts() -> AsyncGenerator[InNoHassleAccounts]:
 
 
 @pytest.fixture
-def clock(accounts: InNoHassleAccounts, monkeypatch: pytest.MonkeyPatch) -> list[float]:
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     now = [0.0]
-    monkeypatch.setattr(accounts, "_user_cache_time", lambda: now[0])
+    monkeypatch.setattr(InNoHassleAccounts, "_user_cache_time", lambda self: now[0])
     return now
 
 

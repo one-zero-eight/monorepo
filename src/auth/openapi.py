@@ -64,6 +64,7 @@ def apply_service_openapi(app: FastAPI, schema: dict[str, Any], production: bool
             responses = operation.setdefault("responses", {})
             responses.setdefault("401", {"description": "Missing or invalid credential"})
             responses.setdefault("403", {"description": "Operation not permitted"})
+            responses.setdefault("503", {"description": "Verification keys unavailable"})
             security = []
             if production and UserJWT() in policy.options:
                 schema["components"]["securitySchemes"]["Session"] = {

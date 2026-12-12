@@ -127,30 +127,16 @@ def test_production_validation_never_echoes_local_private_key():
     assert pem not in str(error.value) and "BEGIN PRIVATE KEY" not in str(error.value)
 
 
-@pytest.mark.parametrize("output", list(sync.OUTPUT_PATHS))
-def test_jwks_sync_writes_only_the_selected_public_asset(output, tmp_path, monkeypatch):
-    paths = {name: tmp_path / name for name in sync.OUTPUT_PATHS}
-    for path in paths.values():
-        path.parent.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(sync, "OUTPUT_PATHS", paths)
-    monkeypatch.setattr(sys, "argv", ["sync", "--api-url", "https://p.inh.tatar/accounts/v0", "--output", output])
+def test_jwks_sync_writes_the_sdk_asset(tmp_path, monkeypatch):
+    output = tmp_path / "inh_accounts_dev_jwks.json"
+    monkeypatch.setattr(sync, "DEV_JWKS_PATH", output)
+    monkeypatch.setattr(sys, "argv", ["sync", "--api-url", "https://p.inh.tatar/accounts/v0"])
     key = OKPKey.generate_key("Ed25519", {"kid": "fixture"})
     data = {"keys": [key.as_dict(private=False)]}
     with respx.mock(assert_all_mocked=True) as boundary:
         boundary.get("https://p.inh.tatar/accounts/v0/.well-known/dev-jwks.json").respond(200, json=data)
         sync.main()
-    assert json.loads(paths[output].read_text()) == data
-    assert all(not path.exists() for name, path in paths.items() if name != output)
-
-
-@pytest.mark.parametrize(
-    "output", ["../settings.yaml", "/outside/settings.yaml", "src/../../settings.yaml", "settings.yaml"]
-)
-def test_jwks_sync_rejects_arbitrary_output_before_http(output, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["sync", "--output", output])
-    with respx.mock(assert_all_mocked=True, assert_all_called=False), pytest.raises(SystemExit) as error:
-        sync.main()
-    assert error.value.code == 2
+    assert json.loads(output.read_text()) == data
 
 
 def test_jwks_sync_refuses_an_asset_symlink_without_overwriting_target(tmp_path, monkeypatch):
@@ -158,8 +144,8 @@ def test_jwks_sync_refuses_an_asset_symlink_without_overwriting_target(tmp_path,
     target.write_text("must stay unchanged")
     output = tmp_path / "inh_accounts_dev_jwks.json"
     output.symlink_to(target)
-    monkeypatch.setattr(sync, "OUTPUT_PATHS", {"inh_accounts_dev_jwks.json": output})
-    monkeypatch.setattr(sys, "argv", ["sync", "--output", "inh_accounts_dev_jwks.json"])
+    monkeypatch.setattr(sync, "DEV_JWKS_PATH", output)
+    monkeypatch.setattr(sys, "argv", ["sync"])
     with respx.mock(assert_all_mocked=True, assert_all_called=False), pytest.raises(SystemExit) as error:
         sync.main()
     assert error.value.code == 2 and target.read_text() == "must stay unchanged"
