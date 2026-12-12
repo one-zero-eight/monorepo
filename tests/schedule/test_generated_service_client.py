@@ -1,16 +1,14 @@
 """Read personal calendars through the generated Schedule client."""
 
 import httpx
-import pytest
 
 from src.clients.schedule import ScheduleClient
-from src.clients.schedule.exceptions import ApiError
 from src.schedule.config import settings
 from tests.schedule.test_parser_compatibility import CALENDAR
 
 
 def test_generated_ai_client_roundtrips_catalog_calendar_and_real_user_identity(
-    schedule_client, schedule_portal, make_service_token, parser_headers, monkeypatch, tmp_path
+    schedule_client, schedule_portal, make_service_token, parser_headers, auth_header_factory, monkeypatch, tmp_path
 ):
     monkeypatch.setattr(settings, "predefined_dir", tmp_path)
     created = schedule_client.post(
@@ -25,6 +23,14 @@ def test_generated_ai_client_roundtrips_catalog_calendar_and_real_user_identity(
         headers=parser_headers,
     )
     assert uploaded.status_code == 201
+    actor = "507f1f77bcf86cd799439011"
+    headers = auth_header_factory(actor, "guard-author@innopolis.university")
+    assert (
+        schedule_client.post(
+            "/users/me/favorites", headers=headers, params={"group_alias": "generated-group"}
+        ).status_code
+        == 200
+    )
 
     async def roundtrip() -> None:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=schedule_client.app)) as http:
@@ -36,21 +42,13 @@ def test_generated_ai_client_roundtrips_catalog_calendar_and_real_user_identity(
                     + make_service_token("schedule/ai-tools", actor="507f1f77bcf86cd799439011")
                 },
             )
-            actor = "507f1f77bcf86cd799439011"
             me = await client.users_get_me(x__innohassle__user__id=actor)
             assert me.innohassle_id == actor
             catalog = await client.event_groups_list_event_groups(x__innohassle__user__id=actor)
             assert [group.id for group in catalog.event_groups] == [created.json()["id"]]
-            calendar = await client.ics_get_event_group_ics_by_alias(
-                "generated-group", me.id, "group", x__innohassle__user__id=actor
-            )
+            calendar = await client.ics_get_current_user_schedule(x__innohassle__user__id=actor)
             assert "UID:parser-compat@example.test" in calendar
             assert "SUMMARY:Parser compatibility" in calendar
-            with pytest.raises(ApiError) as error:
-                await client.ics_get_event_group_ics_by_alias(
-                    "generated-group", 0, "group", x__innohassle__user__id=actor
-                )
-            assert error.value.status_code == 403
 
     schedule_portal.call(roundtrip)
 
@@ -88,5 +86,5 @@ def test_generated_schedule_client_has_no_unconfirmed_publishing_or_admin_method
         "users_get_me",
         "users_get_predefined",
         "ics_get_sport_current_user_schedule",
-        "ics_get_event_group_ics_by_alias",
+        "ics_get_current_user_schedule",
     }
