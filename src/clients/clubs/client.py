@@ -58,7 +58,7 @@ class ClubsClient:
     async def __aexit__(self, *exc_info: object) -> None:
         await self.aclose()
 
-    async def get_clubs_list_clubs__get(
+    async def clubs_get_clubs_list(
         self,
         x__innohassle__user__id: str | None = None,
         *,
@@ -113,7 +113,7 @@ class ClubsClient:
             )
             raise validation_error from error
 
-    async def get_all_leaders_leaders__get(
+    async def leaders_get_all_leaders(
         self,
         x__innohassle__user__id: str | None = None,
         *,
@@ -168,7 +168,7 @@ class ClubsClient:
             )
             raise validation_error from error
 
-    async def list_clubs_s2s_clubs__get(
+    async def clubs_s2s_list_clubs(
         self,
         *,
         timeout: float | None = None,
@@ -218,7 +218,7 @@ class ClubsClient:
             )
             raise validation_error from error
 
-    async def get_club_s2s_clubs_by_id__id__get(
+    async def clubs_s2s_get_club(
         self,
         id: PydanticObjectId,
         *,
@@ -273,7 +273,7 @@ class ClubsClient:
             )
             raise validation_error from error
 
-    async def get_clubs_owned_by_s2s_clubs_owned_by__innohassle_id__get(
+    async def clubs_s2s_get_clubs_owned_by(
         self,
         innohassle_id: str,
         *,

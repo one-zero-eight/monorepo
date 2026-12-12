@@ -92,9 +92,6 @@ class UsersGetUserParams(BaseModel):
 
 class UsersSetIsUsingMusicRoomParams(BaseModel):
     is_using_music_room: bool
-    telegram_id: int | None = None
-    email: str | None = None
-    alias: str | None = None
 
 
 class UsersGetRemainingDailyHoursParams(BaseModel):

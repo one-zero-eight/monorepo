@@ -806,89 +806,6 @@ class MusicRoomClient:
             )
             raise validation_error from error
 
-    async def users_set_is_using_music_room(
-        self,
-        is_using_music_room: bool,
-        telegram_id: int | None = None,
-        email: str | None = None,
-        alias: str | None = None,
-        x__innohassle__user__id: str | None = None,
-        x__telegram__user__id: int | None = None,
-        *,
-        timeout: float | None = None,
-    ) -> Any:
-        try:
-            path = "/users/is_using_music_room"
-
-            params = UsersSetIsUsingMusicRoomParams(
-                is_using_music_room=is_using_music_room,
-                telegram_id=telegram_id,
-                email=email,
-                alias=alias,
-            )
-            query: list[tuple[str, str]] = []
-            query.extend(serialize_query("is_using_music_room", params.is_using_music_room))
-            if params.telegram_id is not None:
-                query.extend(serialize_query("telegram_id", params.telegram_id))
-            if params.email is not None:
-                query.extend(serialize_query("email", params.email))
-            if params.alias is not None:
-                query.extend(serialize_query("alias", params.alias))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-            if x__innohassle__user__id is not None:
-                set_header(
-                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
-                )
-            if x__telegram__user__id is not None:
-                set_header(
-                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
-                )
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.POST,
-                url=f"{self._base_url}{path}",
-                params=tuple(query),
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(Any).validate_python(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 503:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
     async def users_get_me(
         self,
         x__innohassle__user__id: str | None = None,
@@ -1000,6 +917,77 @@ class MusicRoomClient:
         try:
             if response.status_code == 200:
                 return ViewUser.model_validate(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 422:
+                detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+
+            raise ApiError(response.status_code, response.text, response=response)
+        except ClientError:
+            raise
+        except Exception as error:
+            validation_error = ResponseValidationError(
+                response.status_code, response, error
+            )
+            raise validation_error from error
+
+    async def users_set_is_using_music_room(
+        self,
+        is_using_music_room: bool,
+        x__innohassle__user__id: str | None = None,
+        x__telegram__user__id: int | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> Any:
+        try:
+            path = "/users/me/is_using_music_room"
+
+            params = UsersSetIsUsingMusicRoomParams(
+                is_using_music_room=is_using_music_room,
+            )
+            query: list[tuple[str, str]] = []
+            query.extend(serialize_query("is_using_music_room", params.is_using_music_room))
+
+            headers = dict(self._headers)
+            set_header(headers, "Accept", "application/json", default=True)
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+            if x__telegram__user__id is not None:
+                set_header(
+                    headers, "X-Telegram-User-Id", serialize_simple(x__telegram__user__id)
+                )
+
+        except ClientError:
+            raise
+        except Exception as error:
+            raise RequestValidationError(error) from error
+
+        try:
+            response = await self._client.request(
+                method=HttpMethods.POST,
+                url=f"{self._base_url}{path}",
+                params=tuple(query),
+                headers=headers,
+                timeout=self._timeout if timeout is None else timeout,
+            )
+        except ClientError:
+            raise
+        except Exception as error:
+            raise TransportError(error) from error
+
+        try:
+            if response.status_code == 200:
+                return TypeAdapter(Any).validate_python(response.json())
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
