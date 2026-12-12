@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException
 
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserDep, UserJWT
 from src.clients.clubs import ClubsClient
-from src.events.clubs_client import ClubsDep, list_all_clubs, list_owned_clubs
+from src.events.clubs_client import list_all_clubs, list_owned_clubs
 from src.events.config import settings
 from src.events.schemas import EventViewer, UserRoles
 
@@ -24,15 +24,12 @@ def has_role(auth: Auth, emails: list[str]) -> bool:
     return any(entry.casefold() == email for entry in emails)
 
 
-def event_viewer(auth: PublicOrAiDep) -> EventViewer | None:
+def event_viewer(auth: Auth | None) -> EventViewer | None:
     if auth is None:
         return None
     return EventViewer(
         innohassle_id=auth.user.uid, email=auth.user.email, is_moderator=has_role(auth, settings.moderator_emails)
     )
-
-
-EventViewerDep = Annotated[EventViewer | None, Depends(event_viewer)]
 
 
 async def resolve_user_roles(auth: Auth, clubs_client: ClubsClient) -> UserRoles:
@@ -52,23 +49,6 @@ async def resolve_user_roles(auth: Auth, clubs_client: ClubsClient) -> UserRoles
         is_club_moderator=is_club_moderator,
         clubs=clubs,
     )
-
-
-async def get_user_roles(auth: UserDep, clubs_client: ClubsDep) -> UserRoles:
-    return await resolve_user_roles(auth, clubs_client)
-
-
-async def get_ai_roles(auth: UserOrAiDep, clubs_client: ClubsDep) -> UserRoles:
-    return await resolve_user_roles(auth, clubs_client)
-
-
-async def get_optional_ai_roles(auth: PublicOrAiDep, clubs_client: ClubsDep) -> UserRoles | None:
-    return await resolve_user_roles(auth, clubs_client) if auth else None
-
-
-UserRolesDep = Annotated[UserRoles, Depends(get_user_roles)]
-AiRolesDep = Annotated[UserRoles, Depends(get_ai_roles)]
-OptionalAiRolesDep = Annotated[UserRoles | None, Depends(get_optional_ai_roles)]
 
 
 async def ensure_moderator(auth: UserDep) -> Auth:

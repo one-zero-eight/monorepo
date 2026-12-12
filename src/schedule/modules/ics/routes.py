@@ -10,19 +10,19 @@ from pydantic import HttpUrl
 from starlette.responses import FileResponse, Response, StreamingResponse
 
 from src.accounts_runtime import AccountsDep
-from src.auth import PublicDep
+from src.auth import PublicDep, UserDep
 from src.auth.openapi import FORBIDDEN
 from src.logging_ import logger
 from src.schedule.dependencies import (
-    AiCurrentUserIdDep,
-    CurrentUserIdDep,
     EventGroupRepoDep,
     EventsDep,
     MusicRoomDep,
     RoomBookingDep,
     ScheduleAssistantDep,
     SportHttpDep,
+    UserOrAiDep,
     UserRepoDep,
+    resolve_local_user,
 )
 from src.schedule.exceptions import EventGroupNotFoundException, ObjectNotFound
 from src.schedule.modules.ics.utils import (
@@ -54,12 +54,13 @@ router = APIRouter(prefix="", tags=["ICS"], route_class=AutoDeriveResponsesAPIRo
     tags=["Users"],
 )
 async def get_current_user_schedule(
-    user_id: AiCurrentUserIdDep, users: UserRepoDep, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep
+    auth: UserOrAiDep, users: UserRepoDep, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep
 ) -> StreamingResponse:
     """
     Get schedule in ICS format for the current user
     """
 
+    user_id = await resolve_local_user(auth.user, users)
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
@@ -125,12 +126,13 @@ async def get_user_schedule(
     tags=["Users"],
 )
 async def get_music_room_current_user_schedule(
-    user_id: CurrentUserIdDep, users: UserRepoDep, *, music_room: MusicRoomDep
+    auth: UserDep, users: UserRepoDep, *, music_room: MusicRoomDep
 ) -> Response:
     """
     Get schedule in ICS format for the current user
     """
 
+    user_id = await resolve_local_user(auth.user, users)
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
@@ -183,12 +185,13 @@ async def get_music_room_user_schedule(
     tags=["Users"],
 )
 async def get_sport_current_user_schedule(
-    user_id: AiCurrentUserIdDep, users: UserRepoDep, accounts: AccountsDep, *, sport_http: SportHttpDep
+    auth: UserOrAiDep, users: UserRepoDep, accounts: AccountsDep, *, sport_http: SportHttpDep
 ) -> Response:
     """
     Get schedule in ICS format for the current user
     """
 
+    user_id = await resolve_local_user(auth.user, users)
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
@@ -239,13 +242,12 @@ async def get_sport_user_schedule(
     },
     tags=["Users"],
 )
-async def get_events_current_user_schedule(
-    user_id: CurrentUserIdDep, users: UserRepoDep, *, events: EventsDep
-) -> Response:
+async def get_events_current_user_schedule(auth: UserDep, users: UserRepoDep, *, events: EventsDep) -> Response:
     """
     Get schedule in ICS format for the current user
     """
 
+    user_id = await resolve_local_user(auth.user, users)
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
@@ -296,11 +298,12 @@ async def get_events_user_schedule(
     },
     tags=["Users"],
 )
-async def get_moodle_user_schedule(user_id: CurrentUserIdDep, users: UserRepoDep) -> Response:
+async def get_moodle_user_schedule(auth: UserDep, users: UserRepoDep) -> Response:
     """
     Get schedule in ICS format for the current user
     """
 
+    user_id = await resolve_local_user(auth.user, users)
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
@@ -356,7 +359,7 @@ async def get_moodle_current_user_schedule(user_id: int, access_key: str, users:
         400: {"description": "Calendar can't be processed by the server"},
     },
 )
-async def check_calendar_url(user_id: CurrentUserIdDep, calendar_url: HttpUrl) -> Response:
+async def check_calendar_url(_: UserDep, calendar_url: HttpUrl) -> Response:
     """
     Check if calendar url can be processed by the server
     """
@@ -515,11 +518,12 @@ async def get_event_group_ics_by_alias(
     },
 )
 async def get_current_user_room_bookings(
-    user_id: CurrentUserIdDep, users: UserRepoDep, *, room_booking: RoomBookingDep
+    auth: UserDep, users: UserRepoDep, *, room_booking: RoomBookingDep
 ) -> Response:
     """
     Get bookings in ICS format for the room bookings
     """
+    user_id = await resolve_local_user(auth.user, users)
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()

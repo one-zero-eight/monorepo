@@ -4,7 +4,7 @@ from starlette.responses import Response
 
 from src.events.calendars import published_calendar
 from src.events.clubs_client import ClubsDep
-from src.events.dependencies import AiRolesDep, UserOrAiDep
+from src.events.dependencies import UserOrAiDep, resolve_user_roles
 from src.events.schemas import MeOut
 
 router = APIRouter(
@@ -15,8 +15,9 @@ router = APIRouter(
 
 
 @router.get("/me")
-async def get_me(roles: AiRolesDep) -> MeOut:
+async def get_me(auth: UserOrAiDep, clubs_client: ClubsDep) -> MeOut:
     """Get the current user's roles and owned clubs."""
+    roles = await resolve_user_roles(auth, clubs_client)
     role_names: list[str] = []
     if roles.is_club_leader:
         role_names.append("club-leader")

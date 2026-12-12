@@ -5,7 +5,7 @@ import httpx
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserDep, UserJWT
+from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserJWT
 from src.clients.events import EventsClient
 from src.clients.music_room import MusicRoomClient
 from src.clients.room_booking import RoomBookingClient
@@ -105,14 +105,4 @@ async def resolve_local_user(user: UserClaims, users: SqlUserRepository) -> int:
     return user_id
 
 
-async def get_current_user_id(auth: UserDep, users: UserRepoDep) -> int:
-    return await resolve_local_user(auth.user, users)
-
-
-async def get_ai_current_user_id(auth: UserOrAiDep, users: UserRepoDep) -> int:
-    return await resolve_local_user(auth.user, users)
-
-
-CurrentUserIdDep = Annotated[int, Depends(get_current_user_id)]
-AiCurrentUserIdDep = Annotated[int, Depends(get_ai_current_user_id)]
 ParserOrAdminDep = Annotated[Auth, Depends(require_parser_or_admin)]

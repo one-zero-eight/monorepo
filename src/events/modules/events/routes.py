@@ -12,7 +12,7 @@ from src.auth import PublicDep
 from src.events import repo as events_repo
 from src.events.calendars import published_calendar
 from src.events.clubs_client import ClubsDep
-from src.events.dependencies import AiRolesDep, EventViewerDep, ModeratorDep, OptionalAiRolesDep
+from src.events.dependencies import ModeratorDep, PublicOrAiDep, UserOrAiDep, event_viewer, resolve_user_roles
 from src.events.images_repo import images_repo
 from src.events.mongo import EnrollmentType, Event, PublicEvent
 from src.events.schemas import EventListItem, EventOut
@@ -44,11 +44,12 @@ async def list_events(
     from_: Annotated[TZAwareDateTime | None, Query(alias="from")] = None,
     to_: Annotated[TZAwareDateTime | None, Query(alias="to")] = None,
     club_id: Annotated[str | None, Query(alias="club")] = None,
-    viewer: EventViewerDep = None,
+    auth: PublicOrAiDep = None,
     *,
     clubs_client: ClubsDep,
 ) -> list[EventListItem]:
     """List published events; defaults to the current month window."""
+    viewer = event_viewer(auth)
     now = utcnow()
     from_dt = from_ if from_ is not None else now
     to_dt = to_ if to_ is not None else now + dtm.timedelta(days=30)
@@ -75,16 +76,18 @@ async def get_events_ics(_: PublicDep, *, clubs_client: ClubsDep) -> Response:
 
 
 @router.get("/{id}")
-async def get_event(id: PydanticObjectId, roles: OptionalAiRolesDep, *, clubs_client: ClubsDep) -> EventOut:
+async def get_event(id: PydanticObjectId, auth: PublicOrAiDep, *, clubs_client: ClubsDep) -> EventOut:
     """Get a published event."""
+    roles = await resolve_user_roles(auth, clubs_client) if auth else None
     event, public = await _get_published_or_404(id)
     hosts = await resolve_public_hosts(public.data.hosts, clubs_client=clubs_client)
     return build_event_out(event, public, hosts, roles)
 
 
 @router.post("/{id}/enroll")
-async def enroll(id: PydanticObjectId, roles: AiRolesDep, *, clubs_client: ClubsDep) -> EventOut:
+async def enroll(id: PydanticObjectId, auth: UserOrAiDep, *, clubs_client: ClubsDep) -> EventOut:
     """Enroll the current user in the event (stores email)."""
+    roles = await resolve_user_roles(auth, clubs_client)
     event, public = await _get_published_or_404(id)
     enrollment = public.data.enrollment
     if (
@@ -102,8 +105,9 @@ async def enroll(id: PydanticObjectId, roles: AiRolesDep, *, clubs_client: Clubs
 
 
 @router.post("/{id}/unenroll")
-async def unenroll(id: PydanticObjectId, roles: AiRolesDep, *, clubs_client: ClubsDep) -> EventOut:
+async def unenroll(id: PydanticObjectId, auth: UserOrAiDep, *, clubs_client: ClubsDep) -> EventOut:
     """Unenroll the current user from the event."""
+    roles = await resolve_user_roles(auth, clubs_client)
     event, public = await _get_published_or_404(id)
     if roles.email in public.enrolled_emails:
         public.enrolled_emails.remove(roles.email)
