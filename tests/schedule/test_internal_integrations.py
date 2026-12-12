@@ -74,11 +74,19 @@ def test_room_booking_calendar_uses_current_contract(
     assert event.decoded("dtstart") == dtm.datetime(2026, 10, 15, 10, tzinfo=dtm.UTC)
 
 
-def test_room_booking_not_configured(schedule_client: TestClient, user_headers: dict[str, str], monkeypatch):
-    monkeypatch.setattr(schedule_client.app.state, "room_booking", None)
-    response = schedule_client.get("/users/me/room-bookings.ics", headers=user_headers)
+@pytest.mark.parametrize(
+    "client, name, calendar",
+    [
+        ("room_booking", "Room Booking", "room-bookings"),
+        ("music_room", "Music Room", "music-room"),
+        ("events", "Events", "events"),
+    ],
+)
+def test_disabled_personal_calendar_returns_503(schedule_client, user_headers, monkeypatch, client, name, calendar):
+    monkeypatch.setattr(schedule_client.app.state, client, None)
+    response = schedule_client.get(f"/users/me/{calendar}.ics", headers=user_headers)
     assert response.status_code == 503
-    assert response.json()["detail"] == "Room Booking integration is disabled"
+    assert response.json()["detail"] == f"{name} integration is disabled"
 
 
 def test_events_rejects_unpublished_export(schedule_client: TestClient):
