@@ -160,7 +160,8 @@ async def _generate_ics_from_multiple(
         vevents = calendar.walk(name="VEVENT")
         for vevent in vevents:
             vevent: icalendar.Event
-            vevent["x-wr-origin"] = calendar["x-wr-calname"]
+            if "x-wr-calname" in calendar:
+                vevent["x-wr-origin"] = calendar["x-wr-calname"]
             yield vevent.to_ical()
     if external_ics is not None:
         external_calendar = icalendar.Calendar.from_ical(external_ics)
@@ -170,17 +171,13 @@ async def _generate_ics_from_multiple(
     yield b"END:VCALENDAR"
 
 
-async def selected_event_group_aliases(user: ViewUser, assistant: ScheduleAssistantClient) -> set[str]:
-    predefined = await predefined_repository.get_user_predefined(user.email, assistant)
-    return (set(user.favorite_event_groups) | set(predefined)) - set(user.hidden_event_groups)
-
-
 async def get_personal_event_groups_ics(
     user: ViewUser,
     event_groups: SqlEventGroupRepository,
     assistant: ScheduleAssistantClient,
 ) -> AsyncGenerator[bytes]:
-    nonhidden = await selected_event_group_aliases(user, assistant)
+    predefined = await predefined_repository.get_user_predefined(user.email, assistant)
+    nonhidden = (set(user.favorite_event_groups) | set(predefined)) - set(user.hidden_event_groups)
     paths = set()
     external_aliases = set(nonhidden)
     for event_group_alias in nonhidden:

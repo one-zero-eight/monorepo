@@ -19,15 +19,12 @@ from src.schedule.dependencies import (
     EventGroupRepoDep,
     EventsDep,
     MusicRoomDep,
-    PublicOrAiDep,
     RoomBookingDep,
     ScheduleAssistantDep,
     SportHttpDep,
     UserRepoDep,
-    resolve_local_user,
 )
 from src.schedule.exceptions import EventGroupNotFoundException, ObjectNotFound
-from src.schedule.modules.event_groups.schemas import CalendarExportType
 from src.schedule.modules.ics.utils import (
     generate_ics_from_url,
     get_all_events_ics,
@@ -38,7 +35,6 @@ from src.schedule.modules.ics.utils import (
     get_personal_music_room_ics,
     get_personal_room_bookings,
     get_personal_sport_ics,
-    selected_event_group_aliases,
 )
 from src.schedule.modules.users.linked import LinkedCalendarView
 from src.schedule.utils import locate_ics_by_path
@@ -48,6 +44,7 @@ router = APIRouter(prefix="", tags=["ICS"], route_class=AutoDeriveResponsesAPIRo
 
 @router.get(
     "/users/me/all.ics",
+    response_class=StreamingResponse,
     responses={
         200: {
             "description": "ICS file with schedule based on favorites (non-hidden)",
@@ -57,7 +54,7 @@ router = APIRouter(prefix="", tags=["ICS"], route_class=AutoDeriveResponsesAPIRo
     tags=["Users"],
 )
 async def get_current_user_schedule(
-    user_id: CurrentUserIdDep, users: UserRepoDep, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep
+    user_id: AiCurrentUserIdDep, users: UserRepoDep, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep
 ) -> StreamingResponse:
     """
     Get schedule in ICS format for the current user
@@ -460,26 +457,12 @@ async def get_event_group_ics_by_alias(
     export_type: str,
     event_group_alias: str,
     event_groups: EventGroupRepoDep,
-    users: UserRepoDep,
-    auth: PublicOrAiDep,
+    _: PublicDep,
     assistant: ScheduleAssistantDep,
     user_agent: Annotated[str | None, Header()] = None,
 ):
-    """
-    Get an event group calendar by alias. Delegated web exports are limited to the user's selected groups.
-    """
-
+    """Get a public event group calendar by alias."""
     event_group_alias = unquote(event_group_alias)
-    if auth is not None and auth.via_ai:
-        actor_id = await resolve_local_user(auth.user, users)
-        if user_id != actor_id or export_type not in {CalendarExportType.GROUP, CalendarExportType.WEB}:
-            raise HTTPException(403, "Access denied, not enough permissions")
-        if export_type == CalendarExportType.WEB:
-            user = await users.read(actor_id)
-            if user is None or event_group_alias not in await selected_event_group_aliases(
-                user.model_copy(update={"email": auth.user.email}), assistant
-            ):
-                raise EventGroupNotFoundException()
     event_group = await event_groups.read_by_alias(event_group_alias)
     logger.info(f"User-Agent: {user_agent}")
 

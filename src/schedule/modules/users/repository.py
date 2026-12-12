@@ -3,7 +3,7 @@ __all__ = ["SqlUserRepository"]
 import secrets
 import string
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -81,38 +81,31 @@ class SqlUserRepository:
             result[email] = user_id
         return result
 
-    async def read_id_by_email(self, email: str) -> int | None:
-        session = self.session
-        return await session.scalar(select(User.id).where(User.email == email))
-
-    async def read_id_by_innohassle_id(self, innohassle_id: str) -> int | None:
-        session = self.session
-        user_id = await session.scalar(select(User.id).where(User.innohassle_id == innohassle_id))
-        return user_id
-
-    async def update_innohassle_id(self, user_id: int, innohassle_id: str) -> None:
-        session = self.session
-        q = update(User).where(User.id == user_id).values(innohassle_id=innohassle_id)
-        await session.execute(q)
-
     async def fetch_user_id_or_create(self, actor: UserClaims) -> int | None:
-        innohassle_id = actor.uid
-        user_id = await self.read_id_by_innohassle_id(innohassle_id)
-        if user_id is not None:
-            return user_id
+        query = select(User).where(or_(User.innohassle_id == actor.uid, User.email == actor.email))
+        matches = (await self.session.scalars(query)).all()
+        if not matches:
+            created = await self.create(CreateUser(email=actor.email, name=actor.name, innohassle_id=actor.uid))
+            return created.id
 
-        user_id = await self.read_id_by_email(actor.email)
-        if user_id is not None:
-            await self.update_innohassle_id(user_id, innohassle_id)
-            return user_id
-
-        user = CreateUser(
-            email=actor.email,
-            name=actor.name,
-            innohassle_id=innohassle_id,
-        )
-        user_id = (await self.create(user)).id
-        return user_id
+        # Never move calendar credentials between Accounts identities on an email collision.
+        if len(matches) != 1:
+            return None
+        user = matches[0]
+        if user.innohassle_id is None:
+            link = (
+                update(User)
+                .where(User.id == user.id, User.innohassle_id.is_(None))
+                .values(innohassle_id=actor.uid)
+                .returning(User.id)
+            )
+            return await self.session.scalar(link)
+        if user.innohassle_id != actor.uid:
+            return None
+        if user.email != actor.email:
+            user.email = actor.email
+            await self.session.flush()
+        return user.id
 
     async def add_favorite(self, user_id: int, group_alias: str) -> ViewUser:
         session = self.session

@@ -1,5 +1,4 @@
 __all__ = [
-    "CalendarExportType",
     "CreateEventGroup",
     "CreateEventGroupWithoutTags",
     "ListEventGroupsResponse",
@@ -9,7 +8,6 @@ __all__ = [
 
 import datetime as dtm
 from collections.abc import Iterable
-from enum import StrEnum
 from pathlib import PurePath
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -106,11 +104,6 @@ class UpdateEventGroup(BaseModel):
     @classmethod
     def _validate_path(cls, v: str | None):
         return _validate_event_group_path(v)
-
-
-class CalendarExportType(StrEnum):
-    GROUP = "group"
-    WEB = "web"
 
 
 class ListEventGroupsResponse(BaseModel):

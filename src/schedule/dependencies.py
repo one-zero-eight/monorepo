@@ -88,7 +88,6 @@ AiTools = ServiceJWT("schedule/ai-tools", act_sub="uid")
 Parser = ServiceJWT("schedule/import-schedule", act_sub="all")
 
 UserOrAiDep = Annotated[Auth, Depends(Accept(User, AiTools))]
-PublicOrAiDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))]
 PublicOrAiOrParserDep = Annotated[Auth | None, Depends(Accept(User, AiTools, Parser, NoToken()))]
 ParserDep = Annotated[Auth, Depends(Accept(Parser))]
 

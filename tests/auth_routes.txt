@@ -199,7 +199,7 @@ schedule GET /me/check-calendar-url-to-link UserJWT
 schedule GET /music-room.ics UserJWT, NoToken
 schedule GET /tags/ UserJWT, NoToken
 schedule GET /users/me UserJWT, ServiceJWT(schedule/ai-tools, act_sub=uid)
-schedule GET /users/me/all.ics UserJWT
+schedule GET /users/me/all.ics UserJWT, ServiceJWT(schedule/ai-tools, act_sub=uid)
 schedule GET /users/me/events.ics UserJWT
 schedule GET /users/me/moodle.ics UserJWT
 schedule GET /users/me/music-room.ics UserJWT
@@ -217,7 +217,7 @@ schedule GET /users/{user_id}/room-bookings.ics UserJWT, NoToken
 schedule GET /users/{user_id}/sport.ics UserJWT, NoToken
 schedule GET /users/{user_id}/workshops.ics UserJWT, NoToken
 schedule GET /workshops.ics UserJWT, NoToken
-schedule GET /{event_group_alias}.ics UserJWT, ServiceJWT(schedule/ai-tools, act_sub=uid), NoToken
+schedule GET /{event_group_alias}.ics UserJWT, NoToken
 schedule PATCH /users/me/linked UserJWT
 schedule POST /event-groups/ ServiceJWT(schedule/import-schedule, act_sub=all)
 schedule POST /event-groups/batch-create-or-read ServiceJWT(schedule/import-schedule, act_sub=all)

@@ -29,9 +29,7 @@ class CreateUser(BaseModel):
 
 
 class ViewUser(BaseModel):
-    """
-    Represents a user instance from the database excluding sensitive information.
-    """
+    """The current user’s profile and calendar settings."""
 
     id: int
     email: str

@@ -41,7 +41,9 @@ def selected_calendars(schedule_client, parser_headers, actor_headers, monkeypat
         groups[alias] = response.json()
         upload = schedule_client.put(
             f"/event-groups/{groups[alias]['id']}/schedule.ics",
-            files={"ics_file": ("schedule.ics", CALENDAR, "text/calendar")},
+            files={
+                "ics_file": ("schedule.ics", CALENDAR.replace(b"Parser compatibility", alias.encode()), "text/calendar")
+            },
             headers=parser_headers,
         )
         assert upload.status_code == 201
@@ -69,7 +71,7 @@ def selected_calendars(schedule_client, parser_headers, actor_headers, monkeypat
     return me["id"]
 
 
-def test_ai_uses_current_accounts_profile_and_nonhidden_predefined(
+def test_ai_reads_the_same_profile_and_predefined_groups_as_the_user(
     schedule_client, selected_calendars, ai_headers, actor_headers
 ):
     assert (
@@ -94,39 +96,28 @@ def test_ai_uses_current_accounts_profile_and_nonhidden_predefined(
     assert me.json()["email"] == EMAIL
     assert me.json()["innohassle_id"] == ACTOR_ID
     assert me.json()["favorite_event_groups"] == ["favorite"]
-    assert me.json()["moodle_calendar_authtoken"] is None
-    assert me.json()["linked_calendars"] == {}
-    assert (
-        schedule_client.get("/users/me", headers=actor_headers).json()["moodle_calendar_authtoken"] == "test-moodle-key"
-    )
-    assert schedule_client.get("/users/me/predefined", headers=ai_headers).json() == {"event_groups": ["predefined"]}
-    assert schedule_client.get("/users/me/predefined", headers=actor_headers).json() == {
-        "event_groups": ["predefined", "hidden"]
-    }
+    assert me.json() == schedule_client.get("/users/me", headers=actor_headers).json()
+    assert me.json()["moodle_calendar_authtoken"] == "test-moodle-key"
+    assert me.json()["linked_calendars"]["private"]["url"] == "https://calendar.test/?key=test-only"
+    for headers in (ai_headers, actor_headers):
+        assert schedule_client.get("/users/me/predefined", headers=headers).json() == {
+            "event_groups": ["predefined", "hidden"]
+        }
 
 
-def test_ai_calendar_selection_uses_real_actor_and_shared_favorites_predefined_minus_hidden(
-    schedule_client, selected_calendars, ai_headers
+def test_ai_personal_calendar_uses_the_same_visible_groups(
+    schedule_client, selected_calendars, ai_headers, actor_headers
 ):
-    for alias, expected in (("favorite", 200), ("predefined", 200), ("hidden", 404), ("outside", 404)):
-        response = schedule_client.get(
-            f"/{alias}.ics", params={"user_id": selected_calendars, "export_type": "web"}, headers=ai_headers
-        )
-        assert response.status_code == expected
-    # An explicit public group projection is still public, but does not invent user_id=0 for AI.
-    assert (
-        schedule_client.get(
-            "/outside.ics", params={"user_id": selected_calendars, "export_type": "group"}, headers=ai_headers
-        ).status_code
-        == 200
-    )
-    assert (
-        schedule_client.get(
-            "/outside.ics", params={"user_id": 0, "export_type": "group"}, headers=ai_headers
-        ).status_code
-        == 403
-    )
-    assert schedule_client.get("/outside.ics", params={"user_id": 0, "export_type": "group"}).status_code == 200
+    for headers in (ai_headers, actor_headers):
+        response = schedule_client.get("/users/me/all.ics", headers=headers)
+        assert response.status_code == 200
+        assert b"SUMMARY:favorite" in response.content
+        assert b"SUMMARY:predefined" in response.content
+        assert b"SUMMARY:hidden" not in response.content
+        assert b"SUMMARY:outside" not in response.content
+    params = {"user_id": selected_calendars, "export_type": "group"}
+    assert schedule_client.get("/outside.ics", params=params).status_code == 200
+    assert schedule_client.get("/outside.ics", params=params, headers=ai_headers).status_code == 403
 
 
 def test_ai_cannot_use_another_users_id_or_access_key(
@@ -148,7 +139,7 @@ def test_ai_cannot_use_another_users_id_or_access_key(
     )
 
 
-@pytest.mark.parametrize("path", ["/users/me/all.ics", "/users/me/music-room.ics", "/tags/", "/events.ics"])
+@pytest.mark.parametrize("path", ["/users/me/music-room.ics", "/tags/", "/events.ics"])
 def test_ai_cannot_read_other_unmarked_operations(schedule_client, ai_headers, path):
     assert schedule_client.get(path, headers=ai_headers).status_code == 403
 
@@ -255,6 +246,13 @@ def test_ai_predefined_uses_fresh_accounts_email_without_reassigning_local_ident
     assert me["id"] == original_id
     assert me["email"] == new_email
     assert schedule_client.get("/users/me/predefined", headers=ai_headers).json() == {"event_groups": ["current-group"]}
+
+
+def test_matching_email_cannot_rebind_another_accounts_profile(schedule_client, actor_headers, make_internal_token):
+    original = schedule_client.get("/users/me", headers=actor_headers).json()
+    other = make_internal_token("schedule", scope=AI, act_sub=OTHER_ID, email=EMAIL)
+    assert schedule_client.get("/users/me", headers={"Authorization": "Bearer " + other}).status_code == 401
+    assert schedule_client.get("/users/me", headers=actor_headers).json() == original
 
 
 def test_admin_actor_does_not_remove_ai_profile_restrictions(schedule_client, make_internal_token):

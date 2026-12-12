@@ -9,7 +9,6 @@ from src.schedule.dependencies import (
     CurrentUserIdDep,
     EventGroupRepoDep,
     ScheduleAssistantDep,
-    UserOrAiDep,
     UserRepoDep,
 )
 from src.schedule.exceptions import EventGroupNotFoundException, ObjectNotFound
@@ -28,7 +27,7 @@ router = APIRouter(
 
 
 @router.get("/me", responses={200: {"description": "Current user info"}})
-async def get_me(user_id: AiCurrentUserIdDep, users: UserRepoDep, auth: UserOrAiDep) -> ViewUser:
+async def get_me(user_id: AiCurrentUserIdDep, users: UserRepoDep) -> ViewUser:
     """
     Get current user info if authenticated
     """
@@ -36,11 +35,6 @@ async def get_me(user_id: AiCurrentUserIdDep, users: UserRepoDep, auth: UserOrAi
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
-    if auth.via_ai:
-        # AI calendar selection needs preferences, not embedded upstream credentials/URLs.
-        return user.model_copy(
-            update={"email": auth.user.email, "moodle_calendar_authtoken": None, "linked_calendars": {}}
-        )
     return user
 
 
@@ -50,7 +44,7 @@ class UserPredefinedGroupsResponse(BaseModel):
 
 @router.get("/me/predefined", responses={200: {"description": "Predefined event groups for user"}})
 async def get_predefined(
-    user_id: AiCurrentUserIdDep, users: UserRepoDep, auth: UserOrAiDep, assistant: ScheduleAssistantDep
+    user_id: AiCurrentUserIdDep, users: UserRepoDep, assistant: ScheduleAssistantDep
 ) -> UserPredefinedGroupsResponse:
     """
     Get predefined event groups for user
@@ -58,10 +52,7 @@ async def get_predefined(
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
-    delegated = auth.via_ai
-    groups = await predefined_repository.get_user_predefined(auth.user.email if delegated else user.email, assistant)
-    if delegated:
-        groups = [alias for alias in groups if alias not in user.hidden_event_groups]
+    groups = await predefined_repository.get_user_predefined(user.email, assistant)
     return UserPredefinedGroupsResponse(event_groups=groups)
 
 
