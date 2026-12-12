@@ -3,7 +3,7 @@ __all__ = ["app"]
 import asyncio
 import pprint
 import time as tm
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from pathlib import Path
 
 import exchangelib.errors
@@ -14,7 +14,6 @@ from pydantic import BaseModel
 from starlette.middleware.cors import CORSMiddleware
 
 from src.accounts_runtime import accounts_lifespan
-from src.common_config import Environment
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
@@ -46,52 +45,44 @@ async def lifespan(app: FastAPI):
     from src.room_booking.modules.bookings.ews_traffic import capture_ews_traffic
     from src.room_booking.modules.bookings.exchange_repository import exchange_booking_repository
 
-    async with accounts_lifespan(app, "room-booking", settings.accounts, root_settings):
-        traffic = ExitStack()
+    async with accounts_lifespan(app, "room-booking", settings.accounts, root_settings), AsyncExitStack() as stack:
         if settings.exchange.traffic_dir is not None:
-            directory = traffic.enter_context(capture_ews_traffic(Path(settings.exchange.traffic_dir), "room-booking"))
+            directory = stack.enter_context(capture_ews_traffic(Path(settings.exchange.traffic_dir), "room-booking"))
             logger.warning(f"EWS traffic capture is on: every Outlook request and response is saved to {directory}")
 
-        exchange_subscription_task: asyncio.Task[None] | None = None
-        if root_settings.environment != Environment.TESTING:
-            await exchange_booking_repository.start_inbox_poller()
+        await exchange_booking_repository.start_inbox_poller()
+        stack.push_async_callback(exchange_booking_repository.stop_inbox_poller)
 
-            async def print_exchanglelib_status_and_start_subscription():
-                status = await exchange_booking_repository.get_server_status()
-                if status:
-                    logger.info(f"Exchange server status: {status}")
-                else:
-                    logger.error("Failed to get exchange server status")
+        async def maintain_exchange_subscription():
+            status = await exchange_booking_repository.get_server_status()
+            if status:
+                logger.info(f"Exchange server status: {status}")
+            else:
+                logger.error("Failed to get exchange server status")
 
-                if settings.exchange.ews_callback_url is not None:
-                    logger.info(f"Starting exchange subscription to {settings.exchange.ews_callback_url}")
+            if settings.exchange.ews_callback_url is not None:
+                logger.info(f"Starting exchange subscription to {settings.exchange.ews_callback_url}")
 
-                    while True:
-                        now = tm.monotonic()
-                        if (
-                            exchange_booking_repository.last_callback_time is None
-                            or (now - exchange_booking_repository.last_callback_time) > 60 * 2
-                        ):
-                            subscription = await exchange_booking_repository.push_subscription(
-                                callback_url=settings.exchange.ews_callback_url
-                            )
-                            logger.info(f"Exchange subscription started: {subscription=}")
-                        await asyncio.sleep(60)
+                while True:
+                    now = tm.monotonic()
+                    if (
+                        exchange_booking_repository.last_callback_time is None
+                        or (now - exchange_booking_repository.last_callback_time) > 60 * 2
+                    ):
+                        subscription = await exchange_booking_repository.push_subscription(
+                            callback_url=settings.exchange.ews_callback_url
+                        )
+                        logger.info(f"Exchange subscription started: {subscription=}")
+                    await asyncio.sleep(60)
 
-            exchange_subscription_task = asyncio.create_task(print_exchanglelib_status_and_start_subscription())
+        exchange_subscription_task = asyncio.create_task(maintain_exchange_subscription())
 
         try:
             yield
         finally:
-            if root_settings.environment != Environment.TESTING:
-                if exchange_subscription_task is not None:
-                    exchange_subscription_task.cancel()
-                    try:
-                        await exchange_subscription_task
-                    except asyncio.CancelledError:
-                        pass
-                await exchange_booking_repository.stop_inbox_poller()
-            traffic.close()
+            exchange_subscription_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await exchange_subscription_task
 
 
 app = FastAPI(
@@ -121,7 +112,7 @@ app = FastAPI(
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="room_booking")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="room_booking")
 
 app.add_middleware(
     CORSMiddleware,

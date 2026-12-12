@@ -54,7 +54,7 @@ This is the API for Student Affairs project developed by one-zero-eight communit
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="student_affairs")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="student_affairs")
 
 
 # CORS settings

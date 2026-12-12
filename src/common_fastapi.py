@@ -13,7 +13,7 @@ import secrets
 from inspect import cleandoc
 from logging import Logger
 from types import ModuleType
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, status
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
@@ -30,6 +30,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.logging_ import logger
 
 metrics_bearer_scheme = HTTPBearer(auto_error=False)
+
+
+if TYPE_CHECKING:
+    from src.config_root_schema import Settings
 
 
 def configure_metrics(app: FastAPI, namespace: str, api_key: SecretStr) -> None:
@@ -59,6 +63,7 @@ def configure_metrics(app: FastAPI, namespace: str, api_key: SecretStr) -> None:
 
 def tune_fastapi(
     app: FastAPI,
+    root_settings: Settings,
     logger: Logger,
     metrics_namespace: str,
     use_auto_derive_route: bool = True,
@@ -79,10 +84,9 @@ def tune_fastapi(
         register_exception_handlers(app)
 
     from src.auth.openapi import configure_service_openapi
-    from src.config_root_schema import load_root_settings
 
-    configure_service_openapi(app, production=load_root_settings().environment == "production")
-    metrics_settings = load_root_settings().metrics
+    configure_service_openapi(app, production=root_settings.environment == "production")
+    metrics_settings = root_settings.metrics
     if metrics_settings is None:
         return
 

@@ -61,7 +61,7 @@ app = FastAPI(
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="printers")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="printers")
 
 app.add_middleware(
     CORSMiddleware,

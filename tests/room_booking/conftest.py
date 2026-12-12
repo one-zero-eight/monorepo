@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import exchangelib
 import pytest
@@ -22,8 +22,14 @@ def service_headers(make_service_token) -> dict[str, str]:
 def room_booking_client(request: pytest.FixtureRequest) -> Iterator[TestClient]:
     request.getfixturevalue("mock_inh_accounts_http")
     from src.room_booking import app as room_booking_app
+    from src.room_booking.modules.bookings.exchange_repository import exchange_booking_repository
 
-    with TestClient(room_booking_app.app, raise_server_exceptions=False) as client:
+    with (
+        patch.object(exchange_booking_repository, "start_inbox_poller"),
+        patch.object(exchange_booking_repository, "stop_inbox_poller"),
+        patch.object(exchange_booking_repository, "get_server_status", return_value=True),
+        TestClient(room_booking_app.app, raise_server_exceptions=False) as client,
+    ):
         yield client
 
 

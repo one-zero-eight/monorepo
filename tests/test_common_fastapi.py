@@ -1,26 +1,21 @@
 import logging
-from types import SimpleNamespace
 from typing import Annotated
 
 from fastapi import FastAPI, Query
 from fastapi.testclient import TestClient
 from pydantic import EmailStr
 
+from src.common_config import Environment
 from src.common_fastapi import register_exception_handlers, tune_fastapi
+from src.config_root_schema import Settings
 
 
-def test_tune_fastapi_skips_metrics_without_settings(monkeypatch):
-    import src.config_root_schema
-
-    monkeypatch.setattr(
-        src.config_root_schema,
-        "load_root_settings",
-        lambda: SimpleNamespace(metrics=None, environment="testing"),
-    )
+def test_tune_fastapi_skips_metrics_without_settings():
     app = FastAPI()
 
     tune_fastapi(
         app,
+        Settings(environment=Environment.TESTING),
         logger=logging.getLogger(__name__),
         metrics_namespace="test",
         use_auto_derive_route=False,

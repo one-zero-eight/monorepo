@@ -73,6 +73,7 @@ from src.config_root_schema import load_root_settings, require_not_none
 from src.my_service.config_schema import MyServiceSettings
 
 root_settings = load_root_settings()
+environment = root_settings.environment
 settings: MyServiceSettings = require_not_none(
     root_settings.my_service_service,
     "My service settings are not configured, please check your settings file",
@@ -104,7 +105,7 @@ from src.common_fastapi import (
 from src.common_minio import setup_minio
 from src.logging_ import logger
 
-from .config import settings
+from .config import root_settings, settings
 
 
 @asynccontextmanager
@@ -143,7 +144,7 @@ app = FastAPI(
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="board_games")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="board_games")
 
 app.add_middleware(
     CORSMiddleware,

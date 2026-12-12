@@ -113,6 +113,7 @@ PublicOrAiDep = Annotated[Auth | None, Depends(Accept(User, AiTools, NoToken()))
 
 
 def require_schedule_owner(email: str, auth: S2SOrDevDep) -> Auth:
+    # Term rosters and instructor records identify people by university email, not Accounts UID.
     if (
         isinstance(auth.claims, ServiceClaims)
         and auth.claims.act_sub != "all"

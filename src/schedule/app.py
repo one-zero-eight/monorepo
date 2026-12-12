@@ -11,7 +11,7 @@ from src.common_config import Environment
 from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, tune_fastapi
 from src.logging_ import logger
 from src.schedule import docs
-from src.schedule.config import root_settings, settings
+from src.schedule.config import environment, root_settings, settings
 from src.schedule.modules.predefined.storage import JsonPredefinedUsers
 from src.schedule.modules.predefined.utils import setup_predefined_data_from_object
 from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
@@ -84,7 +84,7 @@ app = FastAPI(
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="schedule")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="schedule")
 
 app.add_middleware(
     CORSMiddleware,
@@ -111,7 +111,7 @@ popule_openapi_tags(app, src.schedule.modules.tags.routes)
 app.include_router(src.schedule.modules.users.routes.router)
 popule_openapi_tags(app, src.schedule.modules.users.routes)
 
-if root_settings.environment == Environment.DEVELOPMENT:
+if environment == Environment.DEVELOPMENT:
     import logging
 
     logger.warning("Enable sqlalchemy logging")

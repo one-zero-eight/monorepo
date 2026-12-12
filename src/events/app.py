@@ -69,7 +69,7 @@ publish them, and any authenticated user can view published events and enroll.
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="events")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="events")
 
 # CORS settings
 app.add_middleware(

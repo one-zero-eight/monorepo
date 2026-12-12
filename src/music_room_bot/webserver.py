@@ -74,7 +74,7 @@ app = FastAPI(
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="music_room_bot")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="music_room_bot")
 app.include_router(router)
 # This module owns the router; publish its shared authorization/delivery rules.
 popule_openapi_tags(app, sys.modules[__name__])

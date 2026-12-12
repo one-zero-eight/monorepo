@@ -85,7 +85,7 @@ Useful links:
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="music_room")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="music_room")
 
 app.add_middleware(
     CORSMiddleware,
