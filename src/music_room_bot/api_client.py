@@ -38,7 +38,7 @@ class MusicRoomApi:
     def for_user(self, telegram_id: int) -> MusicRoomUserApi:
         headers = {TELEGRAM_ID_HEADER: str(telegram_id)}
         client = MusicRoomClient(self.http, self.api_url, headers=headers, timeout=TIMEOUT)
-        return MusicRoomUserApi(client, telegram_id)
+        return MusicRoomUserApi(client)
 
     async def export_users_for_receptionists(self) -> tuple[bytes, str]:
         client = MusicRoomClient(self.http, self.api_url, timeout=TIMEOUT)
@@ -57,7 +57,6 @@ async def _export_users(client: MusicRoomClient) -> tuple[bytes, str]:
 @dataclass(frozen=True)
 class MusicRoomUserApi:
     client: MusicRoomClient
-    telegram_id: int
 
     async def start_registration(self) -> tuple[bool | None, str]:
         try:
@@ -164,7 +163,7 @@ class MusicRoomUserApi:
 
     async def submit_still_using_answer(self, is_using_music_room: bool) -> bool:
         try:
-            await self.client.users_set_is_using_music_room(is_using_music_room, telegram_id=self.telegram_id)
+            await self.client.users_set_is_using_music_room(is_using_music_room)
         except ApiError as error:
             if error.status_code not in (403, 404):
                 raise

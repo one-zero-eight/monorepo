@@ -35,7 +35,7 @@ def test_music_room_openapi_keeps_public_paths(music_room_client: TestClient):
         "/users/user_id",
         "/users/get_user",
         "/users/set_status",
-        "/users/is_using_music_room",
+        "/users/me/is_using_music_room",
     }
 
 

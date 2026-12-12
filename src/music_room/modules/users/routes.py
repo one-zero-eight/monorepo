@@ -129,22 +129,8 @@ async def set_user_status(
         return JSONResponse(status_code=404, content={"status": "error, no such user"})
 
 
-@router.post("/users/is_using_music_room")
-async def set_is_using_music_room(
-    user_repo: UserRepoDep,
-    auth: UserOrBotDep,
-    is_using_music_room: bool,
-    telegram_id: int | None = None,
-    email: str | None = None,
-    alias: str | None = None,
-) -> Response:
+@router.post("/users/me/is_using_music_room")
+async def set_is_using_music_room(user_repo: UserRepoDep, auth: UserOrBotDep, is_using_music_room: bool) -> Response:
     actor = await resolve_actor(auth, user_repo)
-    if (
-        (telegram_id is None and email is None and alias is None)
-        or (telegram_id is not None and telegram_id != auth.user.telegram_id)
-        or (email is not None and email != auth.user.email)
-        or (alias is not None and alias != actor.alias)
-    ):
-        raise HTTPException(403, "Not enough permissions")
     actor.is_using_music_room = is_using_music_room
     return JSONResponse(content={"status": "success"})

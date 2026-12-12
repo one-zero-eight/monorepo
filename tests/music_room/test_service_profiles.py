@@ -57,27 +57,18 @@ def test_admin_requests_check_actual_requester_and_no_as_bot_bypass(
     assert all(p["name"] != "as_bot" for p in schema["paths"]["/users/set_status"]["post"].get("parameters", []))
 
 
-def test_non_admin_own_lookup_usage_and_conflicting_targets(music_room_client, registered_user, bot_user_headers):
+def test_usage_answer_only_changes_the_signed_actor(music_room_client, registered_user, bot_user_headers):
     auth = bot_user_headers(REGISTERED_TELEGRAM_ID)
     other = register_other(music_room_client, bot_user_headers)
     for path in ("/users/user_id", "/users/get_user"):
         assert music_room_client.get(path, headers=auth, params={"telegram_id": 2002}).status_code == 403
-    assert (
-        music_room_client.post(
-            "/users/is_using_music_room",
-            headers=auth,
-            params={"telegram_id": REGISTERED_TELEGRAM_ID, "is_using_music_room": False},
-        ).status_code
-        == 200
-    )
+    path = "/users/me/is_using_music_room"
+    params = {"is_using_music_room": False, "telegram_id": 2002, "email": other["email"]}
+    assert music_room_client.post(path, headers=auth, params=params).status_code == 200
     assert music_room_client.get("/users/me", headers=auth).json()["is_using_music_room"] is False
-    assert (
-        music_room_client.post(
-            "/users/is_using_music_room", headers=auth, params={"telegram_id": 2002, "is_using_music_room": False}
-        ).status_code
-        == 403
-    )
-    assert music_room_client.get("/users/me", headers=bot_user_headers(2002)).json()["id"] == other["id"]
+    assert music_room_client.get("/users/me", headers=bot_user_headers(2002)).json()["is_using_music_room"] is True
+    operation = music_room_client.app.openapi()["paths"][path]["post"]
+    assert [p["name"] for p in operation["parameters"] if p["in"] == "query"] == ["is_using_music_room"]
 
 
 @pytest.mark.parametrize("role", [UserStatus.LORD, UserStatus.ADMIN])
