@@ -10,8 +10,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from httpxgen.generator import GenerationError
-from httpxgen.io import write_client
+from httpxgen import output as client_output
+from httpxgen.generator import GenerationError, generate_client
+from httpxgen.generator.templates import GENERATED_HEADER, TemplateName, render_template
 from httpxgen.openapi import OpenAPISpec
 
 from scripts.export_openapi import CLIENTS
@@ -93,22 +94,58 @@ def client_schema(service: str, spec: dict[str, Any]) -> OpenAPISpec:
     return OpenAPISpec.model_validate(normalize_wire_types(spec))
 
 
+def render_errors(service: str) -> str:
+    """Keep httpxgen's typed exceptions, but give each hierarchy a common root."""
+    template = render_template(TemplateName.EXCEPTIONS, transport_module=f"src.clients.{service}.transport")
+    prefix, base, errors = template.partition("class ClientError(Exception):")
+    if not base:
+        raise GenerationError("Unexpected httpxgen exception template")
+    label = "Sport" if service == "sport_v3" else service.replace("_", " ").title()
+    prefix = prefix.replace(
+        "if TYPE_CHECKING:", "from src.clients._base import ClientError as BaseClientError\n\nif TYPE_CHECKING:"
+    )
+    _, body = errors.split("\n\n", 1)
+    return f'{GENERATED_HEADER}\n\n{prefix}class ClientError(BaseClientError):\n    service = "{label}"\n\n{body.rstrip()}\n'
+
+
+def write_service(service: str, *, check: bool) -> None:
+    package = ROOT / "src" / "clients" / service
+    # Sport owns its external schema and SDK; only its generic exception module is shared.
+    files = {}
+    if service != "sport_v3":
+        files = generate_client(
+            client_schema(service, load_schema(service)),
+            f"src.clients.{service}",
+            client_name=CLIENTS[service],
+            http_client="httpx",
+        )
+    files["exceptions.py"] = render_errors(service)
+    # Keep httpxgen's protections against overwriting unmanaged files or following symlinks.
+    output = client_output._managed_output(package, files)
+    obsolete = client_output._obsolete_files(package, files) if service != "sport_v3" else []
+    for name, content in output.items():
+        path = package / name
+        if path.exists() and path.read_text() == content:
+            continue
+        if check:
+            raise GenerationError(f"generated client is stale: {path}")
+        package.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    for path in obsolete:
+        if check:
+            raise GenerationError(f"obsolete generated file: {path}")
+        path.unlink()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--service", choices=CLIENTS, action="append")
     args = parser.parse_args()
     failed = False
-    for service in args.service or CLIENTS:
+    for service in args.service or [*CLIENTS, "sport_v3"]:
         try:
-            write_client(
-                spec=client_schema(service, load_schema(service)),
-                package_dir=ROOT / "src" / "clients" / service,
-                package_name=f"src.clients.{service}",
-                client_name=CLIENTS[service],
-                http_client="httpx",
-                check=args.check,
-            )
+            write_service(service, check=args.check)
         except (GenerationError, ValueError, TypeError, subprocess.CalledProcessError) as error:
             print(f"{service}: {error}", file=sys.stderr)
             failed = True

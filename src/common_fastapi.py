@@ -29,19 +29,7 @@ from pydantic import SecretStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.auth.openapi import configure_service_openapi
-from src.clients import (
-    clubs,
-    events,
-    maps,
-    music_room,
-    music_room_bot,
-    printers,
-    room_booking,
-    schedule,
-    schedule_assistant,
-    sport_v3,
-    when2meet,
-)
+from src.clients import ClientError
 from src.logging_ import logger
 
 if TYPE_CHECKING:
@@ -97,21 +85,7 @@ def tune_fastapi(
     if use_custom_exception_handlers:
         register_exception_handlers(app)
 
-    # httpxgen emits an independent ClientError hierarchy for each service.
-    for error_type, service in (
-        (clubs.ClientError, "Clubs"),
-        (events.ClientError, "Events"),
-        (maps.ClientError, "Maps"),
-        (music_room.ClientError, "Music Room"),
-        (music_room_bot.ClientError, "Music Room Bot"),
-        (printers.ClientError, "Printers"),
-        (room_booking.ClientError, "Room Booking"),
-        (schedule.ClientError, "Schedule"),
-        (schedule_assistant.ClientError, "Schedule Assistant"),
-        (sport_v3.ClientError, "Sport"),
-        (when2meet.ClientError, "When2Meet"),
-    ):
-        _register_client_errors(app, error_type, service)
+    app.exception_handler(ClientError)(upstream_error)
 
     configure_service_openapi(app, production=root_settings.environment == "production")
     metrics_settings = root_settings.metrics
@@ -131,17 +105,13 @@ def require_integration[T](client: T | None, name: str) -> T:
     return client
 
 
-def _register_client_errors(app: FastAPI, error_type: type[Exception], service: str) -> None:
-    """Map unhandled upstream failures to 502 without exposing response bodies."""
-
-    @app.exception_handler(error_type)
-    async def upstream_error(request: Request, error: Exception):
-        status_code = getattr(error, "status_code", None)
-        detail = f"{service} request failed"
-        if status_code is not None and not 200 <= status_code < 300:
-            detail += f" with status {status_code}"
-        request.app.state.logger.warning(detail)
-        return await http_exception_handler(request, HTTPException(502, detail))
+async def upstream_error(request: Request, error: ClientError):
+    """Never expose upstream response bodies or credentials."""
+    detail = f"{error.service} request failed"
+    if error.status_code is not None and not 200 <= error.status_code < 300:
+        detail += f" with status {error.status_code}"
+    request.app.state.logger.warning(detail)
+    return await http_exception_handler(request, HTTPException(502, detail))
 
 
 def register_exception_handlers(app: FastAPI) -> None:

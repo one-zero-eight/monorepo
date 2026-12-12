@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from pydantic import EmailStr
 
 from scripts.export_openapi import CLIENTS
+from src.clients import ClientError
 from src.common_config import Environment
 from src.common_fastapi import register_exception_handlers, tune_fastapi
 from src.config_root_schema import Settings
@@ -31,9 +32,10 @@ def test_tune_fastapi_skips_metrics_without_settings():
 def test_every_generated_client_has_an_upstream_error_handler():
     app = FastAPI()
     tune_fastapi(app, Settings(environment=Environment.TESTING), logging.getLogger(__name__), "test")
+    assert ClientError in app.exception_handlers
     for name in [*CLIENTS, "sport_v3"]:
         client = import_module(f"src.clients.{name}")
-        assert client.ClientError in app.exception_handlers, name
+        assert issubclass(client.ClientError, ClientError), name
 
 
 def test_invalid_email_returns_original_validation_contract_not_internal_error():
