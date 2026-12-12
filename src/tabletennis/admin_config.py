@@ -6,19 +6,20 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 
+from src.accounts_runtime import get_accounts
+from src.auth import UserClaims
 from src.dependencies import INH_TOKEN_AUTH
-from src.inh_accounts_sdk import UserTokenData, inh_accounts
 from src.logging_ import logger
 
 from .config import settings
 
 
-async def ensure_tabletennis_admin(auth: INH_TOKEN_AUTH) -> UserTokenData:
+async def ensure_tabletennis_admin(auth: INH_TOKEN_AUTH) -> UserClaims:
     """
     Dependency to ensure the user's email is listed in tabletennis_service.admin_emails.
     """
     if auth.email not in settings.admin_emails:
-        logger.warning(f"User {auth.innohassle_id} ({auth.email}) tried to access coach-only endpoint.")
+        logger.warning(f"User {auth.uid} ({auth.email}) tried to access coach-only endpoint.")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You are not a Table Tennis administrator/coach!",
@@ -30,7 +31,7 @@ async def is_tabletennis_admin(auth: INH_TOKEN_AUTH) -> bool:
     return auth.email in settings.admin_emails
 
 
-TABLETENNIS_ADMIN_AUTH = Annotated[UserTokenData, Depends(ensure_tabletennis_admin)]
+TABLETENNIS_ADMIN_AUTH = Annotated[UserClaims, Depends(ensure_tabletennis_admin)]
 
 
 ADMIN_IDS_TTL_SECONDS = 600
@@ -39,7 +40,7 @@ _admin_ids_cache: dict[str, tuple[float, frozenset[str]]] = {}
 
 async def _resolve_admin_id(email: str) -> str | None:
     try:
-        acc = await inh_accounts.get_user(email=email)
+        acc = await get_accounts("tabletennis").get_user(email=email)
     except Exception as e:  # noqa: BLE001
         logger.error(f"Failed to resolve table tennis admin {email}: {e}")
         return None

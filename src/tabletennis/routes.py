@@ -11,8 +11,8 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import EmailStr
 from pymongo.asynchronous.client_session import AsyncClientSession
 
+from src.accounts_runtime import get_accounts
 from src.dependencies import INH_TOKEN_AUTH
-from src.inh_accounts_sdk import inh_accounts
 from src.logging_ import logger
 
 from .admin_config import TABLETENNIS_ADMIN_AUTH, is_tabletennis_admin, tabletennis_admin_ids
@@ -199,7 +199,7 @@ async def resolve_player(player_id: str | None = None, email: str | None = None)
 
     if email:
         try:
-            acc = await inh_accounts.get_user(email=email)
+            acc = await get_accounts("tabletennis").get_user(email=email)
         except Exception as e:  # noqa: BLE001
             logger.error(f"Failed to resolve player by email {email}: {e}")
             return None
@@ -468,7 +468,7 @@ async def get_email(auth: TABLETENNIS_ADMIN_AUTH, innohassle_id: str) -> dict[st
     Admin endpoint to fetch a user's email from InNoHassle Accounts using their innohassle_id.
     """
     try:
-        acc = await inh_accounts.get_user(innohassle_id=innohassle_id)
+        acc = await get_accounts("tabletennis").get_user(innohassle_id=innohassle_id)
         if not acc or not acc.innopolis_info.email:
             raise HTTPException(
                 status_code=404, detail=f"User with innohassle_id '{innohassle_id}' not found in InNoHassle Accounts"
@@ -489,7 +489,7 @@ async def get_player(auth: INH_TOKEN_AUTH) -> dict[str, Any]:
     Returns the current player's data with name from InNoHassle Accounts
     and calculated activity status.
     """
-    player = await Player.find_one(Player.innohassle_id == auth.innohassle_id)
+    player = await Player.find_one(Player.innohassle_id == auth.uid)
     if not player:
         raise HTTPException(status_code=404, detail="Player not found")
 
@@ -655,7 +655,7 @@ async def get_games_by_id(auth: INH_TOKEN_AUTH, ids: Annotated[list[str], Query(
 @router.get("/my-games")
 async def get_my_games(auth: INH_TOKEN_AUTH) -> dict[str, Any]:
     """Returns every game of the current player, in the same format as /get-games-by-id."""
-    games = await Game.find({"$or": [{"player1_id": auth.innohassle_id}, {"player2_id": auth.innohassle_id}]}).to_list()
+    games = await Game.find({"$or": [{"player1_id": auth.uid}, {"player2_id": auth.uid}]}).to_list()
     return {"games": await _games_summary(games)}
 
 
@@ -675,21 +675,20 @@ async def register_player(auth: INH_TOKEN_AUTH) -> Player:
     No custom nickname input - the display name always comes from InNoHassle Accounts,
     with an auto-generated placeholder as a fallback if the account has no name yet.
     """
-    player = await Player.find_one(Player.innohassle_id == auth.innohassle_id)
+    player = await Player.find_one(Player.innohassle_id == auth.uid)
     if player:
         return player
 
-    logger.info(f"Try to make new player, id: {auth.innohassle_id}")
+    logger.info(f"Try to make new player, id: {auth.uid}")
 
-    account_info = await inh_accounts.get_user(innohassle_id=auth.innohassle_id)
-    if account_info and account_info.innopolis_info and account_info.innopolis_info.name:
-        name_to_display = account_info.innopolis_info.name
+    if auth.name:
+        name_to_display = auth.name
     else:
         name_to_display = auth.email.split("@")[0] if auth.email else f"user_{str(uuid.uuid4())[:4]}"
 
     ancient_date = dtm.datetime(2000, 1, 1, tzinfo=dtm.UTC)
     new_player = Player(
-        innohassle_id=auth.innohassle_id,
+        innohassle_id=auth.uid,
         nickname=name_to_display,
         rating=RTTF_MIN_START_RATING,
         ratings={dtm.datetime.now(tz=dtm.UTC): RTTF_MIN_START_RATING},
