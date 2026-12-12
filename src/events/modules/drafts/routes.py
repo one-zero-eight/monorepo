@@ -13,7 +13,7 @@ from src.accounts_runtime import AccountsDep
 from src.dependencies import INH_TOKEN_AUTH
 from src.events import repo as events_repo
 from src.events.config import settings
-from src.events.dependencies import ROLES, AiRolesDep, PublicAuthDep, UserOrAiAuthDep
+from src.events.dependencies import ROLES, AiRolesDep, PublicAuthDep
 from src.events.images_repo import images_repo
 from src.events.mongo import EventData, EventLink, Host, HostType, Locale, ModerationStatus
 from src.events.schemas import (
@@ -69,7 +69,7 @@ def _find_host(hosts: list[Host], host_id: str) -> Host | None:
 
 
 @router.post("/")
-async def create_draft(body: CreateDraft, auth: UserOrAiAuthDep, roles: AiRolesDep) -> DraftOut:
+async def create_draft(body: CreateDraft, roles: AiRolesDep) -> DraftOut:
     """Create a draft event."""
     if not roles.is_club_leader and not roles.is_event_manager:
         raise HTTPException(status_code=403, detail="Only club leaders or event managers can create drafts")
@@ -81,9 +81,8 @@ async def create_draft(body: CreateDraft, auth: UserOrAiAuthDep, roles: AiRolesD
         duration_hours=body.duration_hours,
         enrollment=body.enrollment,
     )
-    event = await events_repo.create(auth.user.uid, data)
-    auth.audit_target("events.create-draft", {"event_id": str(event.id)})
-    return build_draft_out(event, roles, ai_only=auth.has_scope("events/ai-tools"))
+    event = await events_repo.create(roles.innohassle_id, data)
+    return build_draft_out(event, roles)
 
 
 @router.get("/")
@@ -101,15 +100,14 @@ async def list_drafts(auth: INH_TOKEN_AUTH, roles: ROLES, accounts: AccountsDep)
 
 
 @router.get("/{id}")
-async def get_draft(id: PydanticObjectId, auth: UserOrAiAuthDep, roles: AiRolesDep) -> DraftOut:
+async def get_draft(id: PydanticObjectId, roles: AiRolesDep) -> DraftOut:
     """Get a draft the user can view."""
     event = await get_viewable_draft(id, roles)
-    auth.audit_target("events.get-draft", {"event_id": str(event.id)})
-    return build_draft_out(event, roles, ai_only=auth.has_scope("events/ai-tools"))
+    return build_draft_out(event, roles)
 
 
 @router.patch("/{id}")
-async def patch_draft(id: PydanticObjectId, body: PatchDraft, auth: UserOrAiAuthDep, roles: AiRolesDep) -> DraftOut:
+async def patch_draft(id: PydanticObjectId, body: PatchDraft, roles: AiRolesDep) -> DraftOut:
     """Change draft data (starts_at / location / duration / enrollment)."""
     event = await get_editable_draft(id, roles)
     if "starts_at" in body.model_fields_set:
@@ -122,22 +120,18 @@ async def patch_draft(id: PydanticObjectId, body: PatchDraft, auth: UserOrAiAuth
         event.draft.data.enrollment = body.enrollment
     event.draft.revision = utcnow()
     await event.save()
-    auth.audit_target("events.patch-draft", {"event_id": str(event.id)})
-    return build_draft_out(event, roles, ai_only=auth.has_scope("events/ai-tools"))
+    return build_draft_out(event, roles)
 
 
 @router.put("/{id}/locales/{locale}")
-async def put_locale(
-    id: PydanticObjectId, locale: str, body: PutLocale, auth: UserOrAiAuthDep, roles: AiRolesDep
-) -> DraftOut:
+async def put_locale(id: PydanticObjectId, locale: str, body: PutLocale, roles: AiRolesDep) -> DraftOut:
     """Replace name and description in a locale; auto-creates the locale if missing."""
     event = await get_editable_draft(id, roles)
     _validate_locale_codes([locale])
     event.draft.data.locales[locale] = Locale(name=body.name, description=body.description)
     event.draft.revision = utcnow()
     await event.save()
-    auth.audit_target("events.put-locale", {"event_id": str(event.id)})
-    return build_draft_out(event, roles, ai_only=auth.has_scope("events/ai-tools"))
+    return build_draft_out(event, roles)
 
 
 @router.delete("/{id}/locales/{locale}")
@@ -186,9 +180,7 @@ async def patch_external_host(
 
 
 @router.post("/{id}/hosts/clubs")
-async def add_club_host(
-    id: PydanticObjectId, body: AddClubHostBody, auth: UserOrAiAuthDep, roles: AiRolesDep
-) -> DraftOut:
+async def add_club_host(id: PydanticObjectId, body: AddClubHostBody, roles: AiRolesDep) -> DraftOut:
     """Add one of the caller's clubs as a host."""
     if body.club_id not in owned_club_ids(roles):
         raise HTTPException(status_code=400, detail="You are not a leader of the specified club")
@@ -200,8 +192,7 @@ async def add_club_host(
     event.draft.data.hosts.append(Host(id=new_host_id(), type=HostType.CLUB, club_id=body.club_id))
     event.draft.revision = utcnow()
     await event.save()
-    auth.audit_target("events.add-club-host", {"event_id": str(event.id)})
-    return build_draft_out(event, roles, ai_only=auth.has_scope("events/ai-tools"))
+    return build_draft_out(event, roles)
 
 
 @router.post("/{id}/hosts/invitations")

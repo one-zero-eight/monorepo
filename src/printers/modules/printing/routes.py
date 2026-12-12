@@ -14,7 +14,7 @@ from starlette.responses import FileResponse
 from src.logging_ import logger
 from src.printers.config import settings
 from src.printers.config_schema import Printer
-from src.printers.dependencies import BotAuthDep, CurrentUserIdDep, DebugUserIdDep
+from src.printers.dependencies import CurrentUserIdDep, DebugUserIdDep
 from src.printers.modules.converting.repository import converting_repository
 from src.printers.modules.printing.repository import printing_repository
 from src.printers.modules.printing.schemas import JobAttributes, PreparePrintingResponse, PrinterStatus, PrintingOptions
@@ -115,7 +115,6 @@ async def actual_print(
     filename: str,
     printer_cups_name: str,
     innohassle_user_id: CurrentUserIdDep,
-    auth: BotAuthDep,
     printing_options: Annotated[PrintingOptions, Body(embed=True)] = DEFAULT_PRINTING_OPTIONS,
 ) -> int:
     """
@@ -128,7 +127,6 @@ async def actual_print(
         if not printer:
             raise HTTPException(400, "No such printer")
         job_id = printing_repository.print_file(innohassle_user_id, filename, printer, printing_options)
-        auth.audit_target("printers.print", {"job_id": job_id, "printer": printer.cups_name})
         logger.info(f"Job {job_id} has started")
         return job_id
     else:
@@ -136,12 +134,11 @@ async def actual_print(
 
 
 @router.post("/cancel", responses={404: {"description": "No such job"}})
-async def cancel_printing(job_id: int, innohassle_user_id: CurrentUserIdDep, auth: BotAuthDep) -> None:
+async def cancel_printing(job_id: int, innohassle_user_id: CurrentUserIdDep) -> None:
     """Cancel a job submitted by the current account; missing, foreign, and unmarked jobs return 404."""
     if not printing_repository.cancel_job(innohassle_user_id, job_id):
         raise HTTPException(404, "No such job")
     logger.info(f"Job {job_id} cancelled")
-    auth.audit_target("printers.cancel-print", {"job_id": job_id})
 
 
 @router.post("/cancel_preparation", responses={404: {"description": "No such file"}})

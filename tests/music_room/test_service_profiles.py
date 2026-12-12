@@ -295,7 +295,7 @@ def test_s2s_calendars_lookup_export_targets_and_wide_caller_independence(
         assert music_room_client.get("/music-room.ics", headers=auth).status_code == 403
         assert music_room_client.get(f"/users/{registered_user['id']}/bookings.ics", headers=auth).status_code == 403
     assert all(event["uid"] == personal_events[0]["uid"] for event in personal_events)
-    assert '"local_user_id":' in caplog.text
+    assert '"operation": "/s2s/users/{local_user_id}/bookings.ics"' in caplog.text
     assert '"sub": "unrelated-test-caller"' in caplog.text
     for path in S2S_PATHS:
         auth = credentials(make_service_token, "music-room/s2s", actor=ACTOR)

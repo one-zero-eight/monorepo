@@ -25,7 +25,6 @@ ADMIN_ROLES = frozenset({UserStatus.LORD, UserStatus.ADMIN})
 )
 async def get_list_of_all_users(user_repo: UserRepoDep, verified: BotActorDep) -> Response:
     await require_role(verified, user_repo, ADMIN_ROLES)
-    verified.auth.audit_target("music-room.export-users", {"requester": verified.user_id})
     return await export_users(user_repo)
 
 
@@ -42,7 +41,6 @@ async def get_me(user_repo: UserRepoDep, verified: ActorDep) -> ViewUser:
 
 @router.post("/users/me/fill_profile")
 async def fill_profile(user_repo: UserRepoDep, user: FillUserProfile, verified: BotActorDep) -> ViewUser:
-    verified.auth.audit_target("music-room.fill-profile", {"user_id": verified.user_id})
     return await user_repo.fill_profile(verified.user_id, user)
 
 
@@ -84,9 +82,8 @@ async def get_user_id(
 async def sync_telegram_alias(
     user_repo: UserRepoDep, data: SyncTelegramAliasRequest, verified: BotActorDep
 ) -> int | None:
-    if data.telegram_id != verified.telegram_id:
+    if data.telegram_id != verified.user.telegram_id:
         raise ForbiddenException()
-    verified.auth.audit_target("music-room.sync-alias", {"telegram_id": data.telegram_id})
     return await user_repo.sync_telegram_alias(data.telegram_id, data.username)
 
 
@@ -116,7 +113,6 @@ async def set_user_status(
     user_id = await user_repo.get_user_id(telegram_id=telegram_id, email=email, alias=alias)
     try:
         await user_repo.set_status(user_id=user_id, status=status)
-        verified.auth.audit_target("music-room.set-status", {"user_id": cast(int, user_id), "status": status})
         return JSONResponse(content={"status": "success"})
     except NoResultFound:
         return JSONResponse(status_code=404, content={"status": "error, no such user"})
@@ -133,8 +129,8 @@ async def set_is_using_music_room(
 ) -> Response:
     own = await user_repo.get_user(verification.user_id)
     if (
-        (telegram_id is not None and telegram_id != verification.telegram_id)
-        or (email is not None and email != verification.email)
+        (telegram_id is not None and telegram_id != verification.user.telegram_id)
+        or (email is not None and email != verification.user.email)
         or (alias is not None and (own is None or alias != own.alias))
     ):
         raise ForbiddenException()
@@ -143,7 +139,6 @@ async def set_is_using_music_room(
         raise ForbiddenException()
     try:
         await user_repo.set_is_using_music_room(user_id=user_id, value=is_using_music_room)
-        verification.auth.audit_target("music-room.set-usage", {"user_id": user_id})
         return JSONResponse(content={"status": "success"})
     except NoResultFound:
         return JSONResponse(status_code=404, content={"status": "error, no such user"})

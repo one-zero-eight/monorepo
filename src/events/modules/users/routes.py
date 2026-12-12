@@ -14,7 +14,7 @@ router = APIRouter(
 
 
 @router.get("/me")
-async def get_me(auth: UserOrAiDep, roles: AiRolesDep) -> MeOut:
+async def get_me(roles: AiRolesDep) -> MeOut:
     """Get the current user's roles and owned clubs."""
     role_names: list[str] = []
     if roles.is_club_leader:

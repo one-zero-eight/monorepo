@@ -151,13 +151,8 @@ ModeratorDep = Annotated[UserClaims, Depends(verify_moderator_dep)]
 OptionalUserDep = OPTIONAL_INH_TOKEN_AUTH
 
 
-def readable_config(
-    config_repo: ScheduleConfigRepository, user: UserClaims | None, *, moderator_preview: bool = True
-) -> ScheduleConfigRepository:
-    """Shared term visibility check. AI cannot preview a hidden term through an administrator."""
-    if config_repo.get_status() == TermStatus.HIDDEN and (
-        user is None or not moderator_preview or not is_moderator_email(user.email)
-    ):
+def readable_config(config_repo: ScheduleConfigRepository, user: UserClaims | None) -> ScheduleConfigRepository:
+    if config_repo.get_status() == TermStatus.HIDDEN and (user is None or not is_moderator_email(user.email)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Term not found: {config_repo.term_id!r}")
     return config_repo
 
@@ -165,11 +160,7 @@ def readable_config(
 def get_public_schedule_config_repository(
     config_repo: ScheduleConfigRepoDep, auth: PublicTimetableAuthDep
 ) -> ScheduleConfigRepository:
-    return readable_config(
-        config_repo,
-        auth.user if auth else None,
-        moderator_preview=auth is None or not auth.has_scope("schedule-assistant/ai-tools"),
-    )
+    return readable_config(config_repo, auth.user if auth and auth.caller is None else None)
 
 
 PublicScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_public_schedule_config_repository)]
@@ -188,7 +179,7 @@ ReadableScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_
 def get_ai_readable_schedule_config_repository(
     config_repo: ScheduleConfigRepoDep, auth: UserOrAiDep
 ) -> ScheduleConfigRepository:
-    return readable_config(config_repo, auth.user, moderator_preview=not auth.has_scope("schedule-assistant/ai-tools"))
+    return readable_config(config_repo, auth.user if auth.caller is None else None)
 
 
 AiReadableScheduleConfigRepoDep = Annotated[

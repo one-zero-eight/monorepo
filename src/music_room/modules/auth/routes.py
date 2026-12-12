@@ -12,22 +12,19 @@ router = APIRouter(tags=["Auth"], route_class=AutoDeriveResponsesAPIRoute)
 
 @router.post("/auth/registration")
 async def registration(user_repo: UserRepoDep, verification: BotActorDep) -> ViewUser:
-    if verification.telegram_id is None:
+    account = verification.user
+    if account.telegram_id is None:
         raise UserDidNotConnectTelegram()
-    telegram_id = verification.telegram_id
-    if verification.local_user_id is not None or await user_repo.get_user_id(telegram_id=telegram_id):
+    if verification.local_user_id is not None or await user_repo.get_user_id(telegram_id=account.telegram_id):
         raise UserExists()
-    account = verification.auth.user
     user = CreateUser(
         email=account.email,
         alias=account.telegram_username,
         name=account.name,
         status=UserStatus.FREE,
-        telegram_id=telegram_id,
+        telegram_id=account.telegram_id,
     )
-    created = await user_repo.create(user)
-    verification.auth.audit_target("music-room.register", {"user_id": created.id})
-    return created
+    return await user_repo.create(user)
 
 
 @router.get("/auth/is_user_exists")
@@ -36,8 +33,8 @@ async def is_user_exists(
 ) -> bool:
     if (
         (email is None and telegram_id is None)
-        or (email is not None and email != verification.email)
-        or (telegram_id is not None and telegram_id != verification.telegram_id)
+        or (email is not None and email != verification.user.email)
+        or (telegram_id is not None and telegram_id != verification.user.telegram_id)
     ):
         raise ForbiddenException()
     return await user_repo.get_user_id(email=email, telegram_id=telegram_id) is not None

@@ -286,7 +286,7 @@ def test_s2s_and_ai_feeds_share_published_only_projection_and_explicit_target(
     assert events_client.get(f"/s2s/users/{OTHER_EMAIL}/events.ics", headers=auth).status_code == 200
     assert events_client.get(f"/users/integrations/schedule/{EMAIL}/events.ics", headers=auth).status_code == 404
     assert '"sub": "arbitrary-machine"' in caplog.text
-    assert f'"email": "{EMAIL}"' in caplog.text
+    assert '"operation": "/s2s/users/{email}/events.ics"' in caplog.text
     assert token not in caplog.text
 
 

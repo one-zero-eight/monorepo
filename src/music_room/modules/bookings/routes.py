@@ -11,6 +11,7 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from src.common_datetime import moscow_today
 from src.music_room.dependencies import (
     ActorDep,
+    AiTools,
     BookingRepoDep,
     PublicBotAiAuthDep,
     PublicBotAuthDep,
@@ -61,9 +62,7 @@ async def create_booking(
     if not is_offset_correct(booking.time_start):
         raise IncorrectOffset()
 
-    created = await booking_repo.create(user_id, booking)
-    verified.auth.audit_target("music-room.create-booking", {"booking_id": created.id, "user_id": user_id})
-    return created
+    return await booking_repo.create(user_id, booking)
 
 
 @router.delete("/bookings/{booking_id}")
@@ -75,16 +74,12 @@ async def delete_booking(
     if booking is None:
         raise NoSuchBooking()
 
-    status = await user_repo.get_status(verified.user_id)
-
     if booking.user_id != verified.user_id and (
-        verified.auth.has_scope("music-room/ai-tools") or status != UserStatus.LORD
+        verified.own_bookings_only or await user_repo.get_status(verified.user_id) != UserStatus.LORD
     ):
         raise ForbiddenException()
 
-    deleted = await booking_repo.delete_booking(booking_id)
-    verified.auth.audit_target("music-room.cancel-booking", {"booking_id": booking_id, "user_id": booking.user_id})
-    return deleted
+    return await booking_repo.delete_booking(booking_id)
 
 
 @router.get("/bookings/my_bookings")
@@ -109,9 +104,9 @@ async def form_schedule(
     if auth is not None and auth.caller is not None:
         actor = await resolve_actor(auth, user_repo)
         # Historical renderer highlights by Telegram ID, not local database ID.
-        if from_user_id is not None and from_user_id != actor.telegram_id:
+        if from_user_id is not None and from_user_id != actor.user.telegram_id:
             raise ForbiddenException()
-        from_user_id = actor.telegram_id
+        from_user_id = actor.user.telegram_id
     image_bytes = await booking_repo.form_schedule(start_of_week, from_user_id)
     return Response(content=image_bytes, media_type="image/png")
 
@@ -121,7 +116,7 @@ async def daily_bookings(
     booking_repo: BookingRepoDep, user_repo: UserRepoDep, date: dtm.date, auth: PublicBotAiAuthDep
 ) -> list[ViewBooking | BusyBooking]:
     bookings = await booking_repo.get_daily_bookings(date)
-    if auth is not None and auth.has_scope("music-room/ai-tools"):
+    if auth is not None and auth.has_scope(AiTools.scope):
         actor = await resolve_actor(auth, user_repo)
         return [
             booking

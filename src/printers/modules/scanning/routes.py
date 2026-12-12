@@ -12,7 +12,7 @@ from starlette.responses import FileResponse, Response
 
 from src.printers.config import settings
 from src.printers.config_schema import Scanner
-from src.printers.dependencies import BotAuthDep, CurrentUserIdDep, DebugUserIdDep
+from src.printers.dependencies import CurrentUserIdDep, DebugUserIdDep
 from src.printers.modules.scanning.repository import scanning_repository
 from src.printers.modules.scanning.schemas import ScannerStatus, ScanningOptions, ScanningResult
 from src.printers.modules.scanning.tools.auto_crop import autocrop_pdf_bytes
@@ -47,7 +47,6 @@ def get_file(filename: str, innohassle_user_id: CurrentUserIdDep) -> FileRespons
 async def manual_start_scan(
     innohassle_user_id: CurrentUserIdDep,
     scanner_name: str,
-    auth: BotAuthDep,
     scanning_options: Annotated[ScanningOptions, Body(embed=True)] = DEFAULT_SCANNING_OPTIONS,
 ) -> str | None:
     scanner = scanning_repository.get_scanner(scanner_name)
@@ -57,7 +56,6 @@ async def manual_start_scan(
     if not job_id:
         raise HTTPException(503, "Scanner is busy or not available")
     scanning_repository.store_job_options(innohassle_user_id, job_id, scanning_options, scanner.name)
-    auth.audit_target("printers.start-scan", {"scanner": scanner.name, "job_id": job_id})
     return job_id
 
 
@@ -66,7 +64,6 @@ async def manual_cancel_scan(
     innohassle_user_id: CurrentUserIdDep,
     scanner_name: str,
     job_id: str,
-    auth: BotAuthDep,
 ) -> None:
     scanner = scanning_repository.get_scanner(scanner_name)
     if not scanner:
@@ -75,7 +72,6 @@ async def manual_cancel_scan(
         raise HTTPException(404, "No such scan")
     await scanning_repository.delete_printer_scan_job(scanner, job_id)
     scanning_repository.retrieve_job_options(innohassle_user_id, scanner_name, job_id)
-    auth.audit_target("printers.cancel-scan", {"scanner": scanner.name, "job_id": job_id})
 
 
 @router.post("/manual/wait_and_merge")

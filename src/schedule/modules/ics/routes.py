@@ -453,15 +453,11 @@ async def get_event_group_ics_by_alias(
     user_agent: Annotated[str | None, Header()] = None,
 ):
     """
-    Get an event group calendar by alias. Legacy user/public query parameters stay unchanged.
-
-    AI must supply its real local user_id, never 0 or another user. The group projection
-    is public; web projection is limited to (favorites + predefined) minus hidden calendars.
-    Identity comes only from the verified Accounts actor, not access keys or query overrides.
+    Get an event group calendar by alias. Delegated web exports are limited to the user's selected groups.
     """
 
     event_group_alias = unquote(event_group_alias)
-    if auth is not None and auth.has_scope("schedule/ai-tools"):
+    if auth is not None and auth.caller is not None:
         actor_id = await resolve_local_user(auth, users)
         if user_id != actor_id or export_type not in {CalendarExportType.GROUP, CalendarExportType.WEB}:
             raise ForbiddenException()

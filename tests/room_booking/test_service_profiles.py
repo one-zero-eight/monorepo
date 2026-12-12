@@ -547,7 +547,7 @@ def test_when2meet_process_client_reaches_actual_receiver_without_forwarding_use
     assert len(ews.writes) == 2
 
 
-def test_s2s_target_audit_has_caller_and_explicit_actor_without_credentials(receiver, make_service_token, caplog):
+def test_s2s_audit_logs_caller_and_operation_without_credentials(receiver, make_service_token, caplog):
     body = create_body()
     token = make_service_token("room-booking/s2s", sub="arbitrary-display-client")
     response = receiver.get(
@@ -557,6 +557,5 @@ def test_s2s_target_audit_has_caller_and_explicit_actor_without_credentials(rece
     )
     assert response.status_code == 200
     assert '"sub": "arbitrary-display-client"' in caplog.text
-    assert f'"actor": "{ACTOR}"' in caplog.text
-    assert '"room_id": "3.1"' in caplog.text
+    assert '"operation": "/s2s/room/{id}/can-book"' in caplog.text
     assert token not in caplog.text

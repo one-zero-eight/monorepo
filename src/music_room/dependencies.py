@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.auth import Accept, Auth, NoToken, ServiceJWT, UserJWT
+from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserJWT
 from src.music_room.exceptions import ForbiddenException
 from src.music_room.modules.bookings.repository import SqlBookingRepository
 from src.music_room.modules.users.repository import SqlUserRepository
@@ -48,10 +48,9 @@ MusicS2SDep = Annotated[Auth, Depends(Accept(S2S))]
 
 @dataclass(frozen=True)
 class MusicActor:
-    auth: Auth
+    user: UserClaims
     local_user_id: int | None
-    email: str
-    telegram_id: int | None
+    own_bookings_only: bool
 
     @property
     def user_id(self) -> int:
@@ -67,7 +66,11 @@ async def resolve_actor(auth: Auth, users: SqlUserRepository) -> MusicActor:
     telegram_user_id = await users.get_user_id(telegram_id=telegram_id) if telegram_id is not None else None
     if email_id is not None and telegram_user_id is not None and email_id != telegram_user_id:
         raise ForbiddenException()
-    return MusicActor(auth, email_id if email_id is not None else telegram_user_id, email, telegram_id)
+    return MusicActor(
+        auth.user,
+        email_id if email_id is not None else telegram_user_id,
+        own_bookings_only=auth.has_scope(AiTools.scope),
+    )
 
 
 async def get_bot_actor(auth: BotAuthDep, users: UserRepoDep) -> MusicActor:
@@ -98,8 +101,8 @@ async def check_lookup(
     """Own lookups need no admin role; every supplied selector must be own."""
     own = await users.get_user(actor.local_user_id)
     if any((telegram_id is not None, email is not None, alias is not None)) and (
-        (telegram_id is None or telegram_id == actor.telegram_id)
-        and (email is None or email == actor.email)
+        (telegram_id is None or telegram_id == actor.user.telegram_id)
+        and (email is None or email == actor.user.email)
         and (alias is None or (own is not None and alias == own.alias))
     ):
         return

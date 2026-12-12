@@ -21,6 +21,5 @@ async def get_events_ics(_: EventsS2SDep) -> Response:
 
 
 @router.get("/users/{email}/events.ics", response_class=Response, responses=CALENDAR_RESPONSES)
-async def get_user_events_ics(email: EmailStr, auth: EventsS2SDep) -> Response:
-    auth.audit_target("events.enrolled-feed", {"email": email})
+async def get_user_events_ics(email: EmailStr, _: EventsS2SDep) -> Response:
     return Response(content=await published_calendar(email), media_type="text/calendar")

@@ -15,12 +15,11 @@ from starlette.responses import RedirectResponse
 
 from src.accounts_runtime import AccountsDep
 from src.clubs.dependencies import CLUB_LEADER_OR_ADMIN, CLUBS_ADMIN_AUTH, PublicAuthDep, PublicOrAiDep
-from src.clubs.modules.clubs import service
 from src.clubs.modules.clubs.schemas import ClubView
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, PendingClubUpdate, UserRole
 from src.common_pydantic import BaseSchema
-from src.dependencies import INH_TOKEN_AUTH
+from src.dependencies import INH_TOKEN_AUTH, OPTIONAL_INH_TOKEN_AUTH
 
 from . import clubs_repo
 from .description_images_repo import description_images_repo
@@ -33,10 +32,28 @@ router = APIRouter(
 )
 
 
+async def _is_admin(user_id: str | None) -> bool:
+    if user_id is None:
+        return False
+    user = await users_repo.read_by_innohassle_id(user_id)
+    return bool(user and user.role == UserRole.ADMIN)
+
+
+def _club_view(club: Club | None, viewer_id: str | None, is_admin: bool) -> ClubView:
+    if club is None:
+        raise HTTPException(404, "Club not found")
+    view = ClubView.model_validate(club, from_attributes=True)
+    if not is_admin and (viewer_id is None or viewer_id != club.leader_innohassle_id):
+        view.pending_update = None
+    return view
+
+
 @router.get("/", responses={status.HTTP_200_OK: {"description": "List of clubs"}})
 async def get_clubs_list(auth: PublicOrAiDep) -> list[ClubView]:
-    """Catalog with user-only pending previews and a strictly public AI projection."""
-    return await service.catalog(auth)
+    """Get list of clubs."""
+    viewer_id = auth.user.uid if auth and auth.caller is None else None
+    is_admin = await _is_admin(viewer_id)
+    return [_club_view(club, viewer_id, is_admin) for club in await clubs_repo.read_all()]
 
 
 @router.post(
@@ -58,9 +75,10 @@ async def create_club(club_info: clubs_repo.CreateClub, _: CLUBS_ADMIN_AUTH) -> 
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def get_club_info(id: PydanticObjectId, auth: PublicAuthDep) -> ClubView:
+async def get_club_info(id: PydanticObjectId, auth: OPTIONAL_INH_TOKEN_AUTH) -> ClubView:
     """Public club info; normal authenticated leaders/admins can preview pending changes."""
-    return await service.by_id(id, auth)
+    viewer_id = auth.uid if auth else None
+    return _club_view(await clubs_repo.read(id), viewer_id, await _is_admin(viewer_id))
 
 
 @router.get(
@@ -70,9 +88,10 @@ async def get_club_info(id: PydanticObjectId, auth: PublicAuthDep) -> ClubView:
         status.HTTP_404_NOT_FOUND: {"description": "Club not found"},
     },
 )
-async def get_club_info_by_slug(slug: str, auth: PublicAuthDep) -> ClubView:
+async def get_club_info_by_slug(slug: str, auth: OPTIONAL_INH_TOKEN_AUTH) -> ClubView:
     """Public club info; normal authenticated leaders/admins can preview pending changes."""
-    return await service.by_slug(slug, auth)
+    viewer_id = auth.uid if auth else None
+    return _club_view(await clubs_repo.read_by_slug(slug), viewer_id, await _is_admin(viewer_id))
 
 
 @router.post(
@@ -196,8 +215,7 @@ def _club_logo_redirect(logo_file_id: str) -> RedirectResponse:
 
 async def _resolve_club_access(club: Club, innohassle_id: str) -> tuple[bool, bool]:
     """Return (is_admin, is_leader) for the given user and club."""
-    clubs_user = await users_repo.read_by_innohassle_id(innohassle_id)
-    is_admin = bool(clubs_user and clubs_user.role == UserRole.ADMIN)
+    is_admin = await _is_admin(innohassle_id)
     is_leader = club.leader_innohassle_id == innohassle_id
     return is_admin, is_leader
 

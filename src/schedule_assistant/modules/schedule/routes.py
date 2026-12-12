@@ -44,23 +44,21 @@ async def list_event_groups(
 
 @s2s_router.get("/users/{email}/predefined")
 async def get_predefined_aliases(
-    email: str, auth: OwnerScheduleDep, config_repos: RunningScheduleConfigReposDep
+    email: str, _: OwnerScheduleDep, config_repos: RunningScheduleConfigReposDep
 ) -> PredefinedAliasesResponse:
     """Aliases of `email` in visible terms that have not ended yet (running or upcoming)."""
-    auth.audit_target("schedule-assistant.predefined", {"email": email})
     return PredefinedAliasesResponse(event_groups=service.get_predefined_aliases(config_repos, email))
 
 
 @s2s_router.get("/users/{email}/groups")
 async def get_user_groups(
-    email: str, auth: OwnerScheduleDep, config_repos: RunningScheduleConfigReposDep
+    email: str, _: OwnerScheduleDep, config_repos: RunningScheduleConfigReposDep
 ) -> UserGroupsResponse:
     """
     Groups of `email` (case-insensitive) in visible terms that have not ended yet, sorted by code: student groups of
     every section whose membership list contains it, and groups the instructor with this email teaches. Membership
     lists are never returned.
     """
-    auth.audit_target("schedule-assistant.groups", {"email": email})
     return UserGroupsResponse(
         student_groups=_user_groups(service.get_my_groups(config_repo, email) for config_repo in config_repos),
         taught_groups=_user_groups(service.get_taught_groups(config_repo, email) for config_repo in config_repos),

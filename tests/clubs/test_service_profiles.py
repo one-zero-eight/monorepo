@@ -258,6 +258,5 @@ def test_actual_events_adapter_uses_process_scope_and_target_over_signed_clubs_h
 
     clubs_client.portal.call(roundtrip)
     assert '"sub": "any-integration-caller"' in caplog.text
-    assert f'"innohassle_id": "{ACTOR}"' in caplog.text
-    assert '"club_id":' in caplog.text
+    assert '"operation": "/s2s/clubs/owned-by/{innohassle_id}"' in caplog.text
     assert token not in caplog.text

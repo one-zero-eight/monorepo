@@ -82,28 +82,24 @@ async def _exchange[T](function: Callable[..., T], *args: object) -> T:
 
 
 @router.post("/bookings")
-async def create_bookings(auth: S2SDep, requests: Annotated[list[BmpCreateRequest], BatchSize]) -> list[BmpCreated]:
+async def create_bookings(_: S2SDep, requests: Annotated[list[BmpCreateRequest], BatchSize]) -> list[BmpCreated]:
     """Create meetings with invitations to their rooms; results are in the order of the requests."""
     for request in requests:
         if request.start >= request.end:
             raise HTTPException(400, f"{request.operation_id}: start must be before end")
     if len({request.operation_id for request in requests}) != len(requests):
         raise HTTPException(400, "operation_id must be unique within a batch")
-    for request in requests:
-        auth.audit_target("room-booking.bmp.create", {"operation_id": request.operation_id, "room_id": request.room_id})
     return await _exchange(bmp_repository.create, requests)
 
 
 @router.post("/bookings/status")
-async def booking_status(auth: S2SDep, booking_ids: Annotated[list[str], BatchSize]) -> list[BmpStatus]:
+async def booking_status(_: S2SDep, booking_ids: Annotated[list[str], BatchSize]) -> list[BmpStatus]:
     """Whether each meeting still exists, and the room's answer."""
-    for booking_id in booking_ids:
-        auth.audit_target("room-booking.bmp.status", {"booking_id": booking_id})
     return await _exchange(bmp_repository.status, booking_ids)
 
 
 @router.post("/bookings/update")
-async def update_bookings(auth: S2SDep, requests: Annotated[list[BmpUpdateRequest], BatchSize]) -> list[BmpUpdated]:
+async def update_bookings(_: S2SDep, requests: Annotated[list[BmpUpdateRequest], BatchSize]) -> list[BmpUpdated]:
     """Change existing meetings or occurrences; send updates to attendees without creating new meetings.
 
     Shortening a series with edited or deleted occurrences deletes its occurrences after the new end
@@ -124,22 +120,18 @@ async def update_bookings(auth: S2SDep, requests: Annotated[list[BmpUpdateReques
             and not request.recurrence.start_date <= request.start.date() <= request.recurrence.until_date
         ):
             raise HTTPException(400, "The first meeting must be within the series dates")
-    for request in requests:
-        auth.audit_target("room-booking.bmp.update", {"booking_id": request.booking_id})
     return await _exchange(bmp_repository.update, requests)
 
 
 @router.post("/bookings/delete")
-async def delete_bookings(auth: S2SDep, requests: Annotated[list[BmpDeleteRequest], BatchSize]) -> list[BmpDeleted]:
+async def delete_bookings(_: S2SDep, requests: Annotated[list[BmpDeleteRequest], BatchSize]) -> list[BmpDeleted]:
     """Delete meetings, series or single occurrences, sending cancellations to the rooms."""
-    for request in requests:
-        auth.audit_target("room-booking.bmp.delete", {"booking_id": request.booking_id})
     return await _exchange(bmp_repository.delete, requests)
 
 
 @router.post("/bookings/released")
 async def room_release(
-    auth: S2SDep, windows: Annotated[list[BmpRoomWindow], Field(min_length=1, max_length=MAX_WINDOWS)]
+    _: S2SDep, windows: Annotated[list[BmpRoomWindow], Field(min_length=1, max_length=MAX_WINDOWS)]
 ) -> list[BmpRoomRelease]:
     """Whether rooms are free again at times that a move or cancellation vacated.
 
@@ -148,14 +140,12 @@ async def room_release(
     for window in windows:
         if window.start >= window.end:
             raise HTTPException(400, "Start must be before end")
-    for window in windows:
-        auth.audit_target("room-booking.bmp.released", {"room_id": window.room_id})
     return await _exchange(bmp_repository.released, windows)
 
 
 @router.get("/bookings")
 async def list_bookings(
-    auth: S2SDep,
+    _: S2SDep,
     start: Annotated[MSKDatetime, Query()],
     end: Annotated[MSKDatetime, Query()],
 ) -> list[BmpBooking]:
@@ -164,5 +154,4 @@ async def list_bookings(
         raise HTTPException(400, "Start must be before end")
     if end - start > dtm.timedelta(days=366):
         raise HTTPException(400, "The window must be at most a year")
-    auth.audit_target("room-booking.bmp.list", {"start": start.isoformat(), "end": end.isoformat()})
     return await _exchange(bmp_repository.list_bookings, start, end)

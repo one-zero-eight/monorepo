@@ -52,19 +52,6 @@ class Auth:
         if isinstance(self.claims, ServiceClaims) and self.claims.act_sub not in ("all", uid):
             raise HTTPException(403, "This key is bound to another user")
 
-    def audit_target(self, operation: str, target: dict[str, str | int], *, actor: UserClaims | None = None) -> None:
-        logger.info(
-            "Service target %s",
-            json.dumps(
-                {
-                    **audit_fields(self.claims),
-                    "operation": operation,
-                    "target": target,
-                    "actor": actor.uid if actor else None,
-                }
-            ),
-        )
-
 
 def audit_fields(claims: Claims | None) -> dict:
     service = claims if isinstance(claims, ServiceClaims) else None

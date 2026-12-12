@@ -22,14 +22,12 @@ async def get_music_room_ics(bookings: BookingRepoDep, _: MusicS2SDep) -> Respon
 
 
 @router.get("/users/user_id")
-async def get_user_id(users: UserRepoDep, auth: MusicS2SDep, email: Annotated[EmailStr, Query()]) -> int | None:
-    auth.audit_target("music-room.lookup", {"email": str(email)})
+async def get_user_id(users: UserRepoDep, _: MusicS2SDep, email: Annotated[EmailStr, Query()]) -> int | None:
     return await users.get_user_id(email=str(email))
 
 
 @router.get("/users/{local_user_id}/bookings.ics", responses=ICS_RESPONSE, response_class=Response)
-async def get_user_ics(bookings: BookingRepoDep, auth: MusicS2SDep, local_user_id: int) -> Response:
-    auth.audit_target("music-room.user-calendar", {"local_user_id": local_user_id})
+async def get_user_ics(bookings: BookingRepoDep, _: MusicS2SDep, local_user_id: int) -> Response:
     return await booking_calendar(bookings, local_user_id)
 
 
@@ -38,6 +36,5 @@ async def get_user_ics(bookings: BookingRepoDep, auth: MusicS2SDep, local_user_i
     responses={200: {"content": {DOCX_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}}}},
     response_class=Response,
 )
-async def get_list_of_all_users(users: UserRepoDep, auth: MusicS2SDep) -> Response:
-    auth.audit_target("music-room.export-users", {"all_users": 1})
+async def get_list_of_all_users(users: UserRepoDep, _: MusicS2SDep) -> Response:
     return await export_users(users)

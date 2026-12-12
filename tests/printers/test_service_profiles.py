@@ -132,8 +132,8 @@ def test_print_files_and_jobs_reject_foreign_actor_before_side_effects(
     assert printers_client.get("/print/job_status", headers=own, params={"job_id": job}).status_code == 200
     assert printers_client.post("/print/cancel", headers=own, params={"job_id": job}).status_code == 200
     cups_server.cancelJob.assert_called_once_with(job, True)
-    assert '"operation": "printers.print"' in caplog.text
-    assert '"job_id": 42' in caplog.text
+    assert '"operation": "/print/print"' in caplog.text
+    assert f'"act_sub": "{ACTOR}"' in caplog.text
     assert own["Authorization"] not in caplog.text
 
 

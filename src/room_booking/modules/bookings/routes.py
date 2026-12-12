@@ -19,6 +19,7 @@ from src.room_booking.modules.bookings.schemas import (
     PatchBookingRequest,
 )
 from src.room_booking.modules.bookings.service import (
+    calendar_item_to_booking,
     get_emails_to_attendees_index,
     set_related_to_me,
 )
@@ -61,7 +62,10 @@ async def bookings(
     """
 
     result = await operations.list_bookings(room_id, room_ids, start, end, include_red)
-    return operations.project_bookings(result, auth)
+    return [
+        operations.project_booking(booking, auth.user.email, hide_unrelated=auth.caller is not None)
+        for booking in result
+    ]
 
 
 @router.get("/bookings/my")
@@ -74,8 +78,14 @@ async def my_bookings(
         dtm.datetime | None, Query(description="End date, if not provided, will be set to 14 days after current date")
     ] = None,
 ) -> list[Booking]:
-    bookings = await operations.own_bookings(auth.user, start, end)
-    return operations.project_bookings(bookings, auth)
+    start, end = operations.booking_window(start, end)
+    bookings = await exchange_booking_repository.fetch_user_bookings(
+        attendee_email=auth.user.email, start=start, end=end
+    )
+    return [
+        operations.project_booking(booking, auth.user.email, hide_unrelated=auth.caller is not None)
+        for booking in bookings
+    ]
 
 
 @router.post(
@@ -90,8 +100,9 @@ async def my_bookings(
 )
 async def create_booking(auth: UserOrAiAuthDep, request: CreateBookingRequest) -> Booking:
     result = await operations.create_booking(auth.user, request)
-    auth.audit_target("room-booking.create", {"room_id": request.room_id})
-    return operations.project_booking(result, auth) if auth.has_scope("room-booking/ai-tools") else result
+    if auth.caller is None:
+        return result
+    return operations.project_booking(result, auth.user.email, hide_unrelated=True)
 
 
 class AttendeeDetails(BaseModel):
@@ -199,7 +210,15 @@ async def delete_booking_by_entry_id(
     responses={404: {"description": "Booking not found OR Room attendee not found in booking attendees"}},
 )
 async def get_booking(outlook_booking_id: str, auth: UserOrAiAuthDep) -> Booking:
-    return await operations.booking_by_id(outlook_booking_id, auth)
+    item = await exchange_booking_repository.get_booking(outlook_booking_id)
+    if item is None:
+        raise HTTPException(404, "Booking not found")
+    booking = calendar_item_to_booking(item)
+    if booking is None:
+        raise HTTPException(404, "Room attendee not found in booking attendees")
+    if auth.caller is not None and auth.user.email not in get_emails_to_attendees_index(item):
+        raise HTTPException(403, "Booking is not related to this actor")
+    return operations.project_booking(booking, auth.user.email, hide_unrelated=auth.caller is not None)
 
 
 @router.patch(
@@ -224,5 +243,4 @@ async def update_booking(outlook_booking_id: str, user: VerifiedDep, request: Pa
     },
 )
 async def delete_booking(auth: UserOrAiAuthDep, outlook_booking_id: str) -> None:
-    await operations.cancel_booking(auth.user, outlook_booking_id, own_only=auth.has_scope("room-booking/ai-tools"))
-    auth.audit_target("room-booking.cancel", {"booking_id": outlook_booking_id})
+    await operations.cancel_booking(auth.user, outlook_booking_id, own_only=auth.caller is not None)

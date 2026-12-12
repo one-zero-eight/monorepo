@@ -35,9 +35,8 @@ class BookingInfo(BaseModel):
 
 
 @router.post("/s2s/booking/notify")
-async def notify_user_about_booking(booking: BookingInfo, auth: NotifyS2SDep, request: Request) -> None:
+async def notify_user_about_booking(booking: BookingInfo, _: NotifyS2SDep, request: Request) -> None:
     """Remind the user about the booking starting soon; outdated notifications are skipped."""
-    auth.audit_target("music-room-bot.notify", {"telegram_id": booking.telegram_id, "booking_id": booking.booking_id})
     bot: Bot = request.app.state.bot
     time_till_booking = booking.time_start.replace(tzinfo=MOSCOW_TZ) - moscow_now()
     if time_till_booking > dtm.timedelta(seconds=0):

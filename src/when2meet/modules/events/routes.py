@@ -13,7 +13,7 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import ValidationError
 
 from src.accounts_runtime import AccountsDep
-from src.auth import Auth, UserClaims
+from src.auth import UserClaims
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.room_booking import (
     ApiError,
@@ -80,51 +80,65 @@ class _RoomBookingTransport:
 room_booking_transport = _RoomBookingTransport()
 
 
-def _build_participant_view(participant: Participant, user: UserClaims | None) -> ParticipantView:
-    telegram_username = user.telegram_username if user else None
-    return ParticipantView(
-        user_id=participant.user_id,
-        email=user.email if user else None,
-        name=user.name if user else None,
-        telegram=f"@{telegram_username.lstrip('@')}" if telegram_username else None,
-        availability=participant.availability,
-    )
-
-
-async def _event_view(event: Event, accounts: InNoHassleAccounts, auth: Auth | None = None) -> EventView:
-    ai_only = auth is not None and auth.has_scope("when2meet/ai-tools")
-    participants = [p for p in event.participants if p.user_id == auth.user.uid] if ai_only else event.participants
-    user_ids = list(dict.fromkeys(p.user_id for p in participants))
-    users: dict[str, UserClaims | None] = {}
-
-    if ai_only:
-        users = {auth.user.uid: auth.user}
-    elif user_ids:
-        try:
-            profiles = await accounts.get_users(user_ids)
-            users = {uid: account.user_claims() if account else None for uid, account in profiles.items()}
-        except (
-            httpx.HTTPError,
-            ValidationError,
-            ValueError,
-        ):
-            logger.warning("Failed to enrich When2Meet participants from Accounts", exc_info=True)
-
-    is_archived, archived_at = archive_state(
-        event.archive_after,
-        event.manually_archived_at,
-        dtm.datetime.now(dtm.UTC),
-    )
-    data = event.model_dump(exclude={"participants", "room_booking_in_progress", "manually_archived_at"})
-    if ai_only:
-        data["owner_id"] = event.owner_id if event.owner_id == auth.user.uid else None
-        data["booked_room"] = {"room_id": event.booked_room.room_id} if event.booked_room else None
+def _event_view(event: Event, participants: list[ParticipantView]) -> EventView:
+    is_archived, archived_at = archive_state(event.archive_after, event.manually_archived_at, dtm.datetime.now(dtm.UTC))
     return EventView(
-        **data,
-        participants=[_build_participant_view(p, users.get(p.user_id)) for p in participants],
+        **event.model_dump(exclude={"participants", "room_booking_in_progress", "manually_archived_at"}),
+        participants=participants,
         is_archived=is_archived,
         archived_at=archived_at,
     )
+
+
+def _participant_view(
+    participant: Participant, *, email: str | None, name: str | None, username: str | None
+) -> ParticipantView:
+    return ParticipantView(
+        user_id=participant.user_id,
+        availability=participant.availability,
+        email=email,
+        name=name,
+        telegram=f"@{username.lstrip('@')}" if username else None,
+    )
+
+
+async def _full_event_view(event: Event, accounts: InNoHassleAccounts) -> EventView:
+    if not event.participants:
+        return _event_view(event, [])
+    user_ids = list(dict.fromkeys(p.user_id for p in event.participants))
+    try:
+        profiles = await accounts.get_users(user_ids)
+    except httpx.HTTPError, ValidationError, ValueError:
+        logger.warning("Failed to enrich When2Meet participants from Accounts", exc_info=True)
+        profiles = {}
+    participants = []
+    for participant in event.participants:
+        profile = profiles.get(participant.user_id)
+        info = profile.innopolis_info if profile else None
+        telegram = profile.telegram_info if profile else None
+        participants.append(
+            _participant_view(
+                participant,
+                email=info.email if info else None,
+                name=info.name if info else None,
+                username=telegram.username if telegram else None,
+            )
+        )
+    return _event_view(event, participants)
+
+
+def _own_availability(event: Event, user: UserClaims) -> EventView:
+    participants = [
+        _participant_view(p, email=user.email, name=user.name, username=user.telegram_username)
+        for p in event.participants
+        if p.user_id == user.uid
+    ]
+    view = _event_view(event, participants)
+    if view.owner_id != user.uid:
+        view.owner_id = None
+    if view.booked_room:
+        view.booked_room = BookedRoom(room_id=view.booked_room.room_id)
+    return view
 
 
 def _event_summary(event: Event) -> EventSummary:
@@ -669,11 +683,10 @@ async def get_my_meetings(
     },
     status_code=status.HTTP_201_CREATED,
 )
-async def create_meeting(event_in: EventCreate, auth: UserOrAiAuthDep, accounts: AccountsDep) -> EventView:
+async def create_meeting(event_in: EventCreate, auth: UserOrAiAuthDep) -> EventView:
     """Create a new meeting with time slots."""
     event = await events_repo.create(event_in, owner_id=auth.user.uid)
-    auth.audit_target("when2meet.create", {"meeting_id": str(event.id)})
-    return await _event_view(event, accounts, auth)
+    return _event_view(event, [])
 
 
 @router.get(
@@ -705,7 +718,9 @@ async def get_participating_meetings(
 async def get_meeting(meeting_ref: str, auth: UserOrAiAuthDep, accounts: AccountsDep) -> EventView:
     """Get meeting details and participants' availability."""
     event = await _get_meeting_or_404(meeting_ref)
-    return await _event_view(event, accounts, auth)
+    if auth.caller is not None:
+        return _own_availability(event, auth.user)
+    return await _full_event_view(event, accounts)
 
 
 @router.patch(
@@ -771,10 +786,10 @@ async def update_meeting(
             update_booking_time=updates_booking_time,
             actor_user_id=auth.uid,
         )
-        return await _event_view(event, accounts)
+        return await _full_event_view(event, accounts)
 
     event = await events_repo.update_event(event, event_update)
-    return await _event_view(event, accounts)
+    return await _full_event_view(event, accounts)
 
 
 @router.post(
@@ -794,7 +809,7 @@ async def archive_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH, accounts: Acco
     is_archived, _ = archive_state(event.archive_after, event.manually_archived_at, now)
     if not is_archived:
         event = await events_repo.archive_event(event, now)
-    return await _event_view(event, accounts)
+    return await _full_event_view(event, accounts)
 
 
 @router.delete(
@@ -835,8 +850,9 @@ async def update_participant(
     _ensure_active(event)
 
     event = await events_repo.update_participant(event, participant_in, user_id=auth.user.uid)
-    auth.audit_target("when2meet.own-availability", {"meeting_id": str(event.id)})
-    return await _event_view(event, accounts, auth)
+    if auth.caller is not None:
+        return _own_availability(event, auth.user)
+    return await _full_event_view(event, accounts)
 
 
 @router.delete(
@@ -856,7 +872,7 @@ async def delete_participant(meeting_ref: str, user_id: str, auth: INH_TOKEN_AUT
     _ensure_active(event)
 
     event = await events_repo.delete_participant(event, user_id)
-    return await _event_view(event, accounts)
+    return await _full_event_view(event, accounts)
 
 
 @router.post(
@@ -890,7 +906,7 @@ async def book_room_for_meeting(
         request_body.title,
         auth.uid,
     )
-    return await _event_view(event, accounts)
+    return await _full_event_view(event, accounts)
 
 
 @router.patch(
@@ -923,7 +939,7 @@ async def change_room_for_meeting(
                 request_body.title,
                 auth.uid,
             )
-        return await _event_view(event, accounts)
+        return await _full_event_view(event, accounts)
 
     event = await _change_meeting_room(
         event,
@@ -931,7 +947,7 @@ async def change_room_for_meeting(
         request_body.title,
         auth.uid,
     )
-    return await _event_view(event, accounts)
+    return await _full_event_view(event, accounts)
 
 
 @router.delete(
@@ -953,7 +969,7 @@ async def cancel_room_for_meeting(meeting_ref: str, auth: INH_TOKEN_AUTH, accoun
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Room is not booked for this meeting")
 
     event = await _cancel_meeting_room(event, auth.uid)
-    return await _event_view(event, accounts)
+    return await _full_event_view(event, accounts)
 
 
 @router.get(

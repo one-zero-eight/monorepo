@@ -38,12 +38,11 @@ async def bookings(
 @router.get("/user/{user_id}/bookings")
 async def get_user_bookings(
     accounts: AccountsDep,
-    auth: S2SDep,
+    _: S2SDep,
     user_id: Annotated[str, Path(pattern=f"^{ACCOUNTS_ID_PATTERN}$")],
     start: dtm.datetime | None = None,
     end: dtm.datetime | None = None,
 ) -> list[Booking]:
-    auth.audit_target("room-booking.user-feed", {"user_id": user_id})
     return await operations.get_user_bookings(accounts, user_id, start, end)
 
 
@@ -51,18 +50,15 @@ async def get_user_bookings(
 async def can_book(
     id: str,
     actor: S2SActorDep,
-    auth: S2SDep,
     start: dtm.datetime,
     end: dtm.datetime,
     is_update: bool = False,
 ) -> CanBookResponse:
-    auth.audit_target("room-booking.can-book", {"room_id": id}, actor=actor)
     return await operations.can_book_room(id, actor, start, end, is_update)
 
 
 @router.post("/bookings/")
-async def create_booking(actor: S2SActorDep, auth: S2SDep, request: CreateBookingRequest) -> Booking:
-    auth.audit_target("room-booking.create", {"room_id": request.room_id}, actor=actor)
+async def create_booking(actor: S2SActorDep, request: CreateBookingRequest) -> Booking:
     return await operations.create_booking(actor, request)
 
 
@@ -70,14 +66,11 @@ async def create_booking(actor: S2SActorDep, auth: S2SDep, request: CreateBookin
 async def update_booking(
     outlook_booking_id: str,
     actor: S2SActorDep,
-    auth: S2SDep,
     request: PatchBookingRequest,
 ) -> Booking:
-    auth.audit_target("room-booking.update", {"booking_id": outlook_booking_id}, actor=actor)
     return await operations.update_booking(outlook_booking_id, actor, request)
 
 
 @router.delete("/bookings/{outlook_booking_id:path}")
-async def delete_booking(outlook_booking_id: str, actor: S2SActorDep, auth: S2SDep) -> None:
-    auth.audit_target("room-booking.cancel", {"booking_id": outlook_booking_id}, actor=actor)
+async def delete_booking(outlook_booking_id: str, actor: S2SActorDep) -> None:
     await operations.cancel_booking(actor, outlook_booking_id)

@@ -185,7 +185,6 @@ def can_be_restored_from(event: Event) -> list[RestoreSourceItem]:
 
 
 def eligibility_reasons(event: Event, roles: UserRoles) -> list[str]:
-    del roles  # roles no longer gate host ownership at submit time
     reasons: list[str] = []
     for code, locale in event.draft.data.locales.items():
         name_empty = not (locale.name or "").strip()
@@ -215,6 +214,8 @@ def eligibility_reasons(event: Event, roles: UserRoles) -> list[str]:
         reasons.append("Enrollment is not set")
     elif enrollment.type == EnrollmentType.EXTERNAL and not (enrollment.url or "").strip():
         reasons.append("External enrollment URL is empty")
+    if not roles.can_submit_drafts:
+        reasons.append("You cannot submit drafts")
     return reasons
 
 

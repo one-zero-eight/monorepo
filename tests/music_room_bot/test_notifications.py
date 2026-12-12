@@ -45,8 +45,8 @@ def test_notification_accepts_exact_s2s_independent_of_subject_and_skips_outdate
         assert response.status_code == 200
         assert bot.send_message.await_count == 2
         assert client.post("/booking/notify", json=notification_body()).status_code == 404
-        assert '"actor": null' in caplog.text
-        assert '"telegram_id": 1001' in caplog.text
+        assert '"act_sub": "all"' in caplog.text
+        assert '"operation": "/s2s/booking/notify"' in caplog.text
         schema = app.openapi()
         selected = select_service_operations("music_room_bot", schema)
         assert set(selected["paths"]) == {PATH}

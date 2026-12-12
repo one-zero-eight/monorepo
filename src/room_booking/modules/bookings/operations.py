@@ -7,12 +7,11 @@ from typing import cast
 import httpx
 from fastapi import HTTPException
 
-from src.auth import Auth, UserClaims
+from src.auth import UserClaims
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.room_booking.modules.bookings.exchange_repository import exchange_booking_repository
 from src.room_booking.modules.bookings.schemas import Booking, CreateBookingRequest, PatchBookingRequest
 from src.room_booking.modules.bookings.service import (
-    calendar_item_to_booking,
     get_emails_to_attendees_index,
     get_first_room_from_emails,
     set_related_to_me,
@@ -171,15 +170,6 @@ async def get_user_bookings(
     return set_related_to_me(bookings, innohassle_user.innopolis_info.email)
 
 
-async def own_bookings(
-    user: UserClaims,
-    start: dtm.datetime | None,
-    end: dtm.datetime | None,
-) -> list[Booking]:
-    start, end = booking_window(start, end)
-    return await exchange_booking_repository.fetch_user_bookings(attendee_email=user.email, start=start, end=end)
-
-
 async def can_book_room(
     room_id: str,
     user: UserClaims,
@@ -194,9 +184,9 @@ async def can_book_room(
     return CanBookResponse(can_book=allowed, reason_why_cannot=reason)
 
 
-def project_booking(booking: Booking, auth: Auth) -> Booking:
-    result = set_related_to_me(booking.model_copy(deep=True), auth.user.email)
-    if not auth.has_scope("room-booking/ai-tools") or result.related_to_me is True:
+def project_booking(booking: Booking, email: str, *, hide_unrelated: bool) -> Booking:
+    result = set_related_to_me(booking.model_copy(deep=True), email)
+    if not hide_unrelated or result.related_to_me is True:
         return result
     return Booking(
         room_id=booking.room_id,
@@ -213,19 +203,3 @@ def project_booking(booking: Booking, auth: Auth) -> Booking:
         checked_at=booking.checked_at,
         related_to_me=False,
     )
-
-
-def project_bookings(bookings: list[Booking], auth: Auth) -> list[Booking]:
-    return [project_booking(booking, auth) for booking in bookings]
-
-
-async def booking_by_id(outlook_booking_id: str, auth: Auth) -> Booking:
-    item = await exchange_booking_repository.get_booking(outlook_booking_id)
-    if item is None:
-        raise HTTPException(404, "Booking not found")
-    booking = calendar_item_to_booking(item)
-    if booking is None:
-        raise HTTPException(404, "Room attendee not found in booking attendees")
-    if auth.has_scope("room-booking/ai-tools") and auth.user.email not in get_emails_to_attendees_index(item):
-        raise HTTPException(403, "Booking is not related to this actor")
-    return project_booking(booking, auth)

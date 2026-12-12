@@ -1,4 +1,4 @@
-__all__ = ["CreateTag", "ListTagsResponse", "UpdateTag", "ViewTag"]
+__all__ = ["CreateTag", "UpdateTag", "ViewTag"]
 
 import json
 
@@ -34,10 +34,6 @@ class ViewTag(BaseModel):
         return v
 
     model_config = ConfigDict(from_attributes=True)
-
-
-class ListTagsResponse(BaseModel):
-    tags: list[ViewTag]
 
 
 class UpdateTag(BaseModel):

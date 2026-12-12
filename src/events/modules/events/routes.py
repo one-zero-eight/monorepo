@@ -13,10 +13,9 @@ from src.events.calendars import published_calendar
 from src.events.dependencies import (
     MODERATOR_AUTH,
     AiRolesDep,
-    OptionalAiAuthDep,
+    EventViewerDep,
     OptionalAiRolesDep,
     PublicAuthDep,
-    UserOrAiAuthDep,
 )
 from src.events.images_repo import images_repo
 from src.events.mongo import EnrollmentType, Event, PublicEvent
@@ -49,7 +48,7 @@ async def list_events(
     from_: Annotated[TZAwareDateTime | None, Query(alias="from")] = None,
     to_: Annotated[TZAwareDateTime | None, Query(alias="to")] = None,
     club_id: Annotated[str | None, Query(alias="club")] = None,
-    auth: OptionalAiAuthDep = None,
+    viewer: EventViewerDep = None,
 ) -> list[EventListItem]:
     """List published events; defaults to the current month window."""
     now = utcnow()
@@ -62,13 +61,7 @@ async def list_events(
     all_hosts = [host for _, public in published for host in public.data.hosts]
     clubs = await load_clubs_for_hosts(all_hosts)
     return [
-        build_event_list_item(
-            event,
-            public,
-            auth.user if auth else None,
-            to_public_hosts(public.data.hosts, clubs),
-            ai_only=bool(auth and auth.has_scope("events/ai-tools")),
-        )
+        build_event_list_item(event, public, viewer, to_public_hosts(public.data.hosts, clubs))
         for event, public in published
     ]
 
@@ -84,52 +77,41 @@ async def get_events_ics(_: PublicAuthDep) -> Response:
 
 
 @router.get("/{id}")
-async def get_event(id: PydanticObjectId, auth: OptionalAiAuthDep, roles: OptionalAiRolesDep) -> EventOut:
+async def get_event(id: PydanticObjectId, roles: OptionalAiRolesDep) -> EventOut:
     """Get a published event."""
     event, public = await _get_published_or_404(id)
     hosts = await resolve_public_hosts(public.data.hosts)
-    return build_event_out(
-        event,
-        public,
-        auth.user if auth else None,
-        hosts,
-        roles=roles,
-        ai_only=bool(auth and auth.has_scope("events/ai-tools")),
-    )
+    return build_event_out(event, public, hosts, roles)
 
 
 @router.post("/{id}/enroll")
-async def enroll(id: PydanticObjectId, context: UserOrAiAuthDep, roles: AiRolesDep) -> EventOut:
+async def enroll(id: PydanticObjectId, roles: AiRolesDep) -> EventOut:
     """Enroll the current user in the event (stores email)."""
-    auth = context.user
     event, public = await _get_published_or_404(id)
     enrollment = public.data.enrollment
     if (
         enrollment.type == EnrollmentType.INTERNAL
         and enrollment.capacity is not None
-        and auth.email not in public.enrolled_emails
+        and roles.email not in public.enrolled_emails
         and len(public.enrolled_emails) >= enrollment.capacity
     ):
         raise HTTPException(status_code=400, detail="Event is at capacity")
-    if auth.email not in public.enrolled_emails:
-        public.enrolled_emails.append(auth.email)
+    if roles.email not in public.enrolled_emails:
+        public.enrolled_emails.append(roles.email)
         await event.save()
     hosts = await resolve_public_hosts(public.data.hosts)
-    context.audit_target("events.enroll", {"event_id": str(id)})
-    return build_event_out(event, public, auth, hosts, roles=roles, ai_only=context.has_scope("events/ai-tools"))
+    return build_event_out(event, public, hosts, roles)
 
 
 @router.post("/{id}/unenroll")
-async def unenroll(id: PydanticObjectId, context: UserOrAiAuthDep, roles: AiRolesDep) -> EventOut:
+async def unenroll(id: PydanticObjectId, roles: AiRolesDep) -> EventOut:
     """Unenroll the current user from the event."""
-    auth = context.user
     event, public = await _get_published_or_404(id)
-    if auth.email in public.enrolled_emails:
-        public.enrolled_emails.remove(auth.email)
+    if roles.email in public.enrolled_emails:
+        public.enrolled_emails.remove(roles.email)
         await event.save()
     hosts = await resolve_public_hosts(public.data.hosts)
-    context.audit_target("events.unenroll", {"event_id": str(id)})
-    return build_event_out(event, public, auth, hosts, roles=roles, ai_only=context.has_scope("events/ai-tools"))
+    return build_event_out(event, public, hosts, roles)
 
 
 @router.delete("/{id}")

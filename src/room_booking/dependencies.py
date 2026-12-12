@@ -30,16 +30,14 @@ UserOrAiDep = Annotated[UserClaims, Depends(current_user)]
 
 
 async def s2s_actor(
-    auth: S2SDep,
+    _: S2SDep,
     accounts: AccountsDep,
     actor_user_id: Annotated[str, Query(pattern=f"^{ACCOUNTS_ID_PATTERN}$")],
 ) -> UserClaims:
     account = await accounts.get_user(innohassle_id=actor_user_id)
     if account is None or account.id != actor_user_id:
         raise HTTPException(403, "Accounts actor is unavailable")
-    actor = account.user_claims()
-    auth.audit_target("room-booking.actor", {"actor_user_id": actor_user_id}, actor=actor)
-    return actor
+    return account.user_claims()
 
 
 S2SActorDep = Annotated[UserClaims, Depends(s2s_actor)]
