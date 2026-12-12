@@ -2,15 +2,23 @@
 
 import datetime as dtm
 import json
+from functools import partial
 
 import httpx
 import pytest
 import respx
 from pydantic import SecretStr
 
-from src.clients.room_booking import BmpDeleteRequest, BmpExpectedPlacement, BmpRoomWindow, BmpUpdateRequest
+from src.auth.service_to_service import service_client
+from src.clients.room_booking import (
+    BmpDeleteRequest,
+    BmpExpectedPlacement,
+    BmpRoomWindow,
+    BmpUpdateRequest,
+    RoomBookingClient,
+)
 from src.common_config import ServiceToServiceSettings
-from src.schedule_assistant.modules.bookings.client import BookingClient
+from src.schedule_assistant.modules.bookings.client import HTTP_TIMEOUT_SECONDS, BookingClient
 
 
 @pytest.mark.asyncio
@@ -19,8 +27,7 @@ async def test_assistant_all_machine_operations_reuse_process_credential_and_pre
 ):
     token = make_service_token("room-booking/s2s users", sub="assistant-process")
     caller_accounts.api_key = SecretStr(token)
-    client = BookingClient(ServiceToServiceSettings(api_url="https://api.innohassle.ru/room-booking/v0"))
-    client.start(caller_accounts)
+    integration = ServiceToServiceSettings(api_url="https://api.innohassle.ru/room-booking/v0")
     start = dtm.datetime(2027, 1, 4, 10, tzinfo=dtm.UTC)
     end = start + dtm.timedelta(hours=1)
     placement = {"room_id": "3.1", "start": start, "end": end}
@@ -40,7 +47,10 @@ async def test_assistant_all_machine_operations_reuse_process_credential_and_pre
         )
         update = mock.post(f"{base}/bmp/bookings/update").respond(200, json=[{"booking_id": "auto-1", "updated": True}])
         delete = mock.post(f"{base}/bmp/bookings/delete").respond(200, json=[{"booking_id": "auto-1", "deleted": True}])
-        try:
+        async with service_client(
+            caller_accounts, integration, "room-booking", partial(RoomBookingClient, timeout=HTTP_TIMEOUT_SECONDS)
+        ) as api:
+            client = BookingClient(api)
             assert (await client.get_rooms())[0].id == "3.1"
             assert await client.get_all_bookings(start, end, room_ids=["3.1"]) == []
             assert await client.get_auto_bookings(start, end) == []
@@ -83,24 +93,22 @@ async def test_assistant_all_machine_operations_reuse_process_credential_and_pre
             caller_accounts.api_key = SecretStr(replacement)
             await client.get_rooms()
             assert rooms.calls[-1].request.headers["authorization"] == f"Bearer {replacement}"
-        finally:
-            await client.aclose()
 
 
 @pytest.mark.asyncio
 async def test_assistant_mutation_timeout_is_not_retried(make_service_token, caller_accounts):
     caller_accounts.api_key = SecretStr(make_service_token("room-booking/s2s"))
-    client = BookingClient(ServiceToServiceSettings(api_url="https://api.innohassle.ru/room-booking/v0"))
-    client.start(caller_accounts)
+    integration = ServiceToServiceSettings(api_url="https://api.innohassle.ru/room-booking/v0")
     from src.clients.room_booking import TransportError
 
     with respx.mock(assert_all_called=True) as mock:
         route = mock.post("https://api.innohassle.ru/room-booking/v0/s2s/bmp/bookings/delete").mock(
             side_effect=httpx.ReadTimeout("uncertain outcome")
         )
-        try:
+        async with service_client(
+            caller_accounts, integration, "room-booking", partial(RoomBookingClient, timeout=HTTP_TIMEOUT_SECONDS)
+        ) as api:
+            client = BookingClient(api)
             with pytest.raises(TransportError):
                 await client.delete_bookings([BmpDeleteRequest(booking_id="auto-1")])
             assert route.call_count == 1
-        finally:
-            await client.aclose()

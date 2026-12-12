@@ -4,7 +4,7 @@ import asyncio
 import datetime as dtm
 from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -225,8 +225,8 @@ async def authenticated_client(fastapi_app: FastAPI) -> AsyncGenerator[AsyncClie
 
 
 @pytest.fixture(scope="function")
-def mock_booking_client():
-    from src.schedule_assistant.modules.bookings.client import BookingDTO, RoomDTO
+def mock_booking_client(fastapi_app):
+    from src.schedule_assistant.modules.bookings.client import BookingDTO, RoomDTO, get_booking_client
 
     mock_client = AsyncMock()
 
@@ -272,12 +272,11 @@ def mock_booking_client():
     ]
     mock_client.get_auto_bookings.return_value = []
 
-    with (
-        patch("src.schedule_assistant.modules.bookings.client.booking_client", mock_client),
-        patch("src.schedule_assistant.modules.bookings.service.booking_client", mock_client),
-        patch("src.schedule_assistant.modules.bookings.jobs.booking_client", mock_client),
-    ):
+    fastapi_app.dependency_overrides[get_booking_client] = lambda: mock_client
+    try:
         yield mock_client
+    finally:
+        fastapi_app.dependency_overrides.pop(get_booking_client)
 
 
 @pytest.fixture

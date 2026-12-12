@@ -7,7 +7,7 @@ from fastapi import HTTPException, status
 
 from src.clients.room_booking import ApiError, ResponseValidationError, TransportError
 from src.schedule_assistant.modules.bookings import jobs
-from src.schedule_assistant.modules.bookings.client import booking_as_dict, booking_client
+from src.schedule_assistant.modules.bookings.client import BookingClient, booking_as_dict
 from src.schedule_assistant.modules.bookings.match import (
     MSK,
     Occurrence,
@@ -65,7 +65,7 @@ def _mark_outside_window(index: ReviewIndex) -> None:
                         slot.disabled_reason = "Outside the checked booking window"
 
 
-async def _load_review_index(config: ScheduleConfigRepository) -> ReviewIndex:
+async def _load_review_index(config: ScheduleConfigRepository, *, booking_client: BookingClient) -> ReviewIndex:
     term = _require_term(config)
     try:
         rooms = await booking_client.get_rooms()
@@ -94,8 +94,8 @@ async def _load_review_index(config: ScheduleConfigRepository) -> ReviewIndex:
     return index
 
 
-async def get_booking_review(config: ScheduleConfigRepository) -> BookingReview:
-    return (await _load_review_index(config)).tree
+async def get_booking_review(config: ScheduleConfigRepository, *, booking_client: BookingClient) -> BookingReview:
+    return (await _load_review_index(config, booking_client=booking_client)).tree
 
 
 def _job_running(job_id: str) -> HTTPException:
@@ -118,11 +118,19 @@ def _vacated(room_id: str, times: Iterable[Occurrence]) -> list[RoomWindow]:
     return [RoomWindow(room_id=room_id, start=start, end=end) for start, end in sorted(times) if start >= now]
 
 
-def _create(job_id: str, kind: JobKind, items: list[BookingJobItem], created_by: str, head: jobs.JobHead) -> BookingJob:
+def _create(
+    job_id: str,
+    kind: JobKind,
+    items: list[BookingJobItem],
+    created_by: str,
+    head: jobs.JobHead,
+    *,
+    booking_client: BookingClient,
+) -> BookingJob:
     if not items:
         raise HTTPException(status_code=400, detail="Nothing to send: every selected slot is booked or skipped")
     try:
-        return jobs.create_job(job_id, kind, items, created_by, expected_head=head)
+        return jobs.create_job(job_id, kind, items, created_by, expected_head=head, booking_client=booking_client)
     except jobs.JobRunningError as error:
         raise _job_running(error.job_id) from error
     except jobs.BookingReviewOutdatedError as error:
@@ -138,10 +146,12 @@ def _participant_emails(instructor: str | list[str] | None, emails_by_instructor
     return list(emails.values())
 
 
-async def start_book_job(config: ScheduleConfigRepository, request: BookJobRequest, created_by: str) -> BookingJob:
+async def start_book_job(
+    config: ScheduleConfigRepository, request: BookJobRequest, created_by: str, *, booking_client: BookingClient
+) -> BookingJob:
     """Invite the scheduled instructors when creating each meeting, including split series and replacements."""
     head = _begin_review()
-    index = await _load_review_index(config)
+    index = await _load_review_index(config, booking_client=booking_client)
     job_id = uuid.uuid4().hex
     items: list[BookingJobItem] = []
     for slot_id in dict.fromkeys(request.slot_ids):
@@ -160,13 +170,15 @@ async def start_book_job(config: ScheduleConfigRepository, request: BookJobReque
                     request={**payload, "operation_id": operation_id},
                 )
             )
-    return _create(job_id, JobKind.BOOK, items, created_by, head)
+    return _create(job_id, JobKind.BOOK, items, created_by, head, booking_client=booking_client)
 
 
-async def start_cancel_job(config: ScheduleConfigRepository, request: CancelJobRequest, created_by: str) -> BookingJob:
+async def start_cancel_job(
+    config: ScheduleConfigRepository, request: CancelJobRequest, created_by: str, *, booking_client: BookingClient
+) -> BookingJob:
     """Only extras that review allows to cancel: cancelling a series removes all its dates."""
     head = _begin_review()
-    index = await _load_review_index(config)
+    index = await _load_review_index(config, booking_client=booking_client)
     extras = {extra.extra_id: extra for extra in index.tree.extra_auto_bookings}
     items: list[BookingJobItem] = []
     for extra_id in dict.fromkeys(request.extra_ids):
@@ -186,10 +198,10 @@ async def start_cancel_job(config: ScheduleConfigRepository, request: CancelJobR
                 vacated=_vacated(extra.room_id, iter_booking_occurrences(index.extras[extra_id])),
             )
         )
-    return _create(uuid.uuid4().hex, JobKind.CANCEL, items, created_by, head)
+    return _create(uuid.uuid4().hex, JobKind.CANCEL, items, created_by, head, booking_client=booking_client)
 
 
-async def _check_update_availability(plans: list[UpdatePlan]) -> None:
+async def _check_update_availability(plans: list[UpdatePlan], *, booking_client: BookingClient) -> None:
     """Only look up new occupancies. Shortening a series does not need another FreeBusy read."""
     additions = sorted((start, end, index) for index, plan in enumerate(plans) for start, end in plan.added_times)
     latest_end: dict[str, dtm.datetime] = {}
@@ -240,16 +252,18 @@ async def _check_update_availability(plans: list[UpdatePlan]) -> None:
                     raise HTTPException(409, f"Room {room_id} is busy at {target_start:%d.%m %H:%M}: {data['title']}")
 
 
-async def start_update_job(config: ScheduleConfigRepository, request: UpdateJobRequest, created_by: str) -> BookingJob:
+async def start_update_job(
+    config: ScheduleConfigRepository, request: UpdateJobRequest, created_by: str, *, booking_client: BookingClient
+) -> BookingJob:
     head = _begin_review()
-    index = await _load_review_index(config)
+    index = await _load_review_index(config, booking_client=booking_client)
     plans = []
     for update_id in dict.fromkeys(request.update_ids):
         plan = index.updates.get(update_id)
         if plan is None:
             raise HTTPException(409, "The planned update changed; refresh the booking review")
         plans.append(plan)
-    await _check_update_availability(plans)
+    await _check_update_availability(plans, booking_client=booking_client)
     return _create(
         uuid.uuid4().hex,
         JobKind.UPDATE,
@@ -273,6 +287,7 @@ async def start_update_job(config: ScheduleConfigRepository, request: UpdateJobR
         ],
         created_by,
         head,
+        booking_client=booking_client,
     )
 
 
@@ -289,9 +304,9 @@ def stop_job(job_id: str) -> BookingJob:
     return get_job(job_id)
 
 
-async def check_job(job_id: str) -> BookingJob:
+async def check_job(job_id: str, *, booking_client: BookingClient) -> BookingJob:
     try:
-        job = await jobs.check_job(job_id)
+        job = await jobs.check_job(job_id, booking_client=booking_client)
     except jobs.JobRunningError as error:
         raise HTTPException(409, "The job is still sending; check the rooms after it ends") from error
     except ROOM_BOOKING_ERRORS as error:

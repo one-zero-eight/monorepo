@@ -38,7 +38,8 @@ from pydantic import SecretStr
 from sqlalchemy import delete
 
 from scripts.generate_local_internal_token import service_claims
-from src.clients.room_booking import BmpDeleteRequest
+from src.auth.service_to_service import ServiceToServiceAuth
+from src.clients.room_booking import BmpDeleteRequest, RoomBookingClient
 from src.common_config import ServiceToServiceSettings
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.room_booking.modules.bmp import routes as bmp_routes
@@ -47,7 +48,7 @@ from src.room_booking.modules.rooms.repository import room_repository
 from src.schedule_assistant.config import settings
 from src.schedule_assistant.models import Base, BookingJobRow
 from src.schedule_assistant.modules.bookings import jobs
-from src.schedule_assistant.modules.bookings.client import BookingClient
+from src.schedule_assistant.modules.bookings.client import HTTP_TIMEOUT_SECONDS, BookingClient
 from src.schedule_assistant.modules.bookings.schemas import BookingJob, BookingJobItem, JobKind, JobStatus
 from src.schedule_assistant.storage import clear_engine_cache, get_engine, open_session
 
@@ -303,7 +304,13 @@ async def wait_job(job_id: str) -> BookingJob:
 
 
 async def exercise(
-    sim: ExchangeSimulator, client: BookingClient, rooms: list[str], mode: str, cycle: int, count: int
+    sim: ExchangeSimulator,
+    client: BookingClient,
+    http: httpx.AsyncClient,
+    rooms: list[str],
+    mode: str,
+    cycle: int,
+    count: int,
 ) -> str:
     sim.reset(mode)
     with open_session() as session:
@@ -312,7 +319,11 @@ async def exercise(
     payloads = make_payloads(count, cycle, rooms)
     started = tm.monotonic()
     book = jobs.create_job(
-        f"book-{cycle}", JobKind.BOOK, [job_item(i, row) for i, row in enumerate(payloads)], "stand@example.test"
+        f"book-{cycle}",
+        JobKind.BOOK,
+        [job_item(i, row) for i, row in enumerate(payloads)],
+        "stand@example.test",
+        booking_client=client,
     )
     if mode in {"stop", "restart"}:
         try:
@@ -320,11 +331,17 @@ async def exercise(
             if mode == "stop":
                 jobs.request_stop(book.job_id)
                 with suppress(jobs.JobRunningError):
-                    jobs.create_job(f"other-{cycle}", JobKind.BOOK, [job_item(0, payloads[0])], "stand@example.test")
+                    jobs.create_job(
+                        f"other-{cycle}",
+                        JobKind.BOOK,
+                        [job_item(0, payloads[0])],
+                        "stand@example.test",
+                        booking_client=client,
+                    )
                     raise AssertionError("Two active jobs started")
             else:
                 await jobs.stop_background_jobs()
-                jobs.resume_jobs()
+                jobs.resume_jobs(booking_client=client)
         finally:
             sim.release.set()
     book = await wait_job(book.job_id)
@@ -349,7 +366,7 @@ async def exercise(
         assert all(result.existed for result in replayed)
         if count >= 51:
             # Deliberately invalid raw request: exercise the receiver batch bound after real signed S2S auth.
-            oversized = await client.http_client.post(
+            oversized = await http.post(
                 "/s2s/bmp/bookings",
                 json=payloads[:51],
             )
@@ -384,7 +401,7 @@ async def exercise(
         changes.append(job_item(i, target))
         expected[item.booking_id] = (old.uid, target)
     update_start = tm.monotonic()
-    changed = jobs.create_job(f"update-{cycle}", JobKind.UPDATE, changes, "stand@example.test")
+    changed = jobs.create_job(f"update-{cycle}", JobKind.UPDATE, changes, "stand@example.test", booking_client=client)
     changed = await wait_job(changed.job_id)
     update_elapsed = tm.monotonic() - update_start
     assert changed.status == JobStatus.DONE and all(item.state == "updated" for item in changed.items), changed.error
@@ -407,6 +424,7 @@ async def exercise(
         JobKind.CANCEL,
         [job_item(i, row.request, row.booking_id) for i, row in enumerate(changed.items)],
         "stand@example.test",
+        booking_client=client,
     )
     cancel = await wait_job(cancel.job_id)
     assert cancel.status == JobStatus.DONE and all(item.state == "cancelled" for item in cancel.items)
@@ -446,7 +464,10 @@ async def run_soak(args: argparse.Namespace) -> int:
         key,
         algorithms=["Ed25519"],
     )
-    client = BookingClient(ServiceToServiceSettings(api_url="http://stand.invalid", local_token=SecretStr(token)))
+    integration = ServiceToServiceSettings(api_url="http://stand.invalid", local_token=SecretStr(token))
+    auth = ServiceToServiceAuth(sender, integration, audience="room-booking")
+    http = httpx.AsyncClient(base_url=auth.api_url, auth=auth, transport=httpx.ASGITransport(app=app))
+    client = BookingClient(RoomBookingClient(http, auth.api_url, timeout=HTTP_TIMEOUT_SECONDS))
     sim = ExchangeSimulator()
     due = args.until
     counts = args.counts
@@ -463,10 +484,8 @@ async def run_soak(args: argparse.Namespace) -> int:
             disposable_database(),
             patch.object(bmp_routes, "bmp_repository", sim.repository),
             patch.object(exchangelib.Account, "calendar", property(lambda _account: sim.calendar)),
-            patch.object(jobs, "booking_client", client),
             patch.object(jobs, "STOP_CHECK_S", 0.05),
         ):
-            client.start(sender, transport=httpx.ASGITransport(app=app))
             for cycle in itertools.count(1):
                 if dtm.datetime.now(MSK) >= due:
                     break
@@ -476,7 +495,7 @@ async def run_soak(args: argparse.Namespace) -> int:
                 tick = tm.monotonic()
                 total += count
                 try:
-                    result = await exercise(sim, client, rooms, mode, cycle, count)
+                    result = await exercise(sim, client, http, rooms, mode, cycle, count)
                 except Exception as error:  # noqa: BLE001 — keep failures visible and continue the other local scenarios
                     failures += 1
                     traceback.print_exc()
@@ -492,7 +511,7 @@ async def run_soak(args: argparse.Namespace) -> int:
                     max(0, min((due - dtm.datetime.now(MSK)).total_seconds(), args.period - (tm.monotonic() - tick)))
                 )
     finally:
-        await client.aclose()
+        await http.aclose()
         await sender.aclose()
         await verifier.aclose()
         append_log(

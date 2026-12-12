@@ -21,7 +21,11 @@ from src.schedule_assistant.config import root_settings, settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.schedule_assistant.modules.bookings.client import booking_client
+    from functools import partial
+
+    from src.auth.service_to_service import service_client
+    from src.clients.room_booking import RoomBookingClient
+    from src.schedule_assistant.modules.bookings.client import HTTP_TIMEOUT_SECONDS, BookingClient
     from src.schedule_assistant.modules.bookings.jobs import resume_jobs, stop_background_jobs
     from src.schedule_assistant.storage import clear_engine_cache, get_engine, get_session_factory
 
@@ -30,12 +34,20 @@ async def lifespan(app: FastAPI):
         app.state.engine = engine
         app.state.sessionmaker = get_session_factory()
         try:
-            booking_client.start(accounts)
-            resume_jobs()
-            yield
+            async with service_client(
+                accounts,
+                settings.room_booking_integration,
+                "room-booking",
+                partial(RoomBookingClient, timeout=HTTP_TIMEOUT_SECONDS),
+            ) as client:
+                booking_client = BookingClient(client)
+                app.state.booking_client = booking_client
+                try:
+                    resume_jobs(booking_client)
+                    yield
+                finally:
+                    await stop_background_jobs()
         finally:
-            await stop_background_jobs()
-            await booking_client.aclose()
             engine.dispose()
             clear_engine_cache()
 

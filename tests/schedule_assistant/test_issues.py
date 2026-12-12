@@ -1,5 +1,4 @@
 import datetime as dtm
-from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
@@ -543,6 +542,7 @@ async def test_issues_check_endpoint_missing_room_and_instructor(
 
 @pytest.mark.asyncio
 async def test_issues_check_endpoint(
+    mock_booking_client,
     authenticated_client: AsyncClient,
     issues_repo: ScheduleConfigRepository,
     monkeypatch: pytest.MonkeyPatch,
@@ -633,7 +633,7 @@ async def test_issues_check_endpoint(
         )
     )
 
-    mock_client = AsyncMock()
+    mock_client = mock_booking_client
     mock_client.get_rooms.return_value = [
         RoomDTO(
             id="107",
@@ -648,8 +648,7 @@ async def test_issues_check_endpoint(
     mock_client.get_all_bookings.return_value = []
     mock_client.get_auto_bookings.return_value = []
 
-    with patch("src.schedule_assistant.modules.issues.service.booking_client", mock_client):
-        response = await authenticated_client.post(f"{TERM}/issues/check", json={"check_unbooked": False})
+    response = await authenticated_client.post(f"{TERM}/issues/check", json={"check_unbooked": False})
 
     assert response.status_code == 200
     issues = response.json()["issues"]

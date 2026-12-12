@@ -1,11 +1,10 @@
 import datetime as dtm
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
-import httpx
+from fastapi import Depends, Request
 from pydantic import Field
 
-from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.room_booking import (
     BmpBooking,
     BmpCreated,
@@ -19,9 +18,6 @@ from src.clients.room_booking import (
     BmpUpdateRequest,
     RoomBookingClient,
 )
-from src.common_config import ServiceToServiceSettings
-from src.inh_accounts_sdk import InNoHassleAccounts
-from src.schedule_assistant.config import settings
 from src.schedule_assistant.schema_base import ScheduleAssistantSchema
 
 MSK = ZoneInfo("Europe/Moscow")
@@ -144,61 +140,41 @@ def auto_booking_dtos(booking: BmpBooking) -> list[BookingDTO]:
 
 
 class BookingClient:
-    def __init__(self, integration: ServiceToServiceSettings) -> None:
-        self.integration = integration
-        self._http_client: httpx.AsyncClient | None = None
-        self._api: RoomBookingClient | None = None
-
-    def start(self, accounts: InNoHassleAccounts, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        auth = ServiceToServiceAuth(accounts, self.integration, audience="room-booking")
-        self._http_client = httpx.AsyncClient(base_url=auth.api_url, auth=auth, transport=transport)
-        self._api = RoomBookingClient(self._http_client, auth.api_url, timeout=HTTP_TIMEOUT_SECONDS)
-
-    @property
-    def http_client(self) -> httpx.AsyncClient:
-        if self._http_client is None:
-            raise RuntimeError("Booking client has not been started")
-        return self._http_client
-
-    def api(self) -> RoomBookingClient:
-        if self._api is None:
-            raise RuntimeError("Booking client has not been started")
-        return self._api
-
-    async def aclose(self) -> None:
-        if self._http_client is not None:
-            await self._http_client.aclose()
-            self._http_client = None
-            self._api = None
+    def __init__(self, api: RoomBookingClient) -> None:
+        self.api = api
 
     async def get_all_bookings(
         self, start: dtm.datetime, end: dtm.datetime, *, room_ids: list[str] | None = None
     ) -> list[BookingDTO]:
-        bookings = await self.api().room_booking_s2s_bookings(start=start, end=end, include_red=True, room_ids=room_ids)
+        bookings = await self.api.room_booking_s2s_bookings(start=start, end=end, include_red=True, room_ids=room_ids)
         return [BookingDTO.model_validate(booking.model_dump(exclude_unset=True)) for booking in bookings]
 
     async def get_rooms(self) -> list[RoomDTO]:
-        rooms = await self.api().room_booking_s2s_rooms(include_red=True)
+        rooms = await self.api.room_booking_s2s_rooms(include_red=True)
         return [RoomDTO.model_validate(room.model_dump(exclude_unset=True)) for room in rooms]
 
     async def get_auto_bookings(self, start: dtm.datetime, end: dtm.datetime) -> list[BookingDTO]:
-        bookings = await self.api().bmp_specialist_list_bookings(start, end)
+        bookings = await self.api.bmp_specialist_list_bookings(start, end)
         return [row for booking in bookings for row in auto_booking_dtos(booking)]
 
     async def create_bookings(self, requests: list[dict[str, Any]]) -> list[BmpCreated]:
-        return await self.api().bmp_specialist_create_bookings([BmpCreateRequest.model_validate(r) for r in requests])
+        return await self.api.bmp_specialist_create_bookings([BmpCreateRequest.model_validate(r) for r in requests])
 
     async def booking_status(self, booking_ids: list[str]) -> list[BmpStatus]:
-        return await self.api().bmp_specialist_booking_status(booking_ids)
+        return await self.api.bmp_specialist_booking_status(booking_ids)
 
     async def room_release(self, windows: list[BmpRoomWindow]) -> list[BmpRoomRelease]:
-        return await self.api().bmp_specialist_room_release(windows)
+        return await self.api.bmp_specialist_room_release(windows)
 
     async def update_bookings(self, requests: list[BmpUpdateRequest]) -> list[BmpUpdated]:
-        return await self.api().bmp_specialist_update_bookings(requests)
+        return await self.api.bmp_specialist_update_bookings(requests)
 
     async def delete_bookings(self, requests: list[BmpDeleteRequest]) -> list[BmpDeleted]:
-        return await self.api().bmp_specialist_delete_bookings(requests)
+        return await self.api.bmp_specialist_delete_bookings(requests)
 
 
-booking_client: BookingClient = BookingClient(settings.room_booking_integration)
+async def get_booking_client(request: Request) -> BookingClient:
+    return request.app.state.booking_client
+
+
+BookingClientDep = Annotated[BookingClient, Depends(get_booking_client)]
