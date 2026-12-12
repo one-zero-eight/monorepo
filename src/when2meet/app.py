@@ -5,12 +5,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
+from src.clients.room_booking import ClientError
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
     generate_unique_operation_id,
     popule_openapi_tags,
+    register_client_errors,
     tune_fastapi,
 )
 from src.logging_ import logger
@@ -21,19 +23,19 @@ from .config import root_settings, settings
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from src.accounts_runtime import accounts_lifespan
-    from src.auth.service_to_service import service_client
-    from src.clients.room_booking import RoomBookingClient
+    from src.auth.service_to_service import optional_service_client
     from src.when2meet.mongo import document_models
+    from src.when2meet.room_booking import room_booking_clients
 
     integration = settings.room_booking_integration
     async with (
         accounts_lifespan(app, "when2meet", settings.accounts, root_settings) as accounts,
-        service_client(accounts, integration, "room-booking", RoomBookingClient) as client,
+        optional_service_client(accounts, integration, "room-booking", room_booking_clients) as client,
     ):
         beanie_store = await setup_beanie(settings.mongo.uri, settings.service_name, document_models)
         try:
             app.state.beanie_store = beanie_store
-            app.state.room_booking = client if integration.enabled else None
+            app.state.room_booking = client
             yield
         finally:
             await beanie_store.close()
@@ -63,6 +65,7 @@ app = FastAPI(
     swagger_ui_parameters={"filter": True},
 )
 tune_fastapi(app, root_settings, logger=logger, metrics_namespace="when2meet")
+register_client_errors(app, ClientError, "Room Booking")
 
 app.add_middleware(
     CORSMiddleware,

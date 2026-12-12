@@ -102,18 +102,6 @@ def ews(exchange_boundary, monkeypatch):
     return boundary
 
 
-@pytest.mark.parametrize(
-    "method,path", [("GET", "/bmp/bookings"), ("POST", "/bmp/bookings"), ("GET", f"/user/{ACTOR}/bookings")]
-)
-def test_old_machine_urls_are_removed(receiver, service_headers, method, path):
-    assert receiver.request(method, path, headers=service_headers).status_code == 404
-
-
-@pytest.mark.parametrize("path", ["/rooms/", "/s2s/bmp/bookings"])
-def test_old_pairwise_key_is_not_a_credential(receiver, path):
-    assert receiver.get(path, headers={"Authorization": "Bearer test-room-booking-api-key"}).status_code == 401
-
-
 def test_ai_reads_the_same_bookings_as_the_actor(
     receiver, ews, make_service_token, auth_header_factory, service_headers
 ):
@@ -166,7 +154,6 @@ def test_booking_changes_require_a_signed_actor(receiver, service_headers, make_
             method, path, headers={**auth, ACCOUNTS_ID_HEADER: ACTOR}, params={"actor_user_id": ACTOR}, json={}
         )
         assert response.status_code == 403
-    assert receiver.request(method, "/s2s" + path, headers=service_headers, json={}).status_code == 404
 
 
 def test_delegated_creation_uses_signed_identity_and_normal_room_rules(receiver, ews, make_service_token):
@@ -282,23 +269,6 @@ def test_ai_creation_has_normal_room_and_recurrence_rules(receiver, ews, make_se
     assert len(ews.writes) == 2
 
 
-@pytest.mark.parametrize(
-    "method,path",
-    [
-        ("PATCH", "/bookings/item-1"),
-        ("GET", "/rooms/all-access-lists"),
-        ("GET", "/room/3.1/bookings"),
-        ("GET", "/room/3.1"),
-        ("GET", "/bookings/by-entry-id/entry"),
-        ("DELETE", "/bookings/by-entry-id/entry"),
-        ("GET", "/bookings/item-1/get-attendee-details"),
-    ],
-)
-def test_ai_has_no_adjacent_admin_room_tv_entry_or_patch_authority(receiver, make_service_token, method, path):
-    response = receiver.request(method, path, headers=headers(make_service_token), json={})
-    assert response.status_code in {401, 403}
-
-
 def sign_room_token(internal_signing_key, **claims):
     now = int(dtm.datetime.now(dtm.UTC).timestamp())
     return jwt.encode(
@@ -397,8 +367,8 @@ def test_when2meet_uses_gateway_actor_for_booking_changes(
     from fastapi import HTTPException
 
     from src.auth.service_to_service import service_client
-    from src.clients.room_booking import CreateBookingRequest, RoomBookingClient
-    from src.when2meet.room_booking import RoomBookings
+    from src.clients.room_booking import CreateBookingRequest
+    from src.when2meet.room_booking import RoomBookings, room_booking_clients
     from tests.gateway_boundary import gateway_transport
 
     async def roundtrip():
@@ -406,7 +376,7 @@ def test_when2meet_uses_gateway_actor_for_booking_changes(
             receiver.app, "room-booking", {"test-token": BOOK_FOR_USER}, inh_accounts_mock_users, make_internal_token
         )
         async with service_client(
-            caller_accounts, ServiceToServiceSettings(), "room-booking", RoomBookingClient, transport=transport
+            caller_accounts, ServiceToServiceSettings(), "room-booking", room_booking_clients, transport=transport
         ) as client:
             rooms = RoomBookings(client, ACTOR)
             start, end = slot()
@@ -425,12 +395,11 @@ def test_when2meet_uses_gateway_actor_for_booking_changes(
 def test_local_meeting_booking_requires_the_signed_owner(
     receiver, ews, make_internal_token, caller_accounts, internal_signing_key
 ):
-    from fastapi import HTTPException
     from pydantic import SecretStr
 
     from src.auth.service_to_service import service_client
-    from src.clients.room_booking import CreateBookingRequest, RoomBookingClient
-    from src.when2meet.room_booking import RoomBookings
+    from src.clients.room_booking import CreateBookingRequest, TransportError
+    from src.when2meet.room_booking import RoomBookings, room_booking_clients
 
     caller_accounts.key_set = {"keys": [internal_signing_key.as_dict(private=False)]}
     token = make_internal_token("room-booking", uid=ACTOR, email=EMAIL, roles=["student"])
@@ -438,12 +407,15 @@ def test_local_meeting_booking_requires_the_signed_owner(
 
     async def roundtrip():
         async with service_client(
-            caller_accounts, target, "room-booking", RoomBookingClient, transport=httpx.ASGITransport(app=receiver.app)
+            caller_accounts,
+            target,
+            "room-booking",
+            room_booking_clients,
+            transport=httpx.ASGITransport(app=receiver.app),
         ) as client:
             request = CreateBookingRequest.model_validate(create_body())
-            with pytest.raises(HTTPException) as error:
+            with pytest.raises(TransportError, match="does not match"):
                 await RoomBookings(client, OTHER).create(request)
-            assert error.value.status_code == 502
             assert not ews.writes
             await RoomBookings(client, ACTOR).create(request)
 

@@ -7,7 +7,7 @@ from typing import cast
 from beanie.odm.queries.update import UpdateResponse
 from fastapi import HTTPException, status
 
-from src.clients.room_booking import CreateBookingRequest, PatchBookingRequest
+from src.clients.room_booking import ClientError, CreateBookingRequest, PatchBookingRequest
 from src.logging_ import logger
 from src.when2meet.mongo import Event, Participant
 from src.when2meet.room_booking import RoomBookings
@@ -48,8 +48,9 @@ async def _get_available_rooms_for_time(
         *[rooms_api.can_book(room.id, start, end) for room in rooms],
         return_exceptions=True,
     )
-    if rooms and all(isinstance(result, BaseException) for result in can_book_results):
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Room Booking API returned an error")
+    failures = [result for result in can_book_results if isinstance(result, BaseException)]
+    if rooms and len(failures) == len(rooms):
+        raise failures[0]
 
     bookable_rooms = [
         room
@@ -307,7 +308,7 @@ async def _change_meeting_room(
         if new_booked_room is not None:
             try:
                 await _cancel_room_booking(new_booked_room, rooms_api=rooms_api)
-            except HTTPException:
+            except HTTPException, ClientError:
                 logger.warning("Failed to roll back newly created Room Booking reservation", exc_info=True)
         await _release_room_booking_lock(event)
         raise

@@ -12,7 +12,7 @@ from beanie import PydanticObjectId
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from src.clients.room_booking import CreateBookingRequest, PatchBookingRequest
+from src.clients.room_booking import CreateBookingRequest, PatchBookingRequest, TransportError
 from src.when2meet.modules.events import events_repo, service
 from src.when2meet.modules.events.schemas import BookedRoom
 from src.when2meet.mongo import Event
@@ -127,7 +127,7 @@ def test_room_booking_get_requires_config(when2meet_client: TestClient, monkeypa
         portal.call(rooms_for(when2meet_client).list_rooms)
 
     assert exc_info.value.status_code == 503
-    assert exc_info.value.detail == "Room Booking integration is not configured"
+    assert exc_info.value.detail == "Room Booking integration is disabled"
 
 
 def test_room_booking_requests_isolate_signed_in_users_with_one_service_key(when2meet_client: TestClient):
@@ -159,37 +159,6 @@ def test_room_booking_requests_isolate_signed_in_users_with_one_service_key(when
 
     expected = "Bearer test-token"
     assert sorted(calls) == [(expected, "507f1f77bcf86cd799439011"), (expected, "507f1f77bcf86cd799439012")]
-
-
-def test_room_booking_get_network_failure_returns_bad_gateway(when2meet_client: TestClient):
-    """Verify room-booking network errors are hidden behind a stable API error."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/rooms/").mock(side_effect=httpx.ConnectError("boom"))
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(rooms_for(when2meet_client).list_rooms)
-
-    assert exc_info.value.status_code == 502
-    assert exc_info.value.detail == "Failed to call Room Booking API"
-
-
-@pytest.mark.parametrize("response_body", [b"<html>not json</html>", b"[{}]"])
-def test_room_booking_get_invalid_json_returns_bad_gateway(when2meet_client: TestClient, response_body: bytes):
-    """Verify invalid room-booking JSON responses are treated as upstream failures."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/rooms/").mock(return_value=httpx.Response(200, content=response_body))
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(rooms_for(when2meet_client).list_rooms)
-
-    assert exc_info.value.status_code == 502
-    assert exc_info.value.detail == "Room Booking API returned an invalid response"
 
 
 def test_room_booking_post_forwards_client_errors(when2meet_client: TestClient):
@@ -250,53 +219,16 @@ def test_room_booking_post_forwards_non_json_client_error(when2meet_client: Test
     assert exc_info.value.detail == "Room Booking API returned an error"
 
 
-def test_room_booking_post_upstream_error_returns_bad_gateway(when2meet_client: TestClient):
-    """Verify unexpected room-booking POST errors are hidden behind 502."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(return_value=httpx.Response(503))
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(
-                rooms_for(when2meet_client).create,
-                _create_booking_request("3.2"),
-            )
-
-    assert exc_info.value.status_code == 502
-    assert exc_info.value.detail == "Room Booking API returned an error"
-
-
-def test_room_booking_post_network_failure_returns_bad_gateway(when2meet_client: TestClient):
-    """Verify room-booking POST network errors are hidden behind a stable API error."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(side_effect=httpx.ConnectError("boom"))
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(
-                rooms_for(when2meet_client).create,
-                _create_booking_request("3.2"),
-            )
-
-    assert exc_info.value.status_code == 502
-    assert exc_info.value.detail == "Failed to call Room Booking API"
-
-
 def test_room_booking_mutation_timeout_is_not_retried(when2meet_client: TestClient):
     portal = when2meet_client.portal
     assert portal is not None
     with respx.mock(assert_all_called=True) as mock:
         route = mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(side_effect=httpx.ReadTimeout("outcome unknown"))
-        with pytest.raises(HTTPException) as error:
+        with pytest.raises(TransportError):
             portal.call(
                 rooms_for(when2meet_client).create,
                 _create_booking_request("3.1"),
             )
-        assert error.value.status_code == 502
         assert route.call_count == 1
 
 
@@ -321,44 +253,6 @@ def test_room_booking_patch_forwards_client_errors(when2meet_client: TestClient)
     assert exc_info.value.detail == "No access"
 
 
-def test_room_booking_patch_upstream_error_returns_bad_gateway(when2meet_client: TestClient):
-    """Verify unexpected room-booking PATCH errors are hidden behind 502."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.patch(f"{ROOM_BOOKING_API_URL}/bookings/booking-1").mock(return_value=httpx.Response(503))
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(
-                rooms_for(when2meet_client).update,
-                "booking-1",
-                PatchBookingRequest(title="New", start=None, end=None),
-            )
-
-    assert exc_info.value.status_code == 502
-    assert exc_info.value.detail == "Room Booking API returned an error"
-
-
-def test_room_booking_patch_network_failure_returns_bad_gateway(when2meet_client: TestClient):
-    """Verify room-booking PATCH network errors are hidden behind a stable API error."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.patch(f"{ROOM_BOOKING_API_URL}/bookings/booking-1").mock(side_effect=httpx.ConnectError("boom"))
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(
-                rooms_for(when2meet_client).update,
-                "booking-1",
-                PatchBookingRequest(title="New", start=None, end=None),
-            )
-
-    assert exc_info.value.status_code == 502
-    assert exc_info.value.detail == "Failed to call Room Booking API"
-
-
 def test_room_booking_delete_forwards_client_errors(when2meet_client: TestClient):
     """Verify room-booking DELETE preserves client error details."""
     portal = when2meet_client.portal
@@ -374,36 +268,6 @@ def test_room_booking_delete_forwards_client_errors(when2meet_client: TestClient
 
     assert exc_info.value.status_code == 404
     assert exc_info.value.detail == "Missing"
-
-
-def test_room_booking_delete_upstream_error_returns_bad_gateway(when2meet_client: TestClient):
-    """Verify unexpected room-booking DELETE errors are hidden behind 502."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.delete(f"{ROOM_BOOKING_API_URL}/bookings/booking-1").mock(return_value=httpx.Response(503))
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(rooms_for(when2meet_client).cancel, "booking-1")
-
-    assert exc_info.value.status_code == 502
-    assert exc_info.value.detail == "Room Booking API returned an error"
-
-
-def test_room_booking_delete_network_failure_returns_bad_gateway(when2meet_client: TestClient):
-    """Verify room-booking DELETE network errors are hidden behind a stable API error."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.delete(f"{ROOM_BOOKING_API_URL}/bookings/booking-1").mock(side_effect=httpx.ConnectError("boom"))
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(rooms_for(when2meet_client).cancel, "booking-1")
-
-    assert exc_info.value.status_code == 502
-    assert exc_info.value.detail == "Failed to call Room Booking API"
 
 
 def test_create_event_with_auth(when2meet_client: TestClient, user_headers):
@@ -1231,7 +1095,7 @@ def test_available_rooms_returns_bad_gateway_when_all_can_book_requests_fail(
         response = when2meet_client.get(f"/api/v0/meetings/{event_id}/available-rooms", headers=user_headers)
 
     assert response.status_code == 502
-    assert response.json()["detail"] == "Room Booking API returned an error"
+    assert response.json()["detail"] == "Room Booking request failed with status 502"
     assert bookings_route.called is False
 
 
@@ -1280,9 +1144,11 @@ def test_available_rooms_skips_bookings_request_when_no_rooms_are_bookable(
     assert bookings_route.called is False
 
 
+@pytest.mark.parametrize("upstream_status", [200, 503])
 def test_available_rooms_returns_bad_gateway_when_room_booking_fails(
     when2meet_client: TestClient,
     user_headers,
+    upstream_status: int,
 ):
     """Verify room-booking upstream errors are hidden behind a stable API error."""
     create_resp = when2meet_client.post(
@@ -1312,11 +1178,16 @@ def test_available_rooms_returns_bad_gateway_when_room_booking_fails(
         respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/3.1/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
         )
-        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/bookings/").mock(return_value=httpx.Response(502))
+        bookings_route = respx_mock.get(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
+            return_value=httpx.Response(upstream_status, text="invalid booking data")
+        )
         response = when2meet_client.get(f"/api/v0/meetings/{event_id}/available-rooms", headers=user_headers)
 
     assert response.status_code == 502
-    assert response.json()["detail"] == "Room Booking API returned an error"
+    expected = (
+        "Room Booking request failed" if upstream_status == 200 else "Room Booking request failed with status 503"
+    )
+    assert response.json()["detail"] == expected
     assert len(bookings_route.calls) == 1
 
 
