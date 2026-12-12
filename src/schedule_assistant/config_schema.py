@@ -3,10 +3,6 @@ from pydantic import Field, SecretStr
 from src.common_config import ServiceSettingsBase, ServiceToServiceSettings, default_postgres_url
 
 
-class RoomBookingSettings(ServiceToServiceSettings):
-    pass
-
-
 class ScheduleAssistantSettings(ServiceSettingsBase):
     """Settings for the Schedule Assistant service."""
 
@@ -21,5 +17,5 @@ class ScheduleAssistantSettings(ServiceSettingsBase):
         ],
     )
     "PostgreSQL database connection URL"
-    room_booking: RoomBookingSettings = Field(default_factory=RoomBookingSettings)
+    room_booking_integration: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)
     "Room Booking API integration settings"

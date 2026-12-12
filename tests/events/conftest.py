@@ -67,7 +67,8 @@ def mock_clubs_service(clubs_owned_by: dict[str, list[dict]], clubs_by_id: dict[
 
     from src.events.config import settings
 
-    api_url = settings.clubs.api_url.rstrip("/")
+    api_url = settings.clubs_integration.api_url
+    assert api_url is not None
 
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as respx_mock:
         respx_mock.get(url__regex=rf"{re.escape(api_url)}/s2s/clubs/owned-by/.+").mock(side_effect=owned_by_handler)

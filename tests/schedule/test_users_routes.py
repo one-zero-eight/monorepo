@@ -4,6 +4,7 @@ import respx
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from src.common_config import ServiceToServiceSettings
 from tests.schedule.conftest import create_event_group
 from tests.schedule.constants import AUTH_REQUIRED_DETAIL, MAX_USER_ID, MIN_USER_ID, TEST_USER_EMAIL
 
@@ -175,13 +176,12 @@ def test_virtual_favorite_is_persisted_by_alias(
     monkeypatch: pytest.MonkeyPatch,
 ):
     from src.schedule.config import settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
 
     api_url = "https://assistant.test"
     monkeypatch.setattr(
         settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
+        "schedule_assistant_integration",
+        ServiceToServiceSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
     with respx.mock(assert_all_called=True) as mock:
         route = mock.get(f"{api_url}/s2s/event-groups").mock(

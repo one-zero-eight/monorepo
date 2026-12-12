@@ -3,10 +3,6 @@ from pydantic import Field
 from src.common_config import MinioSettings, MongoDatabaseSettings, ServiceSettingsBase, ServiceToServiceSettings
 
 
-class ClubsIntegrationSettings(ServiceToServiceSettings):
-    pass
-
-
 class EventsSettings(ServiceSettingsBase):
     """Settings for the Events service."""
 
@@ -26,5 +22,5 @@ class EventsSettings(ServiceSettingsBase):
     "Innomails of users who can act on behalf of any club"
     locales: list[str] = Field(default_factory=lambda: ["en", "ru"])
     "Allowed event locales"
-    clubs: ClubsIntegrationSettings = Field(default_factory=ClubsIntegrationSettings)
+    clubs_integration: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)
     "Clubs service integration settings"

@@ -21,10 +21,14 @@ $defs:
     additionalProperties: false
     properties:
       api_url:
-        description: Defaults to the gateway URL for this service in the root environment
-        minLength: 1
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        description: Override the gateway URL, for example to run the target service
+          locally.
         title: Api Url
-        type: string
       api_key:
         anyOf:
         - format: password
@@ -154,25 +158,6 @@ $defs:
         type: array
     title: BoardGamesSettings
     type: object
-  ClubsIntegrationSettings:
-    additionalProperties: false
-    properties:
-      api_url:
-        description: Defaults to the gateway URL for this service in the root environment
-        minLength: 1
-        title: Api Url
-        type: string
-      local_token:
-        anyOf:
-        - format: password
-          type: string
-          writeOnly: true
-        - type: 'null'
-        default: null
-        description: Internal JWT for a local service in development
-        title: Local Token
-    title: ClubsIntegrationSettings
-    type: object
   ClubsSettings:
     additionalProperties: false
     description: Settings for the application.
@@ -219,6 +204,74 @@ $defs:
     - production
     title: Environment
     type: string
+  EventsSettings:
+    additionalProperties: false
+    description: Settings for the Events service.
+    properties:
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
+      app_root_path:
+        default: ''
+        description: Prefix for the API path (e.g. "/api/v0")
+        title: App Root Path
+        type: string
+      cors_allow_origin_regex:
+        default: .*
+        description: 'Allowed origins for CORS: from which domains requests to the
+          API are allowed.
+
+          Specify as a regex: `https://.*.innohassle.ru`'
+        title: Cors Allow Origin Regex
+        type: string
+      mongo:
+        $ref: '#/$defs/MongoDatabaseSettings'
+        description: Configuration for MongoDB
+      minio:
+        $ref: '#/$defs/MinioSettings'
+        description: Configuration for S3 object storage
+      images_prefix:
+        default: events-images/
+        description: Prefix for event images in MinIO
+        title: Images Prefix
+        type: string
+      innohassle_url:
+        default: https://innohassle.ru
+        description: Base URL of the InNoHassle frontend (used for club host links
+          and ICS event URLs)
+        title: Innohassle Url
+        type: string
+      event_manager_emails:
+        description: Innomails of users who can act as event managers (can use any
+          external host)
+        items:
+          type: string
+        title: Event Manager Emails
+        type: array
+      moderator_emails:
+        description: Innomails of users who can review and publish events
+        items:
+          type: string
+        title: Moderator Emails
+        type: array
+      club_moderator_emails:
+        description: Innomails of users who can act on behalf of any club
+        items:
+          type: string
+        title: Club Moderator Emails
+        type: array
+      locales:
+        description: Allowed event locales
+        items:
+          type: string
+        title: Locales
+        type: array
+      clubs_integration:
+        $ref: '#/$defs/ServiceToServiceSettings'
+        description: Clubs service integration settings
+    title: EventsSettings
+    type: object
   Exchange:
     additionalProperties: false
     description: Exchange (Outlook) integration settings
@@ -521,7 +574,7 @@ $defs:
         title: Bot Token
         type: string
         writeOnly: true
-      music_room:
+      music_room_integration:
         $ref: '#/$defs/ServiceToServiceSettings'
       webserver_port:
         default: 8027
@@ -617,28 +670,9 @@ $defs:
         title: Db Url
         type: string
         writeOnly: true
-      music_room_bot:
+      music_room_bot_integration:
         $ref: '#/$defs/ServiceToServiceSettings'
     title: MusicRoomServiceSettings
-    type: object
-  MusicRoomSettings:
-    additionalProperties: false
-    properties:
-      api_url:
-        description: Defaults to the gateway URL for this service in the root environment
-        minLength: 1
-        title: Api Url
-        type: string
-      local_token:
-        anyOf:
-        - format: password
-          type: string
-          writeOnly: true
-        - type: 'null'
-        default: null
-        description: Internal JWT for a local service in development
-        title: Local Token
-    title: MusicRoomSettings
     type: object
   OmnideskSettings:
     additionalProperties: false
@@ -711,7 +745,7 @@ $defs:
         title: Bot Token
         type: string
         writeOnly: true
-      printers:
+      printers_integration:
         $ref: '#/$defs/ServiceToServiceSettings'
       mongo:
         $ref: '#/$defs/MongoDatabaseSettings'
@@ -841,24 +875,55 @@ $defs:
         type: string
     title: PrintersSettings
     type: object
-  RoomBookingIntegrationSettings:
+  RoomBookingSettings:
     additionalProperties: false
     properties:
-      api_url:
-        description: Defaults to the gateway URL for this service in the root environment
-        minLength: 1
-        title: Api Url
+      accounts:
+        $ref: '#/$defs/AccountsSettings'
+        description: "This service\u2019s own Accounts credential; never shared across\
+          \ services"
+      app_root_path:
+        default: ''
+        description: Prefix for the API path (e.g. "/api/v0")
+        title: App Root Path
         type: string
-      local_token:
-        anyOf:
-        - format: password
-          type: string
-          writeOnly: true
-        - type: 'null'
-        default: null
-        description: Internal JWT for a local service in development
-        title: Local Token
-    title: RoomBookingIntegrationSettings
+      cors_allow_origin_regex:
+        default: .*
+        description: 'Allowed origins for CORS: from which domains requests to the
+          API are allowed.
+
+          Specify as a regex: `https://.*.innohassle.ru`'
+        title: Cors Allow Origin Regex
+        type: string
+      access_lists:
+        additionalProperties:
+          items:
+            $ref: '#/$defs/AccessToRoom'
+          type: array
+        description: Dictionary of access lists (room id -> access list)
+        title: Access Lists
+        type: object
+      ttl_bookings_from_account_calendar:
+        default: 60
+        description: TTL for the bookings from account calendar cache in seconds
+        title: Ttl Bookings From Account Calendar
+        type: integer
+      ttl_bookings_from_busy_info:
+        default: 60
+        description: TTL for the bookings from busy info cache in seconds
+        title: Ttl Bookings From Busy Info
+        type: integer
+      recently_canceled_booking_ttl_sec:
+        default: 300
+        description: TTL for the recently-canceled booking IDs cache in seconds (skip
+          cancel if already canceled within this window)
+        title: Recently Canceled Booking Ttl Sec
+        type: integer
+      exchange:
+        $ref: '#/$defs/Exchange'
+    required:
+    - exchange
+    title: RoomBookingSettings
     type: object
   Scanner:
     additionalProperties: false
@@ -883,25 +948,6 @@ $defs:
     - name
     - escl
     title: Scanner
-    type: object
-  ScheduleAssistantIntegrationSettings:
-    additionalProperties: false
-    properties:
-      api_url:
-        description: Defaults to the gateway URL for this service in the root environment
-        minLength: 1
-        title: Api Url
-        type: string
-      local_token:
-        anyOf:
-        - format: password
-          type: string
-          writeOnly: true
-        - type: 'null'
-        default: null
-        description: Internal JWT for a local service in development
-        title: Local Token
-    title: ScheduleAssistantIntegrationSettings
     type: object
   ScheduleAssistantSettings:
     additionalProperties: false
@@ -938,8 +984,8 @@ $defs:
         title: Db Url
         type: string
         writeOnly: true
-      room_booking:
-        $ref: '#/$defs/src__schedule_assistant__config_schema__RoomBookingSettings'
+      room_booking_integration:
+        $ref: '#/$defs/ServiceToServiceSettings'
         description: Room Booking API integration settings
     title: ScheduleAssistantSettings
     type: object
@@ -978,30 +1024,30 @@ $defs:
         format: path
         title: Predefined Dir
         type: string
-      music_room:
+      music_room_integration:
         anyOf:
-        - $ref: '#/$defs/MusicRoomSettings'
+        - $ref: '#/$defs/ServiceToServiceSettings'
         - type: 'null'
         default: null
         description: InNoHassle Music Room integration settings
-      sport:
+      sport_integration:
         $ref: '#/$defs/SportSettings'
         description: Innopolis Sport integration settings
-      events:
+      events_integration:
         anyOf:
-        - $ref: '#/$defs/src__schedule__config_schema__EventsSettings'
+        - $ref: '#/$defs/ServiceToServiceSettings'
         - type: 'null'
         default: null
         description: InNoHassle Events integration settings
-      room_booking:
+      room_booking_integration:
         anyOf:
-        - $ref: '#/$defs/RoomBookingIntegrationSettings'
+        - $ref: '#/$defs/ServiceToServiceSettings'
         - type: 'null'
         default: null
         description: InNoHassle Room Booking integration settings
-      schedule_assistant:
+      schedule_assistant_integration:
         anyOf:
-        - $ref: '#/$defs/ScheduleAssistantIntegrationSettings'
+        - $ref: '#/$defs/ServiceToServiceSettings'
         - type: 'null'
         default: null
         description: Schedule Assistant integration settings
@@ -1011,10 +1057,14 @@ $defs:
     additionalProperties: false
     properties:
       api_url:
-        description: Defaults to the gateway URL for this service in the root environment
-        minLength: 1
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        description: Override the gateway URL, for example to run the target service
+          locally.
         title: Api Url
-        type: string
       local_token:
         anyOf:
         - format: password
@@ -1153,169 +1203,13 @@ $defs:
       mongo:
         $ref: '#/$defs/MongoDatabaseSettings'
         description: Configuration for MongoDB
-      room_booking:
+      room_booking_integration:
         anyOf:
-        - $ref: '#/$defs/RoomBookingIntegrationSettings'
+        - $ref: '#/$defs/ServiceToServiceSettings'
         - type: 'null'
         default: null
         description: Room Booking API integration settings
     title: When2MeetSettings
-    type: object
-  src__events__config_schema__EventsSettings:
-    additionalProperties: false
-    description: Settings for the Events service.
-    properties:
-      accounts:
-        $ref: '#/$defs/AccountsSettings'
-        description: "This service\u2019s own Accounts credential; never shared across\
-          \ services"
-      app_root_path:
-        default: ''
-        description: Prefix for the API path (e.g. "/api/v0")
-        title: App Root Path
-        type: string
-      cors_allow_origin_regex:
-        default: .*
-        description: 'Allowed origins for CORS: from which domains requests to the
-          API are allowed.
-
-          Specify as a regex: `https://.*.innohassle.ru`'
-        title: Cors Allow Origin Regex
-        type: string
-      mongo:
-        $ref: '#/$defs/MongoDatabaseSettings'
-        description: Configuration for MongoDB
-      minio:
-        $ref: '#/$defs/MinioSettings'
-        description: Configuration for S3 object storage
-      images_prefix:
-        default: events-images/
-        description: Prefix for event images in MinIO
-        title: Images Prefix
-        type: string
-      innohassle_url:
-        default: https://innohassle.ru
-        description: Base URL of the InNoHassle frontend (used for club host links
-          and ICS event URLs)
-        title: Innohassle Url
-        type: string
-      event_manager_emails:
-        description: Innomails of users who can act as event managers (can use any
-          external host)
-        items:
-          type: string
-        title: Event Manager Emails
-        type: array
-      moderator_emails:
-        description: Innomails of users who can review and publish events
-        items:
-          type: string
-        title: Moderator Emails
-        type: array
-      club_moderator_emails:
-        description: Innomails of users who can act on behalf of any club
-        items:
-          type: string
-        title: Club Moderator Emails
-        type: array
-      locales:
-        description: Allowed event locales
-        items:
-          type: string
-        title: Locales
-        type: array
-      clubs:
-        $ref: '#/$defs/ClubsIntegrationSettings'
-        description: Clubs service integration settings
-    title: EventsSettings
-    type: object
-  src__room_booking__config_schema__RoomBookingSettings:
-    additionalProperties: false
-    properties:
-      accounts:
-        $ref: '#/$defs/AccountsSettings'
-        description: "This service\u2019s own Accounts credential; never shared across\
-          \ services"
-      app_root_path:
-        default: ''
-        description: Prefix for the API path (e.g. "/api/v0")
-        title: App Root Path
-        type: string
-      cors_allow_origin_regex:
-        default: .*
-        description: 'Allowed origins for CORS: from which domains requests to the
-          API are allowed.
-
-          Specify as a regex: `https://.*.innohassle.ru`'
-        title: Cors Allow Origin Regex
-        type: string
-      access_lists:
-        additionalProperties:
-          items:
-            $ref: '#/$defs/AccessToRoom'
-          type: array
-        description: Dictionary of access lists (room id -> access list)
-        title: Access Lists
-        type: object
-      ttl_bookings_from_account_calendar:
-        default: 60
-        description: TTL for the bookings from account calendar cache in seconds
-        title: Ttl Bookings From Account Calendar
-        type: integer
-      ttl_bookings_from_busy_info:
-        default: 60
-        description: TTL for the bookings from busy info cache in seconds
-        title: Ttl Bookings From Busy Info
-        type: integer
-      recently_canceled_booking_ttl_sec:
-        default: 300
-        description: TTL for the recently-canceled booking IDs cache in seconds (skip
-          cancel if already canceled within this window)
-        title: Recently Canceled Booking Ttl Sec
-        type: integer
-      exchange:
-        $ref: '#/$defs/Exchange'
-    required:
-    - exchange
-    title: RoomBookingSettings
-    type: object
-  src__schedule__config_schema__EventsSettings:
-    additionalProperties: false
-    properties:
-      api_url:
-        description: Defaults to the gateway URL for this service in the root environment
-        minLength: 1
-        title: Api Url
-        type: string
-      local_token:
-        anyOf:
-        - format: password
-          type: string
-          writeOnly: true
-        - type: 'null'
-        default: null
-        description: Internal JWT for a local service in development
-        title: Local Token
-    title: EventsSettings
-    type: object
-  src__schedule_assistant__config_schema__RoomBookingSettings:
-    additionalProperties: false
-    properties:
-      api_url:
-        description: Defaults to the gateway URL for this service in the root environment
-        minLength: 1
-        title: Api Url
-        type: string
-      local_token:
-        anyOf:
-        - format: password
-          type: string
-          writeOnly: true
-        - type: 'null'
-        default: null
-        description: Internal JWT for a local service in development
-        title: Local Token
-    title: RoomBookingSettings
     type: object
 additionalProperties: false
 properties:
@@ -1352,7 +1246,7 @@ properties:
     default: null
   events_service:
     anyOf:
-    - $ref: '#/$defs/src__events__config_schema__EventsSettings'
+    - $ref: '#/$defs/EventsSettings'
     - type: 'null'
     default: null
   student_affairs_service:
@@ -1392,7 +1286,7 @@ properties:
     default: null
   room_booking_service:
     anyOf:
-    - $ref: '#/$defs/src__room_booking__config_schema__RoomBookingSettings'
+    - $ref: '#/$defs/RoomBookingSettings'
     - type: 'null'
     default: null
   schedule_service:

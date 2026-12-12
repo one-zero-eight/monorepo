@@ -7,6 +7,7 @@ import httpx
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.clubs import ApiError
 from src.clients.clubs import ClubsClient as GeneratedClubsClient
+from src.common_config import ServiceToServiceSettings
 from src.common_pydantic import BaseSchema
 from src.events.config import settings
 from src.events.schemas import OwnedClub
@@ -20,17 +21,16 @@ class ClubInfo(BaseSchema):
 
 
 class ClubsClient:
-    def __init__(self, api_url: str) -> None:
-        self._api_url = api_url
+    def __init__(self, integration: ServiceToServiceSettings) -> None:
+        self.integration = integration
         self._http: httpx.AsyncClient | None = None
         self._client: GeneratedClubsClient | None = None
 
     def start(self, accounts: InNoHassleAccounts, *, http: httpx.AsyncClient | None = None) -> None:
-        target = settings.clubs.model_copy(update={"api_url": self._api_url})
-        auth = ServiceToServiceAuth(accounts, target, audience="clubs")
+        auth = ServiceToServiceAuth(accounts, self.integration, audience="clubs")
         self._http = http if http is not None else httpx.AsyncClient()
         self._http.auth = auth
-        self._client = GeneratedClubsClient(self._http, self._api_url)
+        self._client = GeneratedClubsClient(self._http, auth.api_url)
 
     def client(self) -> GeneratedClubsClient:
         if self._client is None:
@@ -69,6 +69,4 @@ class ClubsClient:
         return {club_id: club for club_id, club in pairs if club is not None}
 
 
-clubs_client = ClubsClient(
-    api_url=settings.clubs.api_url,
-)
+clubs_client = ClubsClient(settings.clubs_integration)

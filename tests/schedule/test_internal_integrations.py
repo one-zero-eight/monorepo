@@ -9,18 +9,17 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from src.common_config import ServiceToServiceSettings
+
 
 @pytest.mark.parametrize("status", [401, 403, 503])
 def test_assistant_errors_are_bad_gateway(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch, status: int):
     from src.schedule.config import settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
 
     monkeypatch.setattr(
         settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(
-            api_url="https://assistant-errors.test", local_token=SecretStr("local-test-token")
-        ),
+        "schedule_assistant_integration",
+        ServiceToServiceSettings(api_url="https://assistant-errors.test", local_token=SecretStr("local-test-token")),
     )
     with respx.mock(assert_all_called=True) as mock:
         mock.get("https://assistant-errors.test/s2s/event-groups").respond(status, text="unavailable")
@@ -31,14 +30,11 @@ def test_assistant_errors_are_bad_gateway(schedule_client: TestClient, monkeypat
 
 def test_assistant_transport_failure_is_bad_gateway(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
     from src.schedule.config import settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
 
     monkeypatch.setattr(
         settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(
-            api_url="https://assistant-timeout.test", local_token=SecretStr("local-test-token")
-        ),
+        "schedule_assistant_integration",
+        ServiceToServiceSettings(api_url="https://assistant-timeout.test", local_token=SecretStr("local-test-token")),
     )
     with respx.mock(assert_all_called=True) as mock:
         mock.get("https://assistant-timeout.test/s2s/event-groups").mock(side_effect=httpx.ConnectTimeout("timeout"))
@@ -52,14 +48,11 @@ def test_room_booking_calendar_uses_current_contract(
     schedule_client: TestClient, auth_header_factory, monkeypatch: pytest.MonkeyPatch, subscription: bool
 ):
     from src.schedule.config import settings
-    from src.schedule.config_schema import RoomBookingIntegrationSettings
 
     monkeypatch.setattr(
         settings,
-        "room_booking",
-        RoomBookingIntegrationSettings(
-            api_url="https://booking.test/prefix/v0", local_token=SecretStr("local-test-token")
-        ),
+        "room_booking_integration",
+        ServiceToServiceSettings(api_url="https://booking.test/prefix/v0", local_token=SecretStr("local-test-token")),
     )
     user_headers = auth_header_factory("507f1f77bcf86cd799439011", "guard-author@innopolis.university")
     if subscription:
@@ -118,14 +111,13 @@ def test_events_rejects_unpublished_export(schedule_client: TestClient):
 
 def test_room_booking_requires_linked_account(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
     from src.schedule.config import settings
-    from src.schedule.config_schema import RoomBookingIntegrationSettings
     from src.schedule.modules.ics.utils import get_personal_room_bookings
     from src.schedule.modules.users.schemas import ViewUser
 
     monkeypatch.setattr(
         settings,
-        "room_booking",
-        RoomBookingIntegrationSettings(api_url="https://booking.test", local_token=SecretStr("local-test-token")),
+        "room_booking_integration",
+        ServiceToServiceSettings(api_url="https://booking.test", local_token=SecretStr("local-test-token")),
     )
     user = ViewUser(
         id=1,
@@ -146,7 +138,6 @@ def test_room_booking_requires_linked_account(schedule_client: TestClient, monke
 
 def test_generated_wrappers_observe_current_settings(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
     from src.schedule.config import settings
-    from src.schedule.config_schema import EventsSettings, ScheduleAssistantIntegrationSettings
 
     calendar = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
     with respx.mock(assert_all_called=True) as mock:
@@ -154,12 +145,14 @@ def test_generated_wrappers_observe_current_settings(schedule_client: TestClient
             url = f"https://integration-{index}.test/prefix"
 
             monkeypatch.setattr(
-                settings, "events", EventsSettings(api_url=url, local_token=SecretStr("local-test-token"))
+                settings,
+                "events_integration",
+                ServiceToServiceSettings(api_url=url, local_token=SecretStr("local-test-token")),
             )
             monkeypatch.setattr(
                 settings,
-                "schedule_assistant",
-                ScheduleAssistantIntegrationSettings(api_url=url, local_token=SecretStr("local-test-token")),
+                "schedule_assistant_integration",
+                ServiceToServiceSettings(api_url=url, local_token=SecretStr("local-test-token")),
             )
             events = mock.get(f"{url}/s2s/events.ics").respond(200, text=calendar)
             assistant = mock.get(f"{url}/s2s/event-groups/group/schedule.ics").respond(200, text=calendar)
@@ -174,21 +167,18 @@ def test_generated_wrappers_observe_current_settings(schedule_client: TestClient
 
 def test_integration_clients_close_and_reopen(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
     from src.schedule.config import settings
-    from src.schedule.config_schema import RoomBookingIntegrationSettings, ScheduleAssistantIntegrationSettings
     from src.schedule.modules.ics.utils import InternalIntegrationClients
     from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 
     monkeypatch.setattr(
         settings,
-        "room_booking",
-        RoomBookingIntegrationSettings(api_url="https://lifecycle.test", local_token=SecretStr("local-test-token")),
+        "room_booking_integration",
+        ServiceToServiceSettings(api_url="https://lifecycle.test", local_token=SecretStr("local-test-token")),
     )
     monkeypatch.setattr(
         settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(
-            api_url="https://lifecycle.test", local_token=SecretStr("local-test-token")
-        ),
+        "schedule_assistant_integration",
+        ServiceToServiceSettings(api_url="https://lifecycle.test", local_token=SecretStr("local-test-token")),
     )
 
     async def exercise() -> None:

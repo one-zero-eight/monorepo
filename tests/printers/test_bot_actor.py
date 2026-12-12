@@ -106,7 +106,7 @@ class TelegramBoundary(BaseSession):
 
 @asynccontextmanager
 async def flow(app, monkeypatch, users, make_internal_token, printers_bot_accounts):
-    monkeypatch.setattr(api_client, "_api_url", "https://api.innohassle.ru")
+    monkeypatch.setattr(api_client.integration, "api_url", "https://api.innohassle.ru")
     captured = []
 
     async def capture(request):

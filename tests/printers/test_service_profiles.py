@@ -12,6 +12,7 @@ from pydantic import SecretStr
 
 from scripts.service_openapi import select_service_operations
 from src.clients.printers import PrintingOptions, Scanner, ScanningOptions, TransportError
+from src.common_config import ServiceToServiceSettings
 from src.printers_bot.api_client import PrintersApi
 from tests.auth_contract import service_scopes
 from tests.printers.conftest import ACTOR, OTHER
@@ -275,7 +276,7 @@ async def test_bot_transport_process_credential_actor_concurrency_bodies_and_lon
             return httpx.Response(200, json="urn:uuid:test")
         return httpx.Response(200, json=[])
 
-    api = PrintersApi("https://api.innohassle.ru")
+    api = PrintersApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru"))
     http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
     api.start(caller_accounts, http=http)
     try:
@@ -308,7 +309,7 @@ async def test_uncertain_print_mutation_is_not_resent(caller_accounts):
         captured.append(request)
         raise httpx.ReadTimeout("Unknown print outcome", request=request)
 
-    api = PrintersApi("https://api.innohassle.ru")
+    api = PrintersApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru"))
     http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
     api.start(caller_accounts, http=http)
     try:

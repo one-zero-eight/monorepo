@@ -7,6 +7,7 @@ import pytest
 from pydantic import SecretStr
 
 from src.clients.music_room_bot import BookingInfo, MusicRoomBotClient
+from src.common_config import ServiceToServiceSettings
 from src.common_datetime import MOSCOW_TZ
 from src.music_room_bot.api_client import MusicRoomApi
 
@@ -33,7 +34,7 @@ async def test_per_request_actor_and_process_token_do_not_leak_between_users_or_
         return httpx.Response(200, json=[])
 
     caller_accounts.api_key = SecretStr("inh_svc_test-process-token")
-    api = MusicRoomApi("https://api.innohassle.ru")
+    api = MusicRoomApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru"))
     http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
     api.start(caller_accounts, http=http)
     try:
@@ -70,7 +71,7 @@ async def test_admin_status_carries_requester_separately_from_target(caller_acco
         return httpx.Response(200, json={"status": "success"})
 
     caller_accounts.api_key = SecretStr("inh_svc_test-process-token")
-    api = MusicRoomApi("https://api.innohassle.ru")
+    api = MusicRoomApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru"))
     http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
     api.start(caller_accounts, http=http)
     try:
@@ -145,7 +146,7 @@ async def test_registration_sends_identity_only_in_credentials(caller_accounts, 
         )
 
     caller_accounts.api_key = SecretStr("inh_svc_test-process-token")
-    api = MusicRoomApi("https://api.innohassle.ru")
+    api = MusicRoomApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru"))
     http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
     api.start(caller_accounts, http=http)
     try:

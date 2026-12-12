@@ -6,27 +6,11 @@ from src.common_config import ServiceSettingsBase, ServiceToServiceSettings, def
 from src.common_pydantic import BaseSchema
 
 
-class MusicRoomSettings(ServiceToServiceSettings):
-    pass
-
-
 class SportSettings(BaseSchema):
     """Innopolis Sport integration settings."""
 
     api_url: str = "https://sport.innopolis.university/api/v3"
     "URL of the Sport v3 API"
-
-
-class EventsSettings(ServiceToServiceSettings):
-    pass
-
-
-class RoomBookingIntegrationSettings(ServiceToServiceSettings):
-    pass
-
-
-class ScheduleAssistantIntegrationSettings(ServiceToServiceSettings):
-    pass
 
 
 class ScheduleSettings(ServiceSettingsBase):
@@ -43,13 +27,13 @@ class ScheduleSettings(ServiceSettingsBase):
     "PostgreSQL database connection URL"
     predefined_dir: Path = Path("src/schedule/predefined")
     "Path to the directory with predefined ICS data"
-    music_room: MusicRoomSettings | None = None
+    music_room_integration: ServiceToServiceSettings | None = None
     "InNoHassle Music Room integration settings"
-    sport: SportSettings = Field(default_factory=SportSettings)
+    sport_integration: SportSettings = Field(default_factory=SportSettings)
     "Innopolis Sport integration settings"
-    events: EventsSettings | None = None
+    events_integration: ServiceToServiceSettings | None = None
     "InNoHassle Events integration settings"
-    room_booking: RoomBookingIntegrationSettings | None = None
+    room_booking_integration: ServiceToServiceSettings | None = None
     "InNoHassle Room Booking integration settings"
-    schedule_assistant: ScheduleAssistantIntegrationSettings | None = None
+    schedule_assistant_integration: ServiceToServiceSettings | None = None
     "Schedule Assistant integration settings"

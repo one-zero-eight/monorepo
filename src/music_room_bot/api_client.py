@@ -15,6 +15,7 @@ from src.clients.music_room import (
     UserStatus,
     ViewUser,
 )
+from src.common_config import ServiceToServiceSettings
 from src.common_datetime import moscow_today
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.music_room_bot.config import settings
@@ -33,8 +34,8 @@ def _error_detail(error: ApiError) -> Any:
 
 
 class MusicRoomApi:
-    def __init__(self, api_url: str):
-        self._api_url = api_url
+    def __init__(self, integration: ServiceToServiceSettings) -> None:
+        self.integration = integration
         self._http: httpx.AsyncClient | None = None
         self._client: MusicRoomClient | None = None
 
@@ -45,11 +46,10 @@ class MusicRoomApi:
             self._client = None
 
     def start(self, accounts: InNoHassleAccounts, *, http: httpx.AsyncClient | None = None) -> None:
-        target = settings.music_room.model_copy(update={"api_url": self._api_url})
-        auth = ServiceToServiceAuth(accounts, target, audience="music-room")
+        auth = ServiceToServiceAuth(accounts, self.integration, audience="music-room")
         self._http = http if http is not None else httpx.AsyncClient()
         self._http.auth = auth
-        self._client = MusicRoomClient(self._http, self._api_url, timeout=TIMEOUT)
+        self._client = MusicRoomClient(self._http, auth.api_url, timeout=TIMEOUT)
 
     def client(self) -> MusicRoomClient:
         if self._client is None:
@@ -212,4 +212,4 @@ class MusicRoomApi:
         return True
 
 
-api_client: MusicRoomApi = MusicRoomApi(settings.music_room.api_url)
+api_client: MusicRoomApi = MusicRoomApi(settings.music_room_integration)

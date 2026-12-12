@@ -213,8 +213,8 @@ environment: development
 clubs_service: {}
 events_service:
   accounts:
-    api_key: inh_svc_dev_... # Request the clubs/s2s scope for calls to Clubs.
-  clubs:
+    api_key: inh_svc_dev_... # Scopes: accounts/read-users, clubs/s2s.
+  clubs_integration:
     api_url: http://127.0.0.1:8014 # Omit for production Clubs.
 ```
 

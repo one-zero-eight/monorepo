@@ -20,7 +20,7 @@ ROOM_BOOKING_API_URL = "https://room-booking.test/api/v0"
 
 
 def room_booking_local_token() -> str:
-    integration = routes.settings.room_booking
+    integration = routes.settings.room_booking_integration
     assert integration is not None and integration.local_token is not None
     return integration.local_token.get_secret_value()
 
@@ -118,7 +118,7 @@ def _patch_second_event_get(monkeypatch, first_event: Any, second_event: Any | N
 
 def test_room_booking_get_requires_config(when2meet_client: TestClient, monkeypatch):
     """Verify room-booking HTTP helper validates integration config."""
-    monkeypatch.setattr(routes.settings, "room_booking", None)
+    monkeypatch.setattr(routes.settings, "room_booking_integration", None)
     portal = when2meet_client.portal
     assert portal is not None
 

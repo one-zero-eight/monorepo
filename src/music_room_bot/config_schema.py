@@ -8,7 +8,7 @@ from src.common_config import MongoDatabaseSettings, ServiceSettingsBase, Servic
 class MusicRoomBotSettings(ServiceSettingsBase):
     bot_token: SecretStr
     "Bot token from @BotFather"
-    music_room: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)
+    music_room_integration: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)
     webserver_port: int = 8027
     "Port of the notification webserver called by the Music Room API"
     support_contact: str = "@example"

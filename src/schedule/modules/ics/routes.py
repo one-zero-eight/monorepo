@@ -475,7 +475,7 @@ async def get_event_group_ics_by_alias(
     logger.info(f"User-Agent: {user_agent}")
 
     if event_group is None:
-        if settings.schedule_assistant is None:
+        if settings.schedule_assistant_integration is None:
             raise EventGroupNotFoundException()
         from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
 

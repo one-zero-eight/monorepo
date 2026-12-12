@@ -16,6 +16,7 @@ from joserfc import jwt
 from scripts.generate_clients import client_schema
 from scripts.service_openapi import select_service_operations
 from src.auth.scopes import ACCOUNTS_ID_HEADER
+from src.common_config import ServiceToServiceSettings
 from src.room_booking.modules.bookings import operations
 from src.room_booking.modules.bookings import routes as booking_routes
 from src.room_booking.modules.rooms import routes as room_routes
@@ -518,14 +519,13 @@ def test_when2meet_process_client_reaches_actual_receiver_without_forwarding_use
     from pydantic import SecretStr
 
     from src.clients.room_booking import CreateBookingRequest
-    from src.when2meet.config_schema import RoomBookingIntegrationSettings
     from src.when2meet.modules.events import routes as sender
 
     token = make_internal_token("room-booking", scope="room-booking/s2s", act_sub="all", sub="when2meet-process")
     monkeypatch.setattr(
         sender.settings,
-        "room_booking",
-        RoomBookingIntegrationSettings(api_url="http://receiver", local_token=SecretStr(token)),
+        "room_booking_integration",
+        ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token)),
     )
 
     async def roundtrip() -> None:

@@ -189,7 +189,7 @@ def test_ai_sport_keeps_external_accounts_and_sport_token_contract(schedule_clie
     # Resolve/cache the real Accounts actor outside the integration-specific mock boundary.
     assert schedule_client.get("/users/me", headers=ai_headers).status_code == 200
     sport_url = "https://sport-profile.test/api/v3"
-    monkeypatch.setattr(settings, "sport", SportSettings(api_url=sport_url))
+    monkeypatch.setattr(settings, "sport_integration", SportSettings(api_url=sport_url))
     with respx.mock(assert_all_called=True) as mock:
         exchange = mock.get(
             f"{schedule_client.app.state.inh_accounts.api_url}/tokens/generate-sport-token",

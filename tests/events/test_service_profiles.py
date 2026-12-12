@@ -10,6 +10,7 @@ from pydantic import SecretStr
 
 from scripts.service_openapi import select_service_operations
 from src.auth.scopes import ACCOUNTS_ID_HEADER
+from src.common_config import ServiceToServiceSettings
 from src.events.config import settings
 from tests.auth_contract import service_scopes
 from tests.events.conftest import CLUB_ID, CLUB_ID_2, club_payload
@@ -339,12 +340,13 @@ def test_schedule_adapter_reaches_signed_feed_receiver_with_process_credential(
     events_client, published, make_internal_token, monkeypatch, caller_accounts
 ):
     from src.schedule.config import settings as schedule_settings
-    from src.schedule.config_schema import EventsSettings
     from src.schedule.modules.ics.utils import InternalIntegrationClients
 
     token = make_internal_token("events", scope="events/s2s", act_sub="all", sub="schedule-process")
     monkeypatch.setattr(
-        schedule_settings, "events", EventsSettings(api_url="http://receiver", local_token=SecretStr(token))
+        schedule_settings,
+        "events_integration",
+        ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token)),
     )
 
     async def roundtrip():

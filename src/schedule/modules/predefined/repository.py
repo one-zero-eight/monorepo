@@ -21,7 +21,7 @@ class PredefinedRepository:
             if group.event_group_alias:
                 group_aliases.append(group.event_group_alias)
 
-        if settings.schedule_assistant is not None:
+        if settings.schedule_assistant_integration is not None:
             group_aliases.extend(await schedule_assistant_client.get_user_predefined(email))
 
         return list(dict.fromkeys(group_aliases))

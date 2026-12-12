@@ -74,7 +74,7 @@ async def add_favorite(
 
         virtual_aliases = (
             {group.alias for group in await schedule_assistant_client.get_event_groups()}
-            if settings.schedule_assistant is not None
+            if settings.schedule_assistant_integration is not None
             else set()
         )
         if group_alias not in virtual_aliases:

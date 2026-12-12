@@ -38,6 +38,7 @@ from pydantic import SecretStr
 from sqlalchemy import delete
 
 from src.clients.room_booking import BmpDeleteRequest
+from src.common_config import ServiceToServiceSettings
 from src.inh_accounts_sdk import InNoHassleAccounts, service_claims
 from src.room_booking.modules.bmp import routes as bmp_routes
 from src.room_booking.modules.bmp.repository import BmpRepository, recurrence_to_xml
@@ -348,7 +349,7 @@ async def exercise(
         if count >= 51:
             # Deliberately invalid raw request: exercise the receiver batch bound after real signed S2S auth.
             oversized = await client.http_client.post(
-                f"{client.url}s2s/bmp/bookings",
+                "/s2s/bmp/bookings",
                 json=payloads[:51],
             )
             assert oversized.status_code == 422
@@ -444,7 +445,7 @@ async def run_soak(args: argparse.Namespace) -> int:
         key,
         algorithms=["Ed25519"],
     )
-    client = BookingClient("http://stand.invalid")
+    client = BookingClient(ServiceToServiceSettings(api_url="http://stand.invalid", local_token=SecretStr(token)))
     sim = ExchangeSimulator()
     due = args.until
     counts = args.counts
@@ -458,7 +459,6 @@ async def run_soak(args: argparse.Namespace) -> int:
     total = 0
     try:
         with (
-            patch.object(settings.room_booking, "local_token", SecretStr(token)),
             disposable_database(),
             patch.object(bmp_routes, "bmp_repository", sim.repository),
             patch.object(exchangelib.Account, "calendar", property(lambda _account: sim.calendar)),

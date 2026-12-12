@@ -112,7 +112,7 @@ async def find_event_group_by_alias(
 
     if event_group is not None:
         return event_group
-    if settings.schedule_assistant is not None:
+    if settings.schedule_assistant_integration is not None:
         virtual_groups = await schedule_assistant_client.get_event_groups()
         virtual_group = next((group for group in virtual_groups if group.alias == alias), None)
         if virtual_group is not None:

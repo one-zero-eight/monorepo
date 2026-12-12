@@ -6,7 +6,7 @@ from src.common_config import MongoDatabaseSettings, ServiceSettingsBase, Servic
 class PrintersBotSettings(ServiceSettingsBase):
     bot_token: SecretStr
     "Token from BotFather"
-    printers: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)
+    printers_integration: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)
     mongo: MongoDatabaseSettings = Field(default_factory=MongoDatabaseSettings)
     "MongoDB connection for FSM storage"
     fsm_database_name: str = "db"

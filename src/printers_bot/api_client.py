@@ -21,6 +21,7 @@ from src.clients.printers import (
     ScanningResult,
     UploadFile,
 )
+from src.common_config import ServiceToServiceSettings
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.printers_bot.config import settings
 
@@ -30,8 +31,8 @@ LONG_TIMEOUT = 5 * 60.0
 
 
 class PrintersApi:
-    def __init__(self, api_url: str):
-        self._api_url = api_url
+    def __init__(self, integration: ServiceToServiceSettings) -> None:
+        self.integration = integration
         self._http: httpx.AsyncClient | None = None
         self._client: PrintersClient | None = None
 
@@ -42,11 +43,10 @@ class PrintersApi:
             self._client = None
 
     def start(self, accounts: InNoHassleAccounts, *, http: httpx.AsyncClient | None = None) -> None:
-        target = settings.printers.model_copy(update={"api_url": self._api_url})
-        auth = ServiceToServiceAuth(accounts, target, audience="printers")
+        auth = ServiceToServiceAuth(accounts, self.integration, audience="printers")
         self._http = http if http is not None else httpx.AsyncClient()
         self._http.auth = auth
-        self._client = PrintersClient(self._http, self._api_url, timeout=TIMEOUT)
+        self._client = PrintersClient(self._http, auth.api_url, timeout=TIMEOUT)
 
     def client(self) -> PrintersClient:
         if self._client is None:
@@ -166,4 +166,4 @@ class PrintersApi:
         await self.client().scan_manual_delete_file(filename, x__telegram__user__id=telegram_id)
 
 
-api_client: PrintersApi = PrintersApi(settings.printers.api_url)
+api_client: PrintersApi = PrintersApi(settings.printers_integration)

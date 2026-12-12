@@ -10,6 +10,7 @@ from scripts.service_openapi import select_service_operations
 from src.auth.scopes import ACCOUNTS_ID_HEADER
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, PendingClubUpdate, UserRole
+from src.common_config import ServiceToServiceSettings
 from tests.auth_contract import service_scopes
 
 ACTOR = "507f1f77bcf86cd799439011"
@@ -238,17 +239,15 @@ def test_runtime_metadata_and_generated_subset_are_exact(clubs_client):
 
 
 def test_actual_events_adapter_uses_process_scope_and_target_over_signed_clubs_http(
-    clubs_client, seeded, make_internal_token, monkeypatch, caplog, caller_accounts
+    clubs_client, seeded, make_internal_token, caplog, caller_accounts
 ):
     from src.events.clubs_client import ClubsClient
-    from src.events.config import settings
 
     token = make_internal_token("clubs", scope="clubs/s2s", act_sub="all", sub="any-integration-caller")
-    monkeypatch.setattr(settings.clubs, "local_token", SecretStr(token))
 
     async def roundtrip() -> None:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=clubs_client.app)) as http:
-            adapter = ClubsClient("http://receiver")
+            adapter = ClubsClient(ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token)))
             adapter.start(caller_accounts, http=http)
             assert (await adapter.list_owned_clubs(ACTOR))[0].club_id == seeded
             assert await adapter.list_owned_clubs(OTHER) == []

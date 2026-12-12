@@ -7,6 +7,7 @@ import respx
 from pydantic import SecretStr
 
 from src.clients.clubs import ApiError, ResponseValidationError, TransportError
+from src.common_config import ServiceToServiceSettings
 from src.events.clubs_client import ClubInfo, ClubsClient
 from src.events.schemas import OwnedClub
 from tests.events.conftest import CLUB_ID, CLUB_ID_2, CLUB_SLUG, CLUB_TITLE, club_payload
@@ -16,7 +17,7 @@ API_URL = "https://api.innohassle.ru/clubs/v0"
 
 @pytest_asyncio.fixture
 async def adapter(caller_accounts) -> AsyncIterator[ClubsClient]:
-    client = ClubsClient(f"{API_URL}/")
+    client = ClubsClient(ServiceToServiceSettings(api_url=f"{API_URL}/"))
     client.start(caller_accounts)
     try:
         yield client

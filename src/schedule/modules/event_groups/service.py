@@ -53,7 +53,7 @@ async def delete_group(groups: SqlEventGroupRepository, alias: str) -> None:
 
 async def group_catalog(groups: SqlEventGroupRepository) -> list[ViewEventGroup]:
     catalog = await groups.read_all()
-    if settings.schedule_assistant is not None:
+    if settings.schedule_assistant_integration is not None:
         local_aliases = {group.alias for group in catalog}
         catalog.extend(
             ViewEventGroup(**group.model_dump(), virtual=True)

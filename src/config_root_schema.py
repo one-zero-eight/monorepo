@@ -7,7 +7,7 @@ from pydantic import ConfigDict, Field, SecretStr, model_validator
 
 from src.board_games.config_schema import BoardGamesSettings
 from src.clubs.config_schema import ClubsSettings
-from src.common_config import ApiSettings, BaseSchema, Environment, ServiceSettingsBase, default_api_url
+from src.common_config import BaseSchema, Environment
 from src.events.config_schema import EventsSettings
 from src.forms.config_schema import FormsSettings
 from src.guard.config_schema import GuardSettings
@@ -62,15 +62,9 @@ class Settings(BaseSchema):
     printers_bot_service: PrintersBotSettings | None = None
 
     @model_validator(mode="after")
-    def configure_endpoints(self) -> Settings:
+    def validate_local_signing_key(self) -> Settings:
         if self.environment == Environment.PRODUCTION and self.local_signing_key is not None:
             raise ValueError("local_signing_key is forbidden in production")
-        for service in vars(self).values():
-            if not isinstance(service, ServiceSettingsBase):
-                continue
-            for name, endpoint in vars(service).items():
-                if isinstance(endpoint, ApiSettings) and "api_url" not in endpoint.model_fields_set:
-                    endpoint.api_url = default_api_url(name.replace("_", "-"), self.environment)
         return self
 
     @classmethod

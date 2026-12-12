@@ -4,6 +4,7 @@ import respx
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from src.common_config import ServiceToServiceSettings
 from src.schedule.modules.predefined.repository import predefined_repository
 from src.schedule.modules.predefined.storage import JsonPredefinedUsers
 from src.schedule.modules.predefined.utils import setup_predefined_data_from_object
@@ -37,7 +38,6 @@ def test_get_user_predefined_combines_static_and_assistant(
     monkeypatch: pytest.MonkeyPatch,
 ):
     from src.schedule.config import settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
 
     me = schedule_client.get("/users/me", headers=user_headers).json()
     setup_predefined_data_from_object(
@@ -48,8 +48,8 @@ def test_get_user_predefined_combines_static_and_assistant(
     api_url = "https://assistant.test"
     monkeypatch.setattr(
         settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
+        "schedule_assistant_integration",
+        ServiceToServiceSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
     with respx.mock(assert_all_called=True) as mock:
         route = mock.get(f"{api_url}/s2s/users/{TEST_USER_EMAIL}/predefined").mock(

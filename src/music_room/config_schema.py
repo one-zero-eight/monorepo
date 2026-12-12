@@ -12,4 +12,4 @@ class MusicRoomServiceSettings(ServiceSettingsBase):
         ],
     )
     "PostgreSQL database connection URL"
-    music_room_bot: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)
+    music_room_bot_integration: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)

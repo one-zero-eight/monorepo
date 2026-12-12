@@ -34,7 +34,7 @@ async def accounts_lifespan(
     client = InNoHassleAccounts(
         service_name=service,
         environment=root.environment,
-        api_url=settings.accounts.api_url,
+        api_url=settings.accounts.resolve_api_url("accounts", root.environment),
         api_key=settings.accounts.api_key,
         local_signing_key=root.local_signing_key,
         logger=logger,

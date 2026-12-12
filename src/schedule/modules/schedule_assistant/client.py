@@ -32,7 +32,7 @@ class ScheduleAssistantClient:
 
     def start(self, accounts: InNoHassleAccounts) -> None:
         self._accounts = accounts
-        if settings.schedule_assistant is not None:
+        if settings.schedule_assistant_integration is not None:
             self.client()
 
     @staticmethod
@@ -42,7 +42,7 @@ class ScheduleAssistantClient:
         raise HTTPException(status_code=502, detail=detail) from error
 
     def client(self) -> GeneratedScheduleAssistantClient:
-        integration = settings.schedule_assistant
+        integration = settings.schedule_assistant_integration
         if integration is None:
             raise RuntimeError("Schedule Assistant integration is not configured")
         if self._accounts is None:
@@ -51,8 +51,9 @@ class ScheduleAssistantClient:
             self._http = httpx.AsyncClient()
         if self._api is None or self._integration is not integration:
             self._integration = integration
-            self._http.auth = ServiceToServiceAuth(self._accounts, integration, audience="schedule-assistant")
-            self._api = GeneratedScheduleAssistantClient(self._http, integration.api_url, timeout=TIMEOUT)
+            auth = ServiceToServiceAuth(self._accounts, integration, audience="schedule-assistant")
+            self._http.auth = auth
+            self._api = GeneratedScheduleAssistantClient(self._http, auth.api_url, timeout=TIMEOUT)
         return self._api
 
     async def aclose(self) -> None:

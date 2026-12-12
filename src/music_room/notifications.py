@@ -80,9 +80,9 @@ async def check_bookings(client: MusicRoomBotClient, storage: SQLAlchemyStorage)
 
 async def run_booking_notifications(storage: SQLAlchemyStorage, accounts: InNoHassleAccounts) -> None:
     """Send booking reminders while this process owns the advisory lock, otherwise wait for the owner to stop."""
-    bot_settings = settings.music_room_bot
-    async with httpx.AsyncClient(auth=ServiceToServiceAuth(accounts, bot_settings, audience="music-room-bot")) as http:
-        client = MusicRoomBotClient(http, bot_settings.api_url, timeout=5)
+    auth = ServiceToServiceAuth(accounts, settings.music_room_bot_integration, audience="music-room-bot")
+    async with httpx.AsyncClient(auth=auth) as http:
+        client = MusicRoomBotClient(http, auth.api_url, timeout=5)
         while True:
             try:
                 async with storage.engine.connect() as connection:

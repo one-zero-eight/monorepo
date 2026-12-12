@@ -7,6 +7,7 @@ import respx
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from src.common_config import ServiceToServiceSettings
 from tests.schedule.conftest import create_event_group
 
 EVENT_ID = "507f1f77bcf86cd799439011"
@@ -68,13 +69,12 @@ def test_events_ics_not_configured(schedule_client: TestClient, path: str):
 @pytest.mark.parametrize("path", ["/events.ics", "/workshops.ics"])
 def test_events_ics_proxies_api(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str):
     from src.schedule.config import settings
-    from src.schedule.config_schema import EventsSettings
 
     api_url = "https://events.test"
     monkeypatch.setattr(
         settings,
-        "events",
-        EventsSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
+        "events_integration",
+        ServiceToServiceSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
 
     with respx.mock(assert_all_called=True) as mock:
@@ -97,12 +97,11 @@ def test_personal_events_ics(
     enrolled: bool,
 ):
     from src.schedule.config import settings
-    from src.schedule.config_schema import EventsSettings
 
     monkeypatch.setattr(
         settings,
-        "events",
-        EventsSettings(api_url="https://events.test", local_token=SecretStr("local-test-token")),
+        "events_integration",
+        ServiceToServiceSettings(api_url="https://events.test", local_token=SecretStr("local-test-token")),
     )
     content = EVENT_ICS if enrolled else "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
     with respx.mock(assert_all_called=True) as mock:
@@ -134,12 +133,11 @@ def test_user_events_ics_aliases_use_events_key(
     key_path_suffix: str,
 ):
     from src.schedule.config import settings
-    from src.schedule.config_schema import EventsSettings
 
     monkeypatch.setattr(
         settings,
-        "events",
-        EventsSettings(api_url="https://events.test", local_token=SecretStr("local-test-token")),
+        "events_integration",
+        ServiceToServiceSettings(api_url="https://events.test", local_token=SecretStr("local-test-token")),
     )
     user_id = schedule_client.get("/users/me", headers=user_headers).json()["id"]
     canonical_path = f"/users/{user_id}/events.ics"
@@ -182,13 +180,12 @@ def test_music_room_ics_not_configured(schedule_client: TestClient):
 
 def test_music_room_ics_proxies_api(schedule_client: TestClient, monkeypatch: pytest.MonkeyPatch):
     from src.schedule.config import settings
-    from src.schedule.config_schema import MusicRoomSettings
 
     api_url = "https://music-room.test"
     monkeypatch.setattr(
         settings,
-        "music_room",
-        MusicRoomSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
+        "music_room_integration",
+        ServiceToServiceSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
 
     ical = (
@@ -275,13 +272,12 @@ def test_event_group_alias_ics_from_assistant(
     monkeypatch: pytest.MonkeyPatch,
 ):
     from src.schedule.config import settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
 
     api_url = "https://assistant.test"
     monkeypatch.setattr(
         settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
+        "schedule_assistant_integration",
+        ServiceToServiceSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
     ical = "BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n"
     with respx.mock(assert_all_called=True) as mock:
@@ -307,7 +303,6 @@ def test_personal_ics_merges_local_and_assistant_groups(
     monkeypatch: pytest.MonkeyPatch,
 ):
     from src.schedule.config import settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
 
     ics_dir = tmp_path / "ics"
     ics_dir.mkdir()
@@ -320,8 +315,8 @@ def test_personal_ics_merges_local_and_assistant_groups(
     api_url = "https://assistant.test"
     monkeypatch.setattr(
         settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
+        "schedule_assistant_integration",
+        ServiceToServiceSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
     local = create_event_group(schedule_client, parser_headers, alias="local-group", path="local.ics")
     schedule_client.post(
@@ -377,7 +372,6 @@ def test_personal_ics_keeps_local_and_assistant_english(
     monkeypatch: pytest.MonkeyPatch,
 ):
     from src.schedule.config import settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
 
     ics_dir = tmp_path / "ics"
     ics_dir.mkdir()
@@ -393,8 +387,8 @@ def test_personal_ics_keeps_local_and_assistant_english(
     api_url = "https://assistant.test"
     monkeypatch.setattr(
         settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
+        "schedule_assistant_integration",
+        ServiceToServiceSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
     local = create_event_group(schedule_client, parser_headers, alias="core-group", path="core.ics")
     schedule_client.post(
@@ -430,13 +424,12 @@ def test_personal_ics_propagates_assistant_failure(
     monkeypatch: pytest.MonkeyPatch,
 ):
     from src.schedule.config import settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
 
     api_url = "https://assistant.test"
     monkeypatch.setattr(
         settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
+        "schedule_assistant_integration",
+        ServiceToServiceSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
     with respx.mock(assert_all_called=True) as mock:
         mock.get(f"{api_url}/s2s/event-groups").mock(
@@ -476,13 +469,12 @@ def test_unknown_event_group_returns_404_when_assistant_does_not_have_it(
     monkeypatch: pytest.MonkeyPatch,
 ):
     from src.schedule.config import settings
-    from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
 
     api_url = "https://assistant.test"
     monkeypatch.setattr(
         settings,
-        "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
+        "schedule_assistant_integration",
+        ServiceToServiceSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
     with respx.mock(assert_all_called=True) as mock:
         mock.get(f"{api_url}/s2s/event-groups/old-group/schedule.ics").mock(

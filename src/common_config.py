@@ -14,14 +14,15 @@ class Environment(StrEnum):
     PRODUCTION = "production"
 
 
-def default_api_url(aud: str, environment: Environment) -> str:
-    gateway = "http://gateway:8080" if environment == Environment.PRODUCTION else "https://api.innohassle.ru"
-    return f"{gateway}/{aud}/v0"
-
-
 class ApiSettings(BaseSchema):
-    api_url: str = Field(default_factory=str, min_length=1)
-    "Defaults to the gateway URL for this service in the root environment"
+    api_url: str | None = Field(default=None, min_length=1)
+    "Override the gateway URL, for example to run the target service locally."
+
+    def resolve_api_url(self, audience: str, environment: str) -> str:
+        if self.api_url is not None:
+            return self.api_url
+        gateway = "http://gateway:8080" if environment == Environment.PRODUCTION else "https://api.innohassle.ru"
+        return f"{gateway}/{audience}/v0"
 
 
 class AccountsSettings(ApiSettings):

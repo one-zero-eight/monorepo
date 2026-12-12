@@ -67,14 +67,21 @@ Self-profile/admin decisions use signed claims; retain `accounts/read-users` onl
 ## Settings and service integration
 
 Root `environment` is mandatory in both repositories. Monorepo accepts `development`, `testing` or `production`;
-there is no root `accounts` credential or mock-user JSON mode. Configure each process separately:
+there is no root `accounts` credential or mock-user JSON mode. Configure each process separately.
+`clubs_service` configures Clubs itself. `events_service.clubs_integration` tells Events how to reach Clubs.
+The caller’s API key belongs in `events_service.accounts`, not in the integration.
+
+For an existing `settings.yaml`, append `_integration` to the service connections you configured
+(e.g. `clubs` → `clubs_integration`, `room_booking` → `room_booking_integration` and `sport` → `sport_integration`).
+Keep `accounts` and the top-level `*_service` names unchanged. For optional integrations, omit the field to disable
+the connection or set it to `{}` to use the default URL.
 
 ```yaml
 environment: development
 events_service:
   accounts:
     api_key: inh_svc_dev_... # Your own key, in untracked settings only.
-  clubs:
+  clubs_integration:
     api_url: http://127.0.0.1:8014
 ```
 
@@ -132,9 +139,9 @@ For example, Events calls Clubs using its own Accounts credentials:
 
 ```python
 async with accounts_lifespan(app, "events", settings) as accounts:
-    auth = ServiceToServiceAuth(accounts, settings.clubs, audience="clubs")
-    async with httpx.AsyncClient(base_url=settings.clubs.api_url, auth=auth) as http:
-        app.state.clubs = GeneratedClubsClient(http, settings.clubs.api_url)
+    auth = ServiceToServiceAuth(accounts, settings.clubs_integration, audience="clubs")
+    async with httpx.AsyncClient(base_url=auth.api_url, auth=auth) as http:
+        app.state.clubs = GeneratedClubsClient(http, auth.api_url)
         yield
 ```
 
@@ -183,7 +190,7 @@ User flags include `--uid`, `--email`, `--name`, `--telegram-id`, `--telegram-us
 Service flags use repeated registered `--scope <aud>/...`, `--sub` and `--act-sub all|<uid>`; for on-behalf testing,
 provide the actor UID/profile. Tokens use `kid=local`, `iss=innohassle-internal-local` and default to one day
 (`--ttl` overrides seconds). Use a user token in Swagger, or set `local_token` for the target service,
-e.g. `events_service.clubs.local_token`. The audience must match the receiver. Local-key-only startup
+e.g. `events_service.clubs_integration.local_token`. The audience must match the receiver. Local-key-only startup
 makes no Accounts HTTP request; these credentials cannot authenticate to production.
 
 ### Local Accounts

@@ -9,8 +9,9 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from src.clients.sport_v3.exceptions import ApiError, ResponseValidationError
+from src.common_config import ServiceToServiceSettings
 from src.schedule.config import settings
-from src.schedule.config_schema import MusicRoomSettings, SportSettings
+from src.schedule.config_schema import SportSettings
 from src.schedule.modules.ics.utils import get_music_room_ics, get_personal_sport_ics
 from src.schedule.modules.users.schemas import ViewUser
 
@@ -25,9 +26,11 @@ ICAL = (
 @pytest.fixture
 def integrations(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
-        settings, "music_room", MusicRoomSettings(api_url=MUSIC_URL, local_token=SecretStr("local-test-token"))
+        settings,
+        "music_room_integration",
+        ServiceToServiceSettings(api_url=MUSIC_URL, local_token=SecretStr("local-test-token")),
     )
-    monkeypatch.setattr(settings, "sport", SportSettings(api_url=SPORT_URL))
+    monkeypatch.setattr(settings, "sport_integration", SportSettings(api_url=SPORT_URL))
 
 
 def _personal_training(training_id: int, *, checked_in: bool = True, all_day: bool = False) -> dict:

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import yaml
 
@@ -67,7 +69,7 @@ def test_postgres_connection_settings(monkeypatch, in_docker, explicit_url):
     assistant_url = f"postgresql+psycopg://postgres:postgres@{host}:5432/schedule_assistant"
     timer_url = f"postgresql+psycopg://postgres:postgres@{host}:5432/timer"
     schedule = {}
-    assistant = {"room_booking": {}}
+    assistant = {"room_booking_integration": {}}
     timer = {}
     if explicit_url:
         schedule_url = "postgresql+psycopg://custom:secret@db.example:5433/custom_schedule"
@@ -110,44 +112,43 @@ def test_settings_save_schema(tmp_path):
     assert "properties" in saved
 
 
-def test_production_defaults_to_internal_gateway_for_all_services():
+@pytest.mark.parametrize(
+    "environment,gateway",
+    [
+        ("production", "http://gateway:8080"),
+        ("development", "https://api.innohassle.ru"),
+    ],
+)
+def test_api_urls_follow_the_environment_without_mutating_config(environment, gateway):
     root = Settings.model_validate(
-        {
-            "environment": "production",
-            "events_service": {},
-            "schedule_assistant_service": {},
-            "schedule_service": {"schedule_assistant": {}, "room_booking": {}},
-            "music_room_service": {},
-            "music_room_bot_service": {"bot_token": "fixture"},
-            "printers_bot_service": {"bot_token": "fixture"},
-        }
+        {"environment": environment, "events_service": {}, "schedule_service": {"events_integration": {}}}
     )
-    assert (
-        root.events_service is not None
-        and root.schedule_assistant_service is not None
-        and root.schedule_service is not None
-        and root.music_room_service is not None
-    )
-    assert root.events_service.accounts.api_url == "http://gateway:8080/accounts/v0"
-    assert root.events_service.clubs.api_url == "http://gateway:8080/clubs/v0"
-    assert root.schedule_assistant_service.room_booking.api_url == "http://gateway:8080/room-booking/v0"
-    assert root.schedule_service.schedule_assistant is not None
-    assert root.schedule_service.schedule_assistant.api_url == "http://gateway:8080/schedule-assistant/v0"
-    assert root.music_room_service.music_room_bot.api_url == "http://gateway:8080/music-room-bot/v0"
-    assert root.music_room_bot_service is not None and root.printers_bot_service is not None
-    assert root.music_room_bot_service.music_room.api_url == "http://gateway:8080/music-room/v0"
-    assert root.printers_bot_service.printers.api_url == "http://gateway:8080/printers/v0"
-
-
-def test_development_keeps_explicit_service_urls():
-    root = Settings.model_validate(
-        {
-            "environment": "development",
-            "schedule_service": {"events": {}, "music_room": {"api_url": "http://localhost:8026"}},
-        }
-    )
+    events = root.events_service
     schedule = root.schedule_service
-    assert schedule is not None and schedule.events is not None and schedule.music_room is not None
-    assert schedule.events.api_url == "https://api.innohassle.ru/events/v0"
-    assert schedule.music_room.api_url == "http://localhost:8026"
-    assert schedule.accounts.api_url == "https://api.innohassle.ru/accounts/v0"
+    assert events is not None and schedule is not None and schedule.events_integration is not None
+    assert events.accounts.resolve_api_url("accounts", root.environment) == f"{gateway}/accounts/v0"
+    assert events.clubs_integration.resolve_api_url("clubs", root.environment) == f"{gateway}/clubs/v0"
+    assert schedule.events_integration.resolve_api_url("events", root.environment) == f"{gateway}/events/v0"
+    assert schedule.music_room_integration is None
+    assert events.clubs_integration.api_url is None
+
+
+def test_example_separates_service_credentials_from_integration_urls():
+    path = Path(__file__).parents[1] / "settings.example.yaml"
+    root = Settings.from_yaml(path)
+    assert root.events_service is not None and root.clubs_service is not None
+    clubs = root.events_service.clubs_integration
+    assert clubs.resolve_api_url("clubs", root.environment) == "http://127.0.0.1:8014"
+    assert root.events_service.accounts.api_key is None
+    raw = yaml.safe_load(path.read_text())
+    for name, service in raw.items():
+        if name.endswith("_service"):
+            assert "accounts" in service
+
+
+@pytest.mark.parametrize(
+    "invalid", [{"clubs": {}}, {"clubs_integration": {"api_key": "not-here"}}, {"clubs_integration": {"api_url": ""}}]
+)
+def test_ambiguous_names_and_per_integration_keys_are_rejected(invalid):
+    with pytest.raises(ValueError, match="events_service"):
+        Settings.model_validate({"environment": "development", "events_service": invalid})

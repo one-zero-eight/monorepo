@@ -9,6 +9,7 @@ import respx
 from fastapi.testclient import TestClient
 
 from src.clients.printers import ApiError, PrintingOptions, Scanner, ScanningOptions
+from src.common_config import ServiceToServiceSettings
 from src.printers_bot.api_client import PrintersApi
 from tests.gateway_boundary import gateway_transport
 from tests.printers.conftest import ACTOR
@@ -24,7 +25,7 @@ def test_prepare_print_cancel_and_user_isolation(
     printers_client: TestClient, cups_server: Mock, make_internal_token, inh_accounts_mock_users, printers_bot_accounts
 ):
     async def scenario() -> None:
-        api = PrintersApi("https://api.innohassle.ru/printers/v0")
+        api = PrintersApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/printers/v0"))
         api.start(
             printers_bot_accounts,
             http=httpx.AsyncClient(
@@ -86,7 +87,7 @@ def test_manual_and_adf_scan_merge_remove_and_crop(
     printers_client: TestClient, make_internal_token, inh_accounts_mock_users, printers_bot_accounts
 ):
     async def scenario() -> None:
-        api = PrintersApi("https://api.innohassle.ru/printers/v0")
+        api = PrintersApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/printers/v0"))
         api.start(
             printers_bot_accounts,
             http=httpx.AsyncClient(

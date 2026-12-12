@@ -9,6 +9,7 @@ import respx
 from pydantic import SecretStr
 
 from src.clients.room_booking import BmpDeleteRequest, BmpExpectedPlacement, BmpRoomWindow, BmpUpdateRequest
+from src.common_config import ServiceToServiceSettings
 from src.schedule_assistant.modules.bookings.client import BookingClient
 
 
@@ -18,7 +19,7 @@ async def test_assistant_all_machine_operations_reuse_process_credential_and_pre
 ):
     token = make_service_token("room-booking/s2s users", sub="assistant-process")
     caller_accounts.api_key = SecretStr(token)
-    client = BookingClient("https://api.innohassle.ru/room-booking/v0")
+    client = BookingClient(ServiceToServiceSettings(api_url="https://api.innohassle.ru/room-booking/v0"))
     client.start(caller_accounts)
     start = dtm.datetime(2027, 1, 4, 10, tzinfo=dtm.UTC)
     end = start + dtm.timedelta(hours=1)
@@ -89,7 +90,7 @@ async def test_assistant_all_machine_operations_reuse_process_credential_and_pre
 @pytest.mark.asyncio
 async def test_assistant_mutation_timeout_is_not_retried(make_service_token, caller_accounts):
     caller_accounts.api_key = SecretStr(make_service_token("room-booking/s2s"))
-    client = BookingClient("https://api.innohassle.ru/room-booking/v0")
+    client = BookingClient(ServiceToServiceSettings(api_url="https://api.innohassle.ru/room-booking/v0"))
     client.start(caller_accounts)
     from src.clients.room_booking import TransportError
 

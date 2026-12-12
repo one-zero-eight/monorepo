@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from src.clients.printers import PrintingOptions, ScanningOptions
+from src.common_config import ServiceToServiceSettings
 from src.common_datetime import moscow_now, moscow_today
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.music_room.models import Booking, User
@@ -133,7 +134,7 @@ def test_separate_process_workflows_and_single_notification_owner(
         "music_room_service": {
             "accounts": accounts,
             "db_url": music_room_process_database_url,
-            "music_room_bot": {
+            "music_room_bot_integration": {
                 "api_url": "http://127.0.0.1:1",
                 "local_token": make_internal_token("music-room-bot", scope="music-room-bot/s2s", act_sub="all"),
             },
@@ -192,7 +193,7 @@ def test_separate_process_workflows_and_single_notification_owner(
         with respx.mock(assert_all_mocked=True, assert_all_called=False) as local, ExitStack() as processes:
             local.route(host="127.0.0.1").pass_through()
             webhook_url = processes.enter_context(app_process("music_room_bot", settings_path, data_path))
-            config["music_room_service"]["music_room_bot"]["api_url"] = webhook_url
+            config["music_room_service"]["music_room_bot_integration"]["api_url"] = webhook_url
             settings_path.write_text(yaml.safe_dump(config))
             music_url = processes.enter_context(app_process("music_room", settings_path, data_path))
             # A second API replica must not send the same startup reminder.
@@ -250,8 +251,8 @@ def test_separate_process_workflows_and_single_notification_owner(
 
                 local.route(host="api.innohassle.ru", path__startswith="/music-room/v0/").mock(side_effect=forward)
                 local.route(host="api.innohassle.ru", path__startswith="/printers/v0/").mock(side_effect=forward)
-                music = MusicRoomApi("https://api.innohassle.ru/music-room/v0")
-                printers = PrintersApi("https://api.innohassle.ru/printers/v0")
+                music = MusicRoomApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/music-room/v0"))
+                printers = PrintersApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/printers/v0"))
                 music.start(
                     InNoHassleAccounts(
                         service_name="music-room-bot", environment="testing", api_key="inh_svc_music-bot-test-only"

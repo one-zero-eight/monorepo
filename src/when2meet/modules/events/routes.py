@@ -63,13 +63,12 @@ class _RoomBookingTransport:
         self.api: RoomBookingClient | None = None
 
     def start(self, accounts: InNoHassleAccounts, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        target = settings.room_booking
+        target = settings.room_booking_integration
         if target is None:
             return
-        self._client = httpx.AsyncClient(
-            auth=ServiceToServiceAuth(accounts, target, audience="room-booking"), transport=transport
-        )
-        self.api = RoomBookingClient(self._client, target.api_url)
+        auth = ServiceToServiceAuth(accounts, target, audience="room-booking")
+        self._client = httpx.AsyncClient(auth=auth, transport=transport)
+        self.api = RoomBookingClient(self._client, auth.api_url)
 
     async def aclose(self) -> None:
         if self._client is not None:
@@ -164,7 +163,7 @@ def _selected_time_for_room_booking(event: Event) -> tuple[dtm.datetime, dtm.dat
 
 
 def room_booking_client() -> RoomBookingClient:
-    if settings.room_booking is None:
+    if settings.room_booking_integration is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Room Booking integration is not configured",

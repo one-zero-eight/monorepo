@@ -10,6 +10,7 @@ from PIL import Image
 from pydantic import SecretStr
 
 from src.clients.music_room import TransportError, UserStatus
+from src.common_config import ServiceToServiceSettings
 from src.music_room_bot.api_client import MusicRoomApi
 from tests.gateway_boundary import gateway_transport
 from tests.music_room.conftest import REGISTERED_TELEGRAM_ID
@@ -23,7 +24,7 @@ def test_actual_bot_adapter_registration_self_booking_png_usage_alias_and_backgr
     caller_accounts.api_key = SecretStr("inh_svc_music-room-bot-test-only")
 
     async def workflow():
-        api = MusicRoomApi("https://api.innohassle.ru/music-room/v0")
+        api = MusicRoomApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/music-room/v0"))
         api.start(
             caller_accounts,
             http=httpx.AsyncClient(
@@ -92,7 +93,7 @@ def test_actual_admin_adapter_checks_requester_role_not_target_or_accounts_privi
     set_role(music_room_client, registered_user["id"], UserStatus.ADMIN)
 
     async def workflow():
-        api = MusicRoomApi("https://api.innohassle.ru/music-room/v0")
+        api = MusicRoomApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/music-room/v0"))
         api.start(
             caller_accounts,
             http=httpx.AsyncClient(
@@ -125,7 +126,6 @@ def test_schedule_adapter_actual_process_s2s_general_and_explicit_email_calendar
     music_room_client, registered_user, bot_user_headers, make_internal_token, monkeypatch, caller_accounts
 ):
     from src.schedule.config import settings
-    from src.schedule.config_schema import MusicRoomSettings
     from src.schedule.modules.ics import utils
     from src.schedule.modules.users.schemas import ViewUser
 
@@ -136,7 +136,9 @@ def test_schedule_adapter_actual_process_s2s_general_and_explicit_email_calendar
     )
     token = make_internal_token("music-room", scope="music-room/s2s", act_sub="all")
     monkeypatch.setattr(
-        settings, "music_room", MusicRoomSettings(api_url="http://receiver", local_token=SecretStr(token))
+        settings,
+        "music_room_integration",
+        ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token)),
     )
 
     async def workflow():
@@ -176,7 +178,7 @@ async def test_bot_mutation_timeout_is_not_resent(caller_accounts):
         captured.append(request)
         raise httpx.ReadTimeout("Unknown mutation outcome", request=request)
 
-    api = MusicRoomApi("https://api.innohassle.ru/music-room/v0")
+    api = MusicRoomApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/music-room/v0"))
     http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
     api.start(caller_accounts, http=http)
     try:

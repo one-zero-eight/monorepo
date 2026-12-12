@@ -19,6 +19,7 @@ from src.clients.room_booking import (
     BmpUpdateRequest,
     RoomBookingClient,
 )
+from src.common_config import ServiceToServiceSettings
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.schedule_assistant.config import settings
 from src.schedule_assistant.schema_base import ScheduleAssistantSchema
@@ -143,16 +144,15 @@ def auto_booking_dtos(booking: BmpBooking) -> list[BookingDTO]:
 
 
 class BookingClient:
-    def __init__(self, url: str) -> None:
-        self.url = url if url.endswith("/") else f"{url}/"
+    def __init__(self, integration: ServiceToServiceSettings) -> None:
+        self.integration = integration
         self._http_client: httpx.AsyncClient | None = None
         self._api: RoomBookingClient | None = None
 
     def start(self, accounts: InNoHassleAccounts, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        target = settings.room_booking.model_copy(update={"api_url": self.url})
-        auth = ServiceToServiceAuth(accounts, target, audience="room-booking")
-        self._http_client = httpx.AsyncClient(auth=auth, transport=transport)
-        self._api = RoomBookingClient(self._http_client, self.url, timeout=HTTP_TIMEOUT_SECONDS)
+        auth = ServiceToServiceAuth(accounts, self.integration, audience="room-booking")
+        self._http_client = httpx.AsyncClient(base_url=auth.api_url, auth=auth, transport=transport)
+        self._api = RoomBookingClient(self._http_client, auth.api_url, timeout=HTTP_TIMEOUT_SECONDS)
 
     @property
     def http_client(self) -> httpx.AsyncClient:
@@ -201,6 +201,4 @@ class BookingClient:
         return await self.api().bmp_specialist_delete_bookings(requests)
 
 
-booking_client: BookingClient = BookingClient(
-    url=settings.room_booking.api_url,
-)
+booking_client: BookingClient = BookingClient(settings.room_booking_integration)
