@@ -250,7 +250,7 @@ def test_exact_metadata_and_generated_subset_has_no_s2s_ai_or_extra_debug(printe
         if isinstance(operation, dict) and service_scopes(operation) == ["printers/bot"]
     }
     assert marked == BOT_OPERATIONS
-    selected = select_service_operations("printers", schema)
+    selected = select_service_operations("printers", printers_client.app)
     assert {
         (method, path) for path, item in selected["paths"].items() for method in item if method in {"get", "post"}
     } == BOT_OPERATIONS

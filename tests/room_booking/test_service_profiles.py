@@ -457,7 +457,7 @@ def test_runtime_metadata_and_strict_selection_match_exact_inventory(receiver):
     }
     assert {key for key, profiles in marked.items() if profiles == ["room-booking/ai-tools"]} == AI_OPERATIONS
     assert len([profiles for profiles in marked.values() if profiles == ["room-booking/s2s"]]) == 13
-    selected = select_service_operations("room_booking", schema)
+    selected = select_service_operations("room_booking", receiver.app)
     assert (
         sum(method in {"get", "post", "patch", "delete"} for item in selected["paths"].values() for method in item)
         == 21
@@ -482,7 +482,7 @@ def test_runtime_metadata_and_strict_selection_match_exact_inventory(receiver):
 def test_actual_runtime_selected_client_imports_and_sends_typed_actor_query(
     receiver, make_service_token, tmp_path, monkeypatch
 ):
-    schema = client_schema("room_booking", receiver.app.openapi())
+    schema = client_schema("room_booking", select_service_operations("room_booking", receiver.app))
     write_client(
         spec=schema,
         package_dir=tmp_path / "room_contract_client",

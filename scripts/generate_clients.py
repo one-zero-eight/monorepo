@@ -1,15 +1,11 @@
-"""Generate/check domain clients from the same strict runtime-policy operation selection.
-
-Every registered contract is local and exported offline with example settings.
-The external Sport SDK is not a domain-profile API; its narrow runtime adapter
-and transport contracts are tested separately, without a full-schema exception.
-"""
+"""Generate HTTP clients from local service routes, without running the applications."""
 
 import argparse
 import json
 import os
 import subprocess  # noqa: S404 — isolates service imports during local code generation
 import sys
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -19,7 +15,7 @@ from httpxgen.io import write_client
 from httpxgen.openapi import OpenAPISpec
 
 from scripts.export_openapi import SERVICES
-from scripts.service_openapi import openapi_children, retain_reachable_components, select_service_operations
+from scripts.service_openapi import Service, verify_operation
 
 ROOT = Path(__file__).absolute().parent.parent
 CLIENTS = {
@@ -73,8 +69,12 @@ def normalize_wire_types(spec: dict[str, Any]) -> dict[str, Any]:
                 value["$ref"] = "#/components/schemas/CalendarDate"
             if value.get("type") == "string" and value.get("contentMediaType") == "application/octet-stream":
                 value["format"] = "binary"
-            for child in openapi_children(value):
-                visit(child)
+            for key, child in value.items():
+                if key == "properties":
+                    for field in child.values():
+                        visit(field)
+                elif key not in ("example", "examples", "default", "const", "enum"):
+                    visit(child)
         elif isinstance(value, list):
             for child in value:
                 visit(child)
@@ -88,17 +88,21 @@ def normalize_wire_types(spec: dict[str, Any]) -> dict[str, Any]:
                 visit(value)
     if used_date:
         schemas["CalendarDate"] = date_schema
-    return retain_reachable_components(spec)
+    return spec
 
 
 def client_schema(service: str, spec: dict[str, Any]) -> OpenAPISpec:
-    selected = select_service_operations(service, spec)
-    # httpx.Auth supplies credentials on each request, not the generated wrapper.
-    for item in selected["paths"].values():
+    spec = deepcopy(spec)
+    receiver = Service(service.replace("_", "-"))
+    if not spec.get("paths"):
+        raise ValueError(f"{service}: no operations selected")
+    for path, item in spec["paths"].items():
         for operation in item.values():
-            if isinstance(operation, dict) and "x-accepts" in operation:
-                operation["security"] = []
-    return OpenAPISpec.model_validate(normalize_wire_types(selected))
+            verify_operation(receiver, path, operation, spec)
+            # httpx.Auth supplies credentials on each request.
+            operation["security"] = []
+    spec["components"].pop("securitySchemes", None)
+    return OpenAPISpec.model_validate(normalize_wire_types(spec))
 
 
 def main() -> None:

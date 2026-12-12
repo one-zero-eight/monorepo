@@ -232,7 +232,7 @@ def test_runtime_metadata_and_generated_subset_are_exact(clubs_client):
         ("GET", "/s2s/clubs/by-id/{id}"): ["clubs/s2s"],
         ("GET", "/s2s/clubs/owned-by/{innohassle_id}"): ["clubs/s2s"],
     }
-    selected = select_service_operations("clubs", schema)
+    selected = select_service_operations("clubs", clubs_client.app)
     assert set(selected["paths"]) == {path for _, path in marked}
     assert "PublicClub" in selected["components"]["schemas"]
     assert "pending_update" not in selected["components"]["schemas"]["PublicClub"]["properties"]

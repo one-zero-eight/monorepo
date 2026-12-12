@@ -81,7 +81,7 @@ def test_ai_cannot_use_pdf_or_an_invented_incoming_s2s(maps_client, make_service
         if isinstance(operation, dict) and service_scopes(operation)
     }
     assert marked == {("get", "/scenes/"): ["maps/ai-tools"], ("get", "/scenes/areas/search"): ["maps/ai-tools"]}
-    assert set(select_service_operations("maps", schema)["paths"]) == {"/scenes/", "/scenes/areas/search"}
+    assert set(select_service_operations("maps", maps_client.app)["paths"]) == {"/scenes/", "/scenes/areas/search"}
 
 
 def test_generated_maps_client_import_and_signed_receiver_roundtrip(maps_client, make_service_token):

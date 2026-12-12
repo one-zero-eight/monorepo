@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from fastapi import FastAPI
@@ -48,8 +48,10 @@ def validate_routes(app: FastAPI, service: str) -> None:
                 raise ValueError(f"Wrong audience on {route.path}: {option.scope}")
 
 
-def apply_service_openapi(app: FastAPI, schema: dict[str, Any], production: bool) -> None:
-    for route, policy in protected_routes(app):
+def apply_service_openapi(
+    routes: Iterable[tuple[RouteContext, Alternatives]], schema: dict[str, Any], production: bool
+) -> None:
+    for route, policy in routes:
         if not route.include_in_schema:
             continue
         services = [o for o in policy.options if isinstance(o, ServiceJWT)]
@@ -96,7 +98,7 @@ def configure_service_openapi(app: FastAPI, *, production: bool = False) -> None
     def openapi() -> dict[str, Any]:
         if app.openapi_schema is None:
             schema = original()
-            apply_service_openapi(app, schema, production)
+            apply_service_openapi(protected_routes(app), schema, production)
             return schema
         return app.openapi_schema
 

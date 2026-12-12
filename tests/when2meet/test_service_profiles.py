@@ -234,7 +234,7 @@ def test_exact_metadata_and_generated_client_flow(when2meet_client, make_service
         if isinstance(operation, dict) and service_scopes(operation) == ["when2meet/ai-tools"]
     }
     assert marked == AI_OPERATIONS
-    selected = select_service_operations("when2meet", schema)
+    selected = select_service_operations("when2meet", when2meet_client.app)
     assert not any(path.startswith("/s2s/") for path in selected["paths"])
 
     async def roundtrip():

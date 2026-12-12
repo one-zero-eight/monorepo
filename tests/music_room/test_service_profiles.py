@@ -401,11 +401,11 @@ def test_metadata_exact_profiles_and_actual_generated_ai_s2s_binary_contract(
         operation for operation, profiles in marked.items() if "music-room/bot" in profiles
     } == AI_OPERATIONS | BOT_ONLY
     assert {path for (method, path), profiles in marked.items() if "music-room/s2s" in profiles} == S2S_PATHS
-    selected = select_service_operations("music_room", schema)
+    selected = select_service_operations("music_room", music_room_client.app)
     assert "/music-room.ics" not in selected["paths"]
     assert "/users/{user_id}/bookings.ics" not in selected["paths"]
     write_client(
-        spec=client_schema("music_room", schema),
+        spec=client_schema("music_room", selected),
         package_dir=tmp_path / "music_contract_client",
         package_name="music_contract_client",
         client_name="MusicRoomClient",

@@ -48,7 +48,7 @@ def test_notification_accepts_exact_s2s_independent_of_subject_and_skips_outdate
         assert '"act_sub": "all"' in caplog.text
         assert '"operation": "/s2s/booking/notify"' in caplog.text
         schema = app.openapi()
-        selected = select_service_operations("music_room_bot", schema)
+        selected = select_service_operations("music_room_bot", app)
         assert set(selected["paths"]) == {PATH}
         assert schema["paths"][PATH]["post"]["x-accepts"] == ["ServiceJWT(music-room-bot/s2s, act_sub=all)"]
 

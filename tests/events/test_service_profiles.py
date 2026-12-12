@@ -303,7 +303,7 @@ def test_runtime_metadata_and_client_selection_are_exact(events_client):
         ("GET", "/s2s/events.ics"),
         ("GET", "/s2s/users/{email}/events.ics"),
     }
-    selected = select_service_operations("events", schema)
+    selected = select_service_operations("events", events_client.app)
     assert (
         sum(method in {"get", "post", "patch", "put"} for item in selected["paths"].values() for method in item) == 13
     )
