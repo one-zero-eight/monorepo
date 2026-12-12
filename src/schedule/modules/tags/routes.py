@@ -3,17 +3,12 @@ from urllib.parse import unquote
 
 from fastapi import APIRouter, Body
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
-from pydantic import BaseModel
 
-from src.schedule.dependencies import TagRepoDep, VerifyParserDep
+from src.schedule.dependencies import TagRepoDep, UserPublicAuthDep, VerifyParserDep
 from src.schedule.exceptions import IncorrectCredentialsException
-from src.schedule.modules.tags.schemas import CreateTag, ViewTag
+from src.schedule.modules.tags.schemas import CreateTag, ListTagsResponse
 
 router = APIRouter(prefix="/tags", tags=["Tags"], route_class=AutoDeriveResponsesAPIRoute)
-
-
-class ListTagsResponse(BaseModel):
-    tags: list[ViewTag]
 
 
 @router.get(
@@ -22,7 +17,7 @@ class ListTagsResponse(BaseModel):
         200: {"description": "List of event groups", "model": ListTagsResponse},
     },
 )
-async def list_tags(tag_repo: TagRepoDep) -> ListTagsResponse:
+async def list_tags(tag_repo: TagRepoDep, _: UserPublicAuthDep) -> ListTagsResponse:
     """
     Get a list of all tags
     """

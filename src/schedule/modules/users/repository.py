@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.inh_accounts_sdk import inh_accounts
+from src.auth import UserClaims
 from src.schedule.models import (
     LinkedCalendar,
     User,
@@ -95,22 +95,20 @@ class SqlUserRepository:
         q = update(User).where(User.id == user_id).values(innohassle_id=innohassle_id)
         await session.execute(q)
 
-    async def fetch_user_id_or_create(self, innohassle_id: str) -> int | None:
+    async def fetch_user_id_or_create(self, actor: UserClaims) -> int | None:
+        innohassle_id = actor.uid
         user_id = await self.read_id_by_innohassle_id(innohassle_id)
         if user_id is not None:
             return user_id
 
-        innohassle_user = await inh_accounts.get_user(innohassle_id)
-        if innohassle_user is None:
-            return None
-        user_id = await self.read_id_by_email(innohassle_user.innopolis_info.email)
+        user_id = await self.read_id_by_email(actor.email)
         if user_id is not None:
             await self.update_innohassle_id(user_id, innohassle_id)
             return user_id
 
         user = CreateUser(
-            email=innohassle_user.innopolis_info.email,
-            name=innohassle_user.innopolis_info.name,
+            email=actor.email,
+            name=actor.name,
             innohassle_id=innohassle_id,
         )
         user_id = (await self.create(user)).id

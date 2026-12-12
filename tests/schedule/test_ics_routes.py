@@ -74,14 +74,14 @@ def test_events_ics_proxies_api(schedule_client: TestClient, monkeypatch: pytest
     monkeypatch.setattr(
         settings,
         "events",
-        EventsSettings(api_url=api_url, api_key=SecretStr("events-key")),
+        EventsSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
 
     with respx.mock(assert_all_called=True) as mock:
-        route = mock.get(f"{api_url}/events.ics").mock(return_value=httpx.Response(200, text=EVENT_ICS))
+        route = mock.get(f"{api_url}/s2s/events.ics").mock(return_value=httpx.Response(200, text=EVENT_ICS))
         response = schedule_client.get(path)
 
-    assert route.calls[0].request.headers["authorization"] == "Bearer events-key"
+    assert route.calls[0].request.headers["authorization"] == "Bearer local-test-token"
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/calendar")
     assert response.content == EVENT_ICS.encode("utf-8")
@@ -102,16 +102,16 @@ def test_personal_events_ics(
     monkeypatch.setattr(
         settings,
         "events",
-        EventsSettings(api_url="https://events.test", api_key=SecretStr("events-key")),
+        EventsSettings(api_url="https://events.test", local_token=SecretStr("local-test-token")),
     )
     content = EVENT_ICS if enrolled else "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
     with respx.mock(assert_all_called=True) as mock:
-        route = mock.get(
-            "https://events.test/users/integrations/schedule/test-user-1%40innopolis.university/events.ics"
-        ).respond(200, text=content)
+        route = mock.get("https://events.test/s2s/users/test-user-1%40innopolis.university/events.ics").respond(
+            200, text=content
+        )
         response = schedule_client.get(path, headers=user_headers)
 
-    assert route.calls[0].request.headers["authorization"] == "Bearer events-key"
+    assert route.calls[0].request.headers["authorization"] == "Bearer local-test-token"
     assert response.status_code == 200
     assert response.content == content.encode("utf-8")
     events = icalendar.Calendar.from_ical(response.content).walk("VEVENT")
@@ -139,7 +139,7 @@ def test_user_events_ics_aliases_use_events_key(
     monkeypatch.setattr(
         settings,
         "events",
-        EventsSettings(api_url="https://events.test", api_key=SecretStr("events-key")),
+        EventsSettings(api_url="https://events.test", local_token=SecretStr("local-test-token")),
     )
     user_id = schedule_client.get("/users/me", headers=user_headers).json()["id"]
     canonical_path = f"/users/{user_id}/events.ics"
@@ -155,9 +155,9 @@ def test_user_events_ics_aliases_use_events_key(
 
     assert schedule_client.get(path, params={"access_key": "wrong"}).status_code == 403
     with respx.mock(assert_all_called=True) as mock:
-        mock.get(
-            "https://events.test/users/integrations/schedule/test-user-1%40innopolis.university/events.ics"
-        ).respond(200, text=EVENT_ICS)
+        mock.get("https://events.test/s2s/users/test-user-1%40innopolis.university/events.ics").respond(
+            200, text=EVENT_ICS
+        )
         response = schedule_client.get(path, params={"access_key": access_key})
 
     assert response.status_code == 200
@@ -188,7 +188,7 @@ def test_music_room_ics_proxies_api(schedule_client: TestClient, monkeypatch: py
     monkeypatch.setattr(
         settings,
         "music_room",
-        MusicRoomSettings(api_url=api_url, api_key=SecretStr("music-room-key")),
+        MusicRoomSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
 
     ical = (
@@ -197,7 +197,7 @@ def test_music_room_ics_proxies_api(schedule_client: TestClient, monkeypatch: py
     )
 
     with respx.mock(assert_all_called=False) as mock:
-        mock.get(f"{api_url}/music-room.ics").mock(return_value=httpx.Response(200, text=ical))
+        mock.get(f"{api_url}/s2s/music-room.ics").mock(return_value=httpx.Response(200, text=ical))
         response = schedule_client.get("/music-room.ics")
 
     assert response.status_code == 200
@@ -274,18 +274,18 @@ def test_event_group_alias_ics_from_assistant(
     schedule_client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    from src.schedule.config import root_settings, settings
+    from src.schedule.config import settings
     from src.schedule.config_schema import ScheduleAssistantIntegrationSettings
 
     api_url = "https://assistant.test"
     monkeypatch.setattr(
         settings,
         "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url),
+        ScheduleAssistantIntegrationSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
     ical = "BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n"
     with respx.mock(assert_all_called=True) as mock:
-        route = mock.get(f"{api_url}/integration/event-groups/virtual-group/schedule.ics").mock(
+        route = mock.get(f"{api_url}/s2s/event-groups/virtual-group/schedule.ics").mock(
             return_value=httpx.Response(200, text=ical)
         )
         response = schedule_client.get(
@@ -293,8 +293,8 @@ def test_event_group_alias_ics_from_assistant(
             params={"user_id": 1, "export_type": "default"},
         )
 
-    service_token = root_settings.accounts.api_jwt_token.get_secret_value()
-    assert route.calls[0].request.headers["authorization"] == f"Bearer {service_token}"
+    local_credential = "local-test-token"
+    assert route.calls[0].request.headers["authorization"] == f"Bearer {local_credential}"
     assert response.status_code == 200
     assert response.content.startswith(b"BEGIN:VCALENDAR")
 
@@ -321,7 +321,7 @@ def test_personal_ics_merges_local_and_assistant_groups(
     monkeypatch.setattr(
         settings,
         "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url),
+        ScheduleAssistantIntegrationSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
     local = create_event_group(schedule_client, parser_headers, alias="local-group", path="local.ics")
     schedule_client.post(
@@ -332,7 +332,7 @@ def test_personal_ics_merges_local_and_assistant_groups(
     external = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:virtual@example.com\nDTSTART:20250101T120000Z\nDTEND:20250101T130000Z\nSUMMARY:Virtual\nEND:VEVENT\nEND:VCALENDAR\n"
 
     with respx.mock(assert_all_called=True) as mock:
-        groups_route = mock.get(f"{api_url}/integration/event-groups").mock(
+        groups_route = mock.get(f"{api_url}/s2s/event-groups").mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -354,10 +354,10 @@ def test_personal_ics_merges_local_and_assistant_groups(
             params={"group_alias": "virtual-group"},
             headers=user_headers,
         )
-        batch_route = mock.post(f"{api_url}/integration/event-groups/schedule.ics").mock(
+        batch_route = mock.post(f"{api_url}/s2s/event-groups/schedule.ics").mock(
             return_value=httpx.Response(200, text=external)
         )
-        mock.get(f"{api_url}/integration/users/test-user-1@innopolis.university/predefined").mock(
+        mock.get(f"{api_url}/s2s/users/test-user-1@innopolis.university/predefined").mock(
             return_value=httpx.Response(200, json={"event_groups": []})
         )
         response = schedule_client.get("/users/me/all.ics", headers=user_headers)
@@ -394,7 +394,7 @@ def test_personal_ics_keeps_local_and_assistant_english(
     monkeypatch.setattr(
         settings,
         "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url),
+        ScheduleAssistantIntegrationSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
     local = create_event_group(schedule_client, parser_headers, alias="core-group", path="core.ics")
     schedule_client.post(
@@ -409,15 +409,13 @@ def test_personal_ics_keeps_local_and_assistant_english(
     )
 
     with respx.mock(assert_all_called=True) as mock:
-        mock.get(f"{api_url}/integration/users/test-user-1@innopolis.university/predefined").mock(
+        mock.get(f"{api_url}/s2s/users/test-user-1@innopolis.university/predefined").mock(
             return_value=httpx.Response(
                 200,
                 json={"event_groups": ["english-awa-i-1"]},
             )
         )
-        mock.post(f"{api_url}/integration/event-groups/schedule.ics").mock(
-            return_value=httpx.Response(200, text=external)
-        )
+        mock.post(f"{api_url}/s2s/event-groups/schedule.ics").mock(return_value=httpx.Response(200, text=external))
         response = schedule_client.get("/users/me/all.ics", headers=user_headers)
 
     assert response.status_code == 200
@@ -438,10 +436,10 @@ def test_personal_ics_propagates_assistant_failure(
     monkeypatch.setattr(
         settings,
         "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url),
+        ScheduleAssistantIntegrationSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
     with respx.mock(assert_all_called=True) as mock:
-        mock.get(f"{api_url}/integration/event-groups").mock(
+        mock.get(f"{api_url}/s2s/event-groups").mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -463,10 +461,8 @@ def test_personal_ics_propagates_assistant_failure(
             params={"group_alias": "virtual-group"},
             headers=user_headers,
         )
-        mock.post(f"{api_url}/integration/event-groups/schedule.ics").mock(
-            return_value=httpx.Response(503, text="unavailable")
-        )
-        mock.get(f"{api_url}/integration/users/test-user-1@innopolis.university/predefined").mock(
+        mock.post(f"{api_url}/s2s/event-groups/schedule.ics").mock(return_value=httpx.Response(503, text="unavailable"))
+        mock.get(f"{api_url}/s2s/users/test-user-1@innopolis.university/predefined").mock(
             return_value=httpx.Response(200, json={"event_groups": []})
         )
         response = schedule_client.get("/users/me/all.ics", headers=user_headers)
@@ -486,10 +482,10 @@ def test_unknown_event_group_returns_404_when_assistant_does_not_have_it(
     monkeypatch.setattr(
         settings,
         "schedule_assistant",
-        ScheduleAssistantIntegrationSettings(api_url=api_url),
+        ScheduleAssistantIntegrationSettings(api_url=api_url, local_token=SecretStr("local-test-token")),
     )
     with respx.mock(assert_all_called=True) as mock:
-        mock.get(f"{api_url}/integration/event-groups/old-group/schedule.ics").mock(
+        mock.get(f"{api_url}/s2s/event-groups/old-group/schedule.ics").mock(
             return_value=httpx.Response(404, json={"detail": "Event group not found"})
         )
 

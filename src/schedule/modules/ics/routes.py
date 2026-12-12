@@ -11,8 +11,17 @@ from starlette.responses import FileResponse, Response, StreamingResponse
 
 from src.logging_ import logger
 from src.schedule.config import settings
-from src.schedule.dependencies import CurrentUserIdDep, EventGroupRepoDep, UserRepoDep
+from src.schedule.dependencies import (
+    AiCurrentUserIdDep,
+    CurrentUserIdDep,
+    EventGroupRepoDep,
+    PublicIcsAuthDep,
+    UserPublicAuthDep,
+    UserRepoDep,
+    resolve_local_user,
+)
 from src.schedule.exceptions import EventGroupNotFoundException, ForbiddenException, ObjectNotFound
+from src.schedule.modules.event_groups.schemas import CalendarExportType
 from src.schedule.modules.ics.utils import (
     generate_ics_from_url,
     get_all_events_ics,
@@ -23,6 +32,7 @@ from src.schedule.modules.ics.utils import (
     get_personal_music_room_ics,
     get_personal_room_bookings,
     get_personal_sport_ics,
+    selected_event_group_aliases,
 )
 from src.schedule.modules.users.linked import LinkedCalendarView
 from src.schedule.utils import locate_ics_by_path
@@ -72,7 +82,7 @@ async def get_current_user_schedule(
     tags=["Users"],
 )
 async def get_user_schedule(
-    user_id: int, access_key: str, users: UserRepoDep, event_groups: EventGroupRepoDep
+    user_id: int, access_key: str, users: UserRepoDep, event_groups: EventGroupRepoDep, _: UserPublicAuthDep
 ) -> StreamingResponse:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/all.ics` resource
@@ -132,7 +142,9 @@ async def get_music_room_current_user_schedule(user_id: CurrentUserIdDep, users:
     },
     tags=["Users"],
 )
-async def get_music_room_user_schedule(user_id: int, access_key: str, users: UserRepoDep) -> StreamingResponse:
+async def get_music_room_user_schedule(
+    user_id: int, access_key: str, users: UserRepoDep, _: UserPublicAuthDep
+) -> StreamingResponse:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/music-room.ics` resource
     """
@@ -160,7 +172,7 @@ async def get_music_room_user_schedule(user_id: int, access_key: str, users: Use
     },
     tags=["Users"],
 )
-async def get_sport_current_user_schedule(user_id: CurrentUserIdDep, users: UserRepoDep) -> Response:
+async def get_sport_current_user_schedule(user_id: AiCurrentUserIdDep, users: UserRepoDep) -> Response:
     """
     Get schedule in ICS format for the current user
     """
@@ -185,7 +197,7 @@ async def get_sport_current_user_schedule(user_id: CurrentUserIdDep, users: User
     },
     tags=["Users"],
 )
-async def get_sport_user_schedule(user_id: int, access_key: str, users: UserRepoDep) -> Response:
+async def get_sport_user_schedule(user_id: int, access_key: str, users: UserRepoDep, _: UserPublicAuthDep) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/sport.ics` resource
     """
@@ -237,7 +249,7 @@ async def get_events_current_user_schedule(user_id: CurrentUserIdDep, users: Use
     },
     tags=["Users"],
 )
-async def get_events_user_schedule(user_id: int, access_key: str, users: UserRepoDep) -> Response:
+async def get_events_user_schedule(user_id: int, access_key: str, users: UserRepoDep, _: UserPublicAuthDep) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/events.ics` resource
     """
@@ -295,7 +307,9 @@ async def get_moodle_user_schedule(user_id: CurrentUserIdDep, users: UserRepoDep
     },
     tags=["Users"],
 )
-async def get_moodle_current_user_schedule(user_id: int, access_key: str, users: UserRepoDep) -> Response:
+async def get_moodle_current_user_schedule(
+    user_id: int, access_key: str, users: UserRepoDep, _: UserPublicAuthDep
+) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/moodle.ics` resource
     """
@@ -348,7 +362,9 @@ async def check_calendar_url(user_id: CurrentUserIdDep, calendar_url: HttpUrl) -
     },
     tags=["Users"],
 )
-async def get_user_linked_schedule(user_id: int, linked_alias: str, users: UserRepoDep) -> Response:
+async def get_user_linked_schedule(
+    user_id: int, linked_alias: str, users: UserRepoDep, _: UserPublicAuthDep
+) -> Response:
     """
     Get schedule in ICS format for the user
     """
@@ -380,7 +396,7 @@ async def get_user_linked_schedule(user_id: int, linked_alias: str, users: UserR
     },
     response_class=StreamingResponse,
 )
-async def get_music_room_schedule() -> StreamingResponse:
+async def get_music_room_schedule(_: UserPublicAuthDep) -> StreamingResponse:
     """
     Get schedule in ICS format for the music room
     """
@@ -400,7 +416,7 @@ async def get_music_room_schedule() -> StreamingResponse:
         404: {"description": "Events are not configured"},
     },
 )
-async def get_events_schedule(only_published: bool = True) -> Response:
+async def get_events_schedule(_: UserPublicAuthDep, only_published: bool = True) -> Response:
     """
     Get schedule in ICS format for events.
     By default, returns only active non-draft events.
@@ -427,13 +443,29 @@ async def get_event_group_ics_by_alias(
     export_type: str,
     event_group_alias: str,
     event_groups: EventGroupRepoDep,
+    users: UserRepoDep,
+    auth: PublicIcsAuthDep,
     user_agent: Annotated[str | None, Header()] = None,
 ):
     """
-    Get event group .ics file by id
+    Get an event group calendar by alias. Legacy user/public query parameters stay unchanged.
+
+    AI must supply its real local user_id, never 0 or another user. The group projection
+    is public; web projection is limited to (favorites + predefined) minus hidden calendars.
+    Identity comes only from the verified Accounts actor, not access keys or query overrides.
     """
 
     event_group_alias = unquote(event_group_alias)
+    if auth is not None and auth.has_scope("schedule/ai-tools"):
+        actor_id = await resolve_local_user(auth, users)
+        if user_id != actor_id or export_type not in {CalendarExportType.GROUP, CalendarExportType.WEB}:
+            raise ForbiddenException()
+        if export_type == CalendarExportType.WEB:
+            user = await users.read(actor_id)
+            if user is None or event_group_alias not in await selected_event_group_aliases(
+                user.model_copy(update={"email": auth.user.email})
+            ):
+                raise EventGroupNotFoundException()
     event_group = await event_groups.read_by_alias(event_group_alias)
     logger.info(f"User-Agent: {user_agent}")
 
@@ -512,7 +544,7 @@ async def get_current_user_room_bookings(user_id: CurrentUserIdDep, users: UserR
         **ForbiddenException.responses,
     },
 )
-async def get_user_room_bookings(user_id: int, access_key: str, users: UserRepoDep) -> Response:
+async def get_user_room_bookings(user_id: int, access_key: str, users: UserRepoDep, _: UserPublicAuthDep) -> Response:
     """
     Get bookings in ICS format for the room bookings;
     Requires access key for `/users/{user_id}/room-bookings.ics` resource

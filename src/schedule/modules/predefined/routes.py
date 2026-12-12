@@ -4,6 +4,7 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from src.schedule.dependencies import EventGroupRepoDep, VerifyParserOrAdminDep
 from src.schedule.exceptions import ForbiddenException, IncorrectCredentialsException
 from src.schedule.modules.predefined.repository import predefined_repository
+from src.schedule.modules.predefined.service import update_predefined
 from src.schedule.modules.predefined.storage import JsonPredefinedUsers
 
 router = APIRouter(prefix="", tags=["Predefined"], route_class=AutoDeriveResponsesAPIRoute)
@@ -36,21 +37,4 @@ async def update_predefined_data(
     user_storage: JsonPredefinedUsers,
     event_group_repo: EventGroupRepoDep,
 ) -> list[str]:
-    from src.schedule.modules.predefined.utils import setup_predefined_data_from_object
-
-    setup_predefined_data_from_object(user_storage)
-
-    user_groups = set()
-    for user in user_storage.users:
-        user_groups.update(user.groups)
-
-    event_groups = await event_group_repo.read_all()
-    event_group_aliases = {group.alias for group in event_groups}
-
-    non_existent_groups_from_user = user_groups - event_group_aliases
-
-    non_existent_groups_from_academic_groups = {
-        group.event_group_alias for group in user_storage.academic_groups if group.event_group_alias
-    } - event_group_aliases
-
-    return list(non_existent_groups_from_user) + list(non_existent_groups_from_academic_groups)
+    return await update_predefined(user_storage, event_group_repo)

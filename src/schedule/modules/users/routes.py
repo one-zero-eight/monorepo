@@ -3,7 +3,7 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 
-from src.schedule.dependencies import CurrentUserIdDep, EventGroupRepoDep, UserRepoDep
+from src.schedule.dependencies import AiCurrentUserIdDep, CurrentUserIdDep, EventGroupRepoDep, UserOrAiDep, UserRepoDep
 from src.schedule.exceptions import EventGroupNotFoundException, IncorrectCredentialsException, ObjectNotFound
 from src.schedule.modules.predefined.repository import predefined_repository
 from src.schedule.modules.users.linked import LinkedCalendarCreate, LinkedCalendarUpdate, LinkedCalendarView
@@ -20,7 +20,7 @@ router = APIRouter(
 
 
 @router.get("/me", responses={200: {"description": "Current user info"}})
-async def get_me(user_id: CurrentUserIdDep, users: UserRepoDep) -> ViewUser:
+async def get_me(user_id: AiCurrentUserIdDep, users: UserRepoDep, auth: UserOrAiDep) -> ViewUser:
     """
     Get current user info if authenticated
     """
@@ -28,6 +28,11 @@ async def get_me(user_id: CurrentUserIdDep, users: UserRepoDep) -> ViewUser:
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
+    if auth.has_scope("schedule/ai-tools"):
+        # AI calendar selection needs preferences, not embedded upstream credentials/URLs.
+        return user.model_copy(
+            update={"email": auth.user.email, "moodle_calendar_authtoken": None, "linked_calendars": {}}
+        )
     return user
 
 
@@ -36,14 +41,20 @@ class UserPredefinedGroupsResponse(BaseModel):
 
 
 @router.get("/me/predefined", responses={200: {"description": "Predefined event groups for user"}})
-async def get_predefined(user_id: CurrentUserIdDep, users: UserRepoDep) -> UserPredefinedGroupsResponse:
+async def get_predefined(
+    user_id: AiCurrentUserIdDep, users: UserRepoDep, auth: UserOrAiDep
+) -> UserPredefinedGroupsResponse:
     """
     Get predefined event groups for user
     """
     user = await users.read(user_id)
     if user is None:
         raise ObjectNotFound()
-    groups = await predefined_repository.get_user_predefined(user.email)
+    groups = await predefined_repository.get_user_predefined(
+        auth.user.email if auth.has_scope("schedule/ai-tools") else user.email
+    )
+    if auth.has_scope("schedule/ai-tools"):
+        groups = [alias for alias in groups if alias not in user.hidden_event_groups]
     return UserPredefinedGroupsResponse(event_groups=groups)
 
 

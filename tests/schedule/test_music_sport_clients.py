@@ -8,8 +8,8 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from src.accounts_runtime import get_accounts
 from src.clients.sport_v3.exceptions import ApiError, ResponseValidationError
-from src.inh_accounts_sdk import inh_accounts
 from src.schedule.config import settings
 from src.schedule.config_schema import MusicRoomSettings, SportSettings
 from src.schedule.modules.ics.utils import get_music_room_ics, get_personal_sport_ics
@@ -25,7 +25,9 @@ ICAL = (
 
 @pytest.fixture
 def integrations(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(settings, "music_room", MusicRoomSettings(api_url=MUSIC_URL, api_key=SecretStr("music-key")))
+    monkeypatch.setattr(
+        settings, "music_room", MusicRoomSettings(api_url=MUSIC_URL, local_token=SecretStr("local-test-token"))
+    )
     monkeypatch.setattr(settings, "sport", SportSettings(api_url=SPORT_URL))
 
 
@@ -72,7 +74,7 @@ def _user() -> ViewUser:
 
 def test_music_room_public_generated_client(schedule_client: TestClient, integrations):
     with respx.mock(assert_all_called=True) as mock:
-        route = mock.get(f"{MUSIC_URL}/music-room.ics").respond(200, text=ICAL)
+        route = mock.get(f"{MUSIC_URL}/s2s/music-room.ics").respond(200, text=ICAL)
         response = schedule_client.get("/music-room.ics")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/calendar")
@@ -96,20 +98,22 @@ def test_music_room_personal_generated_client(
         assert schedule_client.get(path, params={"access_key": "wrong"}).status_code == 403
         params = {"access_key": key}
     with respx.mock(assert_all_called=True) as mock:
-        lookup = mock.get(f"{MUSIC_URL}/users/user_id", params={"email": "test-user-1@innopolis.university"}).respond(
-            200, json=42
-        )
-        calendar = mock.get(f"{MUSIC_URL}/users/42/bookings.ics").respond(200, text=ICAL)
+        lookup = mock.get(
+            f"{MUSIC_URL}/s2s/users/user_id", params={"email": "test-user-1@innopolis.university"}
+        ).respond(200, json=42)
+        calendar = mock.get(f"{MUSIC_URL}/s2s/users/42/bookings.ics").respond(200, text=ICAL)
         response = schedule_client.get(path, params=params, headers={} if keyed else user_headers)
     assert response.status_code == 200
     assert b"music@example.com" in response.content
     for route in (lookup, calendar):
-        assert route.calls[0].request.headers["authorization"] == "Bearer music-key"
+        assert route.calls[0].request.headers["authorization"] == "Bearer local-test-token"
 
 
 def test_music_room_missing_user(schedule_client: TestClient, user_headers: dict[str, str], integrations):
     with respx.mock(assert_all_called=True) as mock:
-        mock.get(f"{MUSIC_URL}/users/user_id").respond(200, text="null", headers={"Content-Type": "application/json"})
+        mock.get(f"{MUSIC_URL}/s2s/users/user_id").respond(
+            200, text="null", headers={"Content-Type": "application/json"}
+        )
         response = schedule_client.get("/users/me/music-room.ics", headers=user_headers)
     assert response.status_code == 404
     assert response.json()["detail"] == "User not found in music room service"
@@ -121,7 +125,7 @@ def test_music_room_missing_user(schedule_client: TestClient, user_headers: dict
 )
 async def test_music_room_calendar_errors(integrations, status: int, content: str, detail: str):
     with respx.mock(assert_all_called=True) as mock:
-        mock.get(f"{MUSIC_URL}/music-room.ics").respond(status, text=content)
+        mock.get(f"{MUSIC_URL}/s2s/music-room.ics").respond(status, text=content)
         chunks = await get_music_room_ics()
         with pytest.raises(HTTPException, match=detail) as error:
             _ = [chunk async for chunk in chunks]
@@ -144,7 +148,8 @@ def test_sport_v3_schedule_contract(
         params = {"access_key": key}
     with respx.mock(assert_all_called=True) as mock:
         token = mock.get(
-            f"{inh_accounts.api_url}/tokens/generate-sport-token", params={"innohassle_id": "test-user-1"}
+            f"{get_accounts('schedule').api_url}/tokens/generate-sport-token",
+            params={"innohassle_id": "507f1f77bcf86cd799439050"},
         ).respond(200, json={"access_token": "sport-token"})
         schedule = mock.get(f"{SPORT_URL}/users/me/schedule").respond(
             200,
@@ -189,7 +194,7 @@ def test_sport_v3_schedule_contract(
 )
 async def test_sport_v3_rejects_upstream_errors_and_legacy_payload(integrations, status: int, payload, error):
     with respx.mock(assert_all_called=True) as mock:
-        mock.get(f"{inh_accounts.api_url}/tokens/generate-sport-token").respond(
+        mock.get(f"{get_accounts('schedule').api_url}/tokens/generate-sport-token").respond(
             200, json={"access_token": "sport-token"}
         )
         mock.get(f"{SPORT_URL}/users/me/schedule").respond(status, json=payload)

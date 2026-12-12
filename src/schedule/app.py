@@ -6,9 +6,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
 from src.common_config import Environment
 from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, tune_fastapi
-from src.inh_accounts_sdk import inh_accounts
+from src.config_root_schema import load_root_settings
 from src.logging_ import logger
 from src.schedule import docs
 from src.schedule.config import settings
@@ -34,23 +35,24 @@ def setup_predefined_data_from_file() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.schedule.modules.ics.utils import close_internal_integration_clients
+    from src.schedule.modules.ics.utils import close_internal_integration_clients, start_internal_integration_clients
     from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
 
-    await inh_accounts.update_key_set()
+    async with accounts_lifespan(app, "schedule", settings):
+        storage = SQLAlchemyStorage.from_url(settings.db_url.get_secret_value())
+        app.state.sql_storage = storage
 
-    storage = SQLAlchemyStorage.from_url(settings.db_url.get_secret_value())
-    app.state.sql_storage = storage
+        setup_predefined_data_from_file()
 
-    setup_predefined_data_from_file()
-
-    try:
-        yield
-    finally:
-        await close_internal_integration_clients()
-        await schedule_assistant_client.aclose()
-        await storage.close_connection()
-        await inh_accounts.aclose()
+        try:
+            start_internal_integration_clients()
+            if settings.schedule_assistant is not None:
+                schedule_assistant_client.client()
+            yield
+        finally:
+            await close_internal_integration_clients()
+            await schedule_assistant_client.aclose()
+            await storage.close_connection()
 
 
 app = FastAPI(
@@ -107,7 +109,7 @@ popule_openapi_tags(app, src.schedule.modules.tags.routes)
 app.include_router(src.schedule.modules.users.routes.router)
 popule_openapi_tags(app, src.schedule.modules.users.routes)
 
-if settings.environment == Environment.DEVELOPMENT:
+if load_root_settings().environment == Environment.DEVELOPMENT:
     import logging
 
     logger.warning("Enable sqlalchemy logging")
