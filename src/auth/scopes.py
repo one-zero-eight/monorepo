@@ -3,6 +3,18 @@ from enum import StrEnum
 ACCOUNTS_ID_PATTERN = r"[0-9a-f]{24}"
 ACCOUNTS_ID_HEADER = "X-Innohassle-User-Id"
 TELEGRAM_ID_HEADER = "X-Telegram-User-Id"
+ADMIN_ROLE = "innohassle_admin"
+
+
+class ServiceProfile(StrEnum):
+    S2S = "s2s"
+    BOT = "bot"
+    AI_TOOLS = "ai-tools"
+    BOOK_FOR_USER = "book-for-user"
+
+
+def profile(scope: str) -> str:
+    return scope.partition("/")[2]
 
 
 class ServiceScope(StrEnum):

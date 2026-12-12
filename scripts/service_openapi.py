@@ -13,7 +13,9 @@ from src.auth.scopes import (
     ACCOUNTS_ID_HEADER,
     ACCOUNTS_ID_PATTERN,
     TELEGRAM_ID_HEADER,
+    ServiceProfile,
     ServiceScope,
+    profile,
 )
 
 
@@ -28,13 +30,6 @@ class Service(StrEnum):
     MUSIC_ROOM_BOT = "music-room-bot"
     PRINTERS = "printers"
     WHEN2MEET = "when2meet"
-
-
-class ServiceProfile(StrEnum):
-    S2S = "s2s"
-    BOT = "bot"
-    AI_TOOLS = "ai-tools"
-    BOOK_FOR_USER = "book-for-user"
 
 
 def select_service_operations(service: str, app: FastAPI) -> dict[str, Any]:
@@ -70,7 +65,7 @@ def verify_operation(service: Service, path: str, operation: dict[str, Any], spe
         or len(set(options)) != len(options)
     ):
         raise ValueError(f"Invalid x-accepts: {path}")
-    grants = set()
+    kinds = set()
     for item in options:
         if item in ("UserJWT", "NoToken", "TvJWT"):
             continue
@@ -82,12 +77,12 @@ def verify_operation(service: Service, path: str, operation: dict[str, Any], spe
             raise ValueError(f"Service policy mismatch: {path}")
         if scope == ServiceScope.SCHEDULE_IMPORT:
             continue  # The standalone parser does not use a domain client.
-        if not scope.endswith("/s2s") and match[2] != "uid":
+        kind = ServiceProfile(profile(scope))
+        if kind != ServiceProfile.S2S and match[2] != "uid":
             raise ValueError(f"Missing actor: {path}")
-        grants.add(scope)
-    if not grants:
+        kinds.add(kind)
+    if not kinds:
         raise ValueError(f"Missing runtime service policy: {path}")
-    kinds = {ServiceProfile(profile.partition("/")[2]) for profile in grants}
     security = operation.get("security", spec.get("security", []))
     if not security or not any(requirement == {"Bearer": []} for requirement in security):
         raise ValueError(f"Service operation requires Bearer security: {path}")

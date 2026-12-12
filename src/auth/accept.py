@@ -8,7 +8,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from src.accounts_runtime import AccountsDep
 from src.auth.claims import Claims, ServiceClaims, TvClaims, UserClaims
-from src.auth.scopes import ServiceScope
+from src.auth.errors import VerificationKeysUnavailableError
+from src.auth.scopes import ServiceProfile, ServiceScope
 from src.logging_ import logger
 
 bearer_scheme = HTTPBearer(
@@ -28,10 +29,7 @@ class Auth:
         if isinstance(self.claims, UserClaims):
             return self.claims
         if isinstance(self.claims, ServiceClaims) and self.claims.actor is not None:
-            actor = self.claims.actor
-            if self.via_ai and "innohassle_admin" in actor.roles:
-                return actor.model_copy(update={"roles": [role for role in actor.roles if role != "innohassle_admin"]})
-            return actor
+            return self.claims.actor
         raise HTTPException(403, "A signed user is required")
 
     @property
@@ -40,13 +38,11 @@ class Auth:
 
     @property
     def via_ai(self) -> bool:
-        return isinstance(self.claims, ServiceClaims) and any(
-            scope.endswith("/ai-tools") for scope in self.claims.scopes
-        )
+        return isinstance(self.claims, ServiceClaims) and self.claims.has_profile(ServiceProfile.AI_TOOLS)
 
     @property
     def via_bot(self) -> bool:
-        return isinstance(self.claims, ServiceClaims) and any(scope.endswith("/bot") for scope in self.claims.scopes)
+        return isinstance(self.claims, ServiceClaims) and self.claims.has_profile(ServiceProfile.BOT)
 
     def require_owner(self, uid: str) -> None:
         if isinstance(self.claims, ServiceClaims) and self.claims.act_sub not in ("all", uid):
@@ -123,8 +119,6 @@ class Alternatives:
         object.__setattr__(self, "options", options)
 
     async def verify(self, request: Request, bearer: BearerDep, accounts: AccountsDep) -> Auth | None:
-        from src.inh_accounts_sdk import VerificationKeysUnavailableError
-
         headers = request.headers.getlist("Authorization")
         claims = None
         if len(headers) == 1 and bearer and bearer.credentials:

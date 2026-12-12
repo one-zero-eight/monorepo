@@ -5,8 +5,9 @@ from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserJWT
+from src.auth.errors import VerificationKeysUnavailableError
 from src.auth.openapi import configure_service_openapi, validate_routes
-from src.inh_accounts_sdk import InNoHassleAccounts, VerificationKeysUnavailableError
+from src.inh_accounts_sdk import InNoHassleAccounts
 
 UID = "507f1f77bcf86cd799439011"
 Other = "507f1f77bcf86cd799439012"

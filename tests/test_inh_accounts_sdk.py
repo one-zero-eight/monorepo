@@ -13,9 +13,10 @@ from joserfc.jwk import OKPKey
 from pydantic import SecretStr
 
 from src.auth import ServiceClaims, UserClaims
+from src.auth.errors import VerificationKeysUnavailableError
 from src.auth.service_to_service import ServiceToServiceAuth
 from src.common_config import ServiceToServiceSettings
-from src.inh_accounts_sdk import InNoHassleAccounts, VerificationKeysUnavailableError
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
 
 UID = "507f1f77bcf86cd799439011"
@@ -38,11 +39,17 @@ async def test_user_and_service_contexts_use_uid_or_act_sub_not_subject(accounts
     user = await accounts.verify(make_internal_token("clubs", uid=UID, name="Self", roles=["student"]))
     assert isinstance(user, UserClaims) and user.uid == UID and user.roles == ["student"]
     token = make_internal_token(
-        "clubs", scope="clubs/ai-tools", act_sub=UID, sub="arbitrary-label", email="self@innopolis.university"
+        "clubs",
+        scope="clubs/ai-tools",
+        act_sub=UID,
+        sub="arbitrary-label",
+        email="self@innopolis.university",
+        roles=["student", "innohassle_admin"],
     )
     service = await accounts.verify(token)
     assert isinstance(service, ServiceClaims) and service.sub == "arbitrary-label"
     assert service.actor is not None and service.actor.uid == UID
+    assert service.actor.roles == ["student"]
 
 
 @pytest.mark.parametrize("aud", ["events", ["clubs", "events"], None])

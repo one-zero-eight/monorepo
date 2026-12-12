@@ -20,6 +20,8 @@ from joserfc.jwt import JWTClaimsRegistry
 from pydantic import BaseModel, SecretStr
 
 from src.auth.claims import Claims, UserClaims, parse_claims
+from src.auth.errors import VerificationKeysUnavailableError
+from src.auth.scopes import ADMIN_ROLE
 
 _USER_CACHE_TTL_SECONDS = 300
 _USER_CACHE_MAXSIZE = 1024
@@ -27,10 +29,6 @@ DEV_JWKS_PATH = Path(__file__).with_name("inh_accounts_dev_jwks.json")
 
 
 OFFICIAL_ACCOUNTS_HOSTS = frozenset({"api.innohassle.ru", "p.inh.tatar"})
-
-
-class VerificationKeysUnavailableError(Exception):
-    """Accounts could not provide signing keys during rotation."""
 
 
 def _cached_token(path: Path) -> str | None:
@@ -90,7 +88,7 @@ class UserSchema(BaseModel):
             roles=[
                 role
                 for role, enabled in (
-                    ("innohassle_admin", self.innohassle_admin),
+                    (ADMIN_ROLE, self.innohassle_admin),
                     ("staff", info.is_staff),
                     ("student", info.is_student),
                     ("college", info.is_college),

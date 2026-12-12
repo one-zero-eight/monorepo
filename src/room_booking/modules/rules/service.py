@@ -2,6 +2,7 @@ import datetime as dtm
 from typing import Literal
 
 from src.auth import UserClaims
+from src.auth.scopes import ADMIN_ROLE
 from src.room_booking.modules.bookings.exchange_repository import to_msk
 from src.room_booking.modules.rooms.repository import Room, room_repository
 
@@ -9,7 +10,7 @@ type Role = Literal["none", "student", "staff"]
 
 
 def can_use_recurrence(*, email: str, user: UserClaims | None = None) -> bool:
-    return user is not None and bool({"staff", "innohassle_admin"}.intersection(user.roles))
+    return user is not None and bool({"staff", ADMIN_ROLE}.intersection(user.roles))
 
 
 def can_book(

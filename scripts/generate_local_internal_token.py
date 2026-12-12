@@ -7,7 +7,7 @@ import re
 from joserfc import jwt
 from joserfc.jwk import OKPKey
 
-from src.auth.scopes import ServiceScope
+from src.auth.scopes import ADMIN_ROLE, ServiceScope
 from src.config_root_schema import load_root_settings
 
 
@@ -44,7 +44,7 @@ def main() -> None:
     parser.add_argument("--name")
     parser.add_argument("--telegram-id", type=int)
     parser.add_argument("--telegram-username")
-    parser.add_argument("--role", action="append", choices=("innohassle_admin", "staff", "student"), default=[])
+    parser.add_argument("--role", action="append", choices=(ADMIN_ROLE, "staff", "student"), default=[])
     parser.add_argument("--scope", action="append", default=[])
     parser.add_argument("--act-sub")
     parser.add_argument("--sub")
