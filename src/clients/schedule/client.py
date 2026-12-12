@@ -17,16 +17,12 @@ from src.clients.schedule.exceptions import (
 )
 from src.clients.schedule.http_methods import HttpMethods
 from src.clients.schedule.models import (
-    HTTPValidationError,
-    IcsGetEventGroupIcsByAliasParams,
     ListEventGroupsResponse,
     UserPredefinedGroupsResponse,
     ViewUser,
 )
 from src.clients.schedule.serialization import (
     merge_headers,
-    serialize_path,
-    serialize_query,
     serialize_simple,
     set_header,
 )
@@ -171,6 +167,64 @@ class ScheduleClient:
             )
             raise validation_error from error
 
+    async def ics_get_current_user_schedule(
+        self,
+        x__innohassle__user__id: str | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> str:
+        try:
+            path = "/users/me/all.ics"
+
+            headers = dict(self._headers)
+            set_header(headers, "Accept", "text/calendar", default=True)
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+
+        except ClientError:
+            raise
+        except Exception as error:
+            raise RequestValidationError(error) from error
+
+        try:
+            response = await self._client.request(
+                method=HttpMethods.GET,
+                url=f"{self._base_url}{path}",
+                headers=headers,
+                timeout=self._timeout if timeout is None else timeout,
+            )
+        except ClientError:
+            raise
+        except Exception as error:
+            raise TransportError(error) from error
+
+        try:
+            if response.status_code == 200:
+                return response.text
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 404:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+
+            raise ApiError(response.status_code, response.text, response=response)
+        except ClientError:
+            raise
+        except Exception as error:
+            validation_error = ResponseValidationError(
+                response.status_code, response, error
+            )
+            raise validation_error from error
+
     async def users_get_predefined(
         self,
         x__innohassle__user__id: str | None = None,
@@ -282,91 +336,6 @@ class ScheduleClient:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 503:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def ics_get_event_group_ics_by_alias(
-        self,
-        event_group_alias: str,
-        user_id: int,
-        export_type: str,
-        user_agent: str | None = None,
-        x__innohassle__user__id: str | None = None,
-        *,
-        timeout: float | None = None,
-    ) -> str:
-        try:
-            path = "/{event_group_alias}.ics"
-            path = path.replace(
-                "{event_group_alias}", serialize_path("event_group_alias", event_group_alias)
-            )
-
-            params = IcsGetEventGroupIcsByAliasParams(
-                user_id=user_id,
-                export_type=export_type,
-            )
-            query: list[tuple[str, str]] = []
-            query.extend(serialize_query("user_id", params.user_id))
-            query.extend(serialize_query("export_type", params.export_type))
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "text/calendar, application/json", default=True)
-            if user_agent is not None:
-                set_header(headers, "user-agent", serialize_simple(user_agent))
-            if x__innohassle__user__id is not None:
-                set_header(
-                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
-                )
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.GET,
-                url=f"{self._base_url}{path}",
-                params=tuple(query),
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return response.text
-            if response.status_code == 400:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 404:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 501:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 503:

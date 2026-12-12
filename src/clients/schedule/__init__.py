@@ -8,11 +8,9 @@ from .exceptions import (ApiError, ClientError, RequestValidationError, Response
 from .http_methods import HttpMethods
 from .transport import (AsyncHttpClient, BinaryContent, BinaryStream, HttpResponse, UploadFile)
 from .models import (
-    HTTPValidationError,
     LinkedCalendarView,
     ListEventGroupsResponse,
     UserPredefinedGroupsResponse,
-    ValidationError,
     ViewEventGroup,
     ViewTag,
     ViewUser,
@@ -24,7 +22,6 @@ __all__ = [
     "BinaryContent",
     "BinaryStream",
     "ClientError",
-    "HTTPValidationError",
     "HttpMethods",
     "HttpResponse",
     "LinkedCalendarView",
@@ -35,7 +32,6 @@ __all__ = [
     "TransportError",
     "UploadFile",
     "UserPredefinedGroupsResponse",
-    "ValidationError",
     "ViewEventGroup",
     "ViewTag",
     "ViewUser",

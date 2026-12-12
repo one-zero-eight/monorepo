@@ -12,13 +12,6 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
-class BusyBooking(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    time_start: datetime
-    time_end: datetime
-
-
 CalendarDate = date
 
 

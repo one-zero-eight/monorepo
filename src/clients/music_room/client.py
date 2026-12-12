@@ -21,7 +21,6 @@ from src.clients.music_room.models import (
     AuthIsUserExistsParams,
     BookingsDailyBookingsParams,
     BookingsFormScheduleParams,
-    BusyBooking,
     CalendarDate,
     CreateBooking,
     FillUserProfile,
@@ -302,7 +301,7 @@ class MusicRoomClient:
         x__telegram__user__id: int | None = None,
         *,
         timeout: float | None = None,
-    ) -> list[ViewBooking | BusyBooking]:
+    ) -> list[ViewBooking]:
         try:
             path = "/bookings/daily_bookings"
 
@@ -343,7 +342,7 @@ class MusicRoomClient:
 
         try:
             if response.status_code == 200:
-                return TypeAdapter(list[ViewBooking | BusyBooking]).validate_python(response.json())
+                return TypeAdapter(list[ViewBooking]).validate_python(response.json())
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)

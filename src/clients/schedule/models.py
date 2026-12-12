@@ -8,23 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, ValidationError
-
-
-class ValidationError(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    loc: list[str | int]
-    msg: str
-    type: str
-    input: Any = None
-    ctx: dict[str, Any] = None
-
-
-class HTTPValidationError(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    detail: list[ValidationError] = None
+from pydantic import BaseModel, ConfigDict
 
 
 class LinkedCalendarView(BaseModel):
@@ -94,8 +78,3 @@ class ViewUser(BaseModel):
     ai_calendar_hidden: bool
     moodle_userid: int | None = None
     moodle_calendar_authtoken: str | None = None
-
-
-class IcsGetEventGroupIcsByAliasParams(BaseModel):
-    user_id: int
-    export_type: str
