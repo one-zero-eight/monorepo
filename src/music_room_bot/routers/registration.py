@@ -9,7 +9,7 @@ from aiogram.utils.i18n import gettext as _
 from src.music_room_bot.api_client import MusicRoomUserApi
 from src.music_room_bot.config import settings
 from src.music_room_bot.constants import rules_confirmation_message
-from src.music_room_bot.filters import EmptyUsernameFilter, RegisteredUserFilter
+from src.music_room_bot.filters import RegisteredUserFilter
 from src.music_room_bot.menu import get_help_kb, get_menu_kb
 from src.music_room_bot.validators import is_russian_name
 
@@ -19,15 +19,6 @@ router = Router(name="registration")
 class RegistrationStates(StatesGroup):
     rules_confirmation_requested = State()
     russian_name_requested = State()
-
-
-@router.message(any_state, ~EmptyUsernameFilter())
-@router.callback_query(any_state, ~EmptyUsernameFilter())
-async def empty_username(__, bot: Bot, state: FSMContext, event_from_user: types.User):
-    await bot.send_message(
-        event_from_user.id,
-        _("To continue, you need to fill in your telegram username"),
-    )
 
 
 @router.message(any_state, ~RegisteredUserFilter())

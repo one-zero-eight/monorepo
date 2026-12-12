@@ -39,6 +39,7 @@ async def resolve_actor(auth: Auth, users: SqlUserRepository) -> MusicUser:
     actor = await users.find_by_email(user.email)
     if actor is None:
         raise HTTPException(403, "Not enough permissions")
+    # Refresh the contact even on reads: reminders must follow the signed Telegram link, not the registration snapshot.
     if actor.telegram_id != user.telegram_id and user.telegram_id is not None:
         await users.detach_telegram(user.telegram_id, except_user_id=actor.id)
     actor.telegram_id = user.telegram_id

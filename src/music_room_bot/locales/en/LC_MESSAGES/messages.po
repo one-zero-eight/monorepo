@@ -101,9 +101,6 @@ msgstr "Here is the list of users."
 msgid "Failed to export users."
 msgstr "Failed to export users."
 
-#: src/bot/routers/registration.py:26
-msgid "To continue, you need to fill in your telegram username"
-msgstr "To continue, you need to fill in your telegram username"
 
 #: src/bot/routers/registration.py:43
 msgid "Connect"

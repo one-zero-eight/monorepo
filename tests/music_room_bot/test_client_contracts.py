@@ -44,7 +44,7 @@ async def test_filter_and_callback_use_the_same_sender():
             )
         return httpx.Response(200, json=[])
 
-    sender = User(id=1001, is_bot=False, first_name="Alice", username="alice")
+    sender = User(id=1001, is_bot=False, first_name="Alice")
     callback = CallbackQuery(id="1", from_user=sender, chat_instance="9999", data="bookings")
     async with Bot(MUSIC_ROOM_BOT_TOKEN) as bot, httpx.AsyncClient(transport=httpx.MockTransport(boundary)) as http:
         api_client = MusicRoomApi(http, "https://api.test")
