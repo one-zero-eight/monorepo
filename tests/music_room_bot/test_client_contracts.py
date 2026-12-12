@@ -7,6 +7,7 @@ import pytest
 from pydantic import SecretStr
 
 from src.auth.service_to_service import ServiceToServiceAuth
+from src.clients.music_room import ApiError
 from src.clients.music_room_bot import BookingInfo, MusicRoomBotClient
 from src.common_config import ServiceToServiceSettings
 from src.common_datetime import MOSCOW_TZ
@@ -158,3 +159,14 @@ async def test_registration_sends_identity_only_in_credentials(caller_accounts, 
         assert request.url.query == b"" and request.content == b""
         assert request.headers["X-Telegram-User-Id"] == "1001"
         assert request.headers["Authorization"] == "Bearer inh_svc_test-process-token"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 503])
+async def test_lookup_propagates_credential_and_upstream_errors(status):
+    transport = httpx.MockTransport(lambda request: httpx.Response(status, text="unavailable"))
+    async with httpx.AsyncClient(transport=transport) as http:
+        api = MusicRoomApi(http, "https://api.test")
+        with pytest.raises(ApiError) as error:
+            await api.get_me(1001)
+    assert error.value.status_code == status

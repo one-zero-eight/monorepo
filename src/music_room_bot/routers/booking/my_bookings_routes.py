@@ -18,8 +18,6 @@ from src.music_room_bot.routers.booking.callback_data import MyBookingsCallbackD
 @router.message(any_state, (F.text == constants.my_bookings_message) | (F.text == constants.my_bookings_message_en))
 async def show_my_bookings(message: Message, api_client: MusicRoomApi):
     bookings = await api_client.get_user_bookings(event_user(message).id)
-    if bookings is None:
-        raise ValueError("Bookings are not available")
     # only future bookings
     bookings = [
         entry

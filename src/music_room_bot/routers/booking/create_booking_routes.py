@@ -130,8 +130,6 @@ async def getter_for_time_selection(dialog_manager: DialogManager, event_from_us
     data: dict[str, Any] = {"selected_date": date}
     daily_hours = await api_client.get_remaining_daily_hours(event_from_user.id, date)
     weekly_hours = await api_client.get_remaining_weekly_hours(event_from_user.id, date)
-    if daily_hours is None or weekly_hours is None:
-        raise ValueError("Remaining hours are not available")
     hours = min(daily_hours, weekly_hours)
     data["remaining_daily_hours"] = hours
     data["remaining_daily_hours_hours"] = int(hours)
@@ -154,7 +152,7 @@ async def getter_for_time_selection(dialog_manager: DialogManager, event_from_us
     data["hours_per_day"] = hours_per_day
     data["hours_per_week"] = hours_per_week
     data["selected_date"] = dialog_data["selected_date"]
-    _, data["daily_bookings"] = await api_client.get_daily_bookings(event_from_user.id, date)
+    data["daily_bookings"] = await api_client.get_daily_bookings(event_from_user.id, date)
     return data
 
 

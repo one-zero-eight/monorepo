@@ -43,8 +43,6 @@ def get_image_schedule_kb() -> types.InlineKeyboardMarkup:
 async def get_image_schedule(message: types.Message, api_client: MusicRoomApi):
     start_of_week = get_start_of_week()
     image_bytes = await api_client.get_image_schedule(start_of_week, event_user(message).id)
-    if image_bytes is None:
-        raise ValueError("Schedule image is not available")
     photo = BufferedInputFile(image_bytes, "schedule.png")
     await message.answer(_("Sending image for the current week..."))
     await message.answer_photo(photo=photo)
@@ -75,8 +73,6 @@ async def get_image_schedule_for_current_week(callback: types.CallbackQuery, bot
     chat_id = callback.from_user.id
     start_of_week = get_start_of_week(choice == "schedule:current_week")
     image_bytes = await api_client.get_image_schedule(start_of_week, callback.from_user.id)
-    if image_bytes is None:
-        raise ValueError("Schedule image is not available")
     photo = BufferedInputFile(image_bytes, "schedule.png")
     if choice == "schedule:current_week":
         await callback_message(callback).answer(_("Sending image for the current week..."))

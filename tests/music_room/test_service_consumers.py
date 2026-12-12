@@ -10,7 +10,7 @@ from PIL import Image
 from pydantic import SecretStr
 
 from src.auth.service_to_service import ServiceToServiceAuth, service_client
-from src.clients.music_room import TransportError, UserStatus
+from src.clients.music_room import ApiError, TransportError, UserStatus
 from src.common_config import ServiceToServiceSettings
 from src.music_room_bot.api_client import MusicRoomApi
 from tests.gateway_boundary import gateway_transport
@@ -54,7 +54,8 @@ def test_actual_bot_adapter_registration_self_booking_png_usage_alias_and_backgr
             assert await api.get_remaining_weekly_hours(
                 REGISTERED_TELEGRAM_ID, start.date().isoformat()
             ) == pytest.approx(3)
-            assert (await api.get_daily_bookings(REGISTERED_TELEGRAM_ID, start.date().isoformat()))[0] is True
+            daily = await api.get_daily_bookings(REGISTERED_TELEGRAM_ID, start.date().isoformat())
+            assert daily[0]["id"] == booking.id
             week_start = start.date() - dtm.timedelta(days=start.weekday())
             png = await api.get_image_schedule(week_start, REGISTERED_TELEGRAM_ID)
             assert png is not None and png.startswith(bytes.fromhex("89504e470d0a1a0a"))
@@ -100,9 +101,14 @@ def test_actual_admin_adapter_checks_requester_role_not_target_or_accounts_privi
             target = await api.get_me(2002)
             assert target is not None and target.status == UserStatus.SENIOR
             assert not await api.set_user_status(2002, REGISTERED_TELEGRAM_ID, UserStatus.BANNED)
-            assert await api.get_all_users(2002) == []
+            with pytest.raises(ApiError) as denied:
+                await api.get_all_users(2002)
+            assert denied.value.status_code == 403
             assert len(await api.get_all_users(REGISTERED_TELEGRAM_ID)) == 2
-            assert await api.get_user(2002, telegram_id=REGISTERED_TELEGRAM_ID) is None
+            with pytest.raises(ApiError) as denied:
+                await api.get_user(2002, telegram_id=REGISTERED_TELEGRAM_ID)
+            assert denied.value.status_code == 403
+            assert await api.get_user(REGISTERED_TELEGRAM_ID, telegram_id=9999) is None
             assert await api.get_user(REGISTERED_TELEGRAM_ID, telegram_id=2002) is not None
             assert await api.export_users(REGISTERED_TELEGRAM_ID) is not None
 

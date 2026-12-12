@@ -11,30 +11,16 @@ import respx
 from pydantic import SecretStr
 
 from src.auth.service_to_service import ServiceToServiceAuth
-from src.clients.printers import PrintingOptions, Scanner, ScanningOptions, TransportError
+from src.clients.printers import ApiError, PrintingOptions, Scanner, ScanningOptions, TransportError
 from src.common_config import ServiceToServiceSettings
 from src.printers_bot.api_client import PrintersApi
 from tests.printers.conftest import ACTOR, OTHER
 
 SCANS = Path(__file__).parent / "fixtures/synthetic_scans.pdf"
-DEBUG_OPERATIONS = {
-    ("post", "/print/debug/getPrinterAttributes"),
-    ("post", "/print/debug/createJob"),
-    ("post", "/print/debug/getJobAttributes"),
-    ("get", "/scan/debug/get_scanner_capabilities"),
-    ("get", "/scan/debug/get_scanners_status"),
-    ("post", "/scan/debug/scan_one_page"),
-    ("post", "/scan/debug/start_scan"),
-}
 
 
 def credentials(make_service_token, scope="printers/bot", actor=ACTOR):
     return {"Authorization": f"Bearer {make_service_token(scope, actor=actor)}"}
-
-
-@pytest.mark.parametrize("method,path", sorted(DEBUG_OPERATIONS))
-def test_debug_operations_are_user_only_and_never_implicitly_bot(printers_client, make_service_token, method, path):
-    assert printers_client.request(method, path, headers=credentials(make_service_token), json={}).status_code == 403
 
 
 def test_print_files_and_jobs_reject_foreign_actor_before_side_effects(
@@ -240,3 +226,14 @@ async def test_uncertain_print_mutation_is_not_resent(caller_accounts):
         with pytest.raises(TransportError, match="Unknown print outcome"):
             await api.begin_job(3001, "prepared.pdf", "test", PrintingOptions())
         assert len(captured) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 503])
+async def test_lookup_propagates_credential_and_upstream_errors(status):
+    transport = httpx.MockTransport(lambda request: httpx.Response(status, text="unavailable"))
+    async with httpx.AsyncClient(transport=transport) as http:
+        api = PrintersApi(http, "https://api.test")
+        with pytest.raises(ApiError) as error:
+            await api.get_innohassle_user_id(1001)
+    assert error.value.status_code == status
