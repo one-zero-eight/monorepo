@@ -34,6 +34,8 @@ class ServiceToServiceAuth(httpx.Auth):
             token = local.get_secret_value() if local else await self.accounts.dev_internal_token(self.audience)
             uid = request.headers.pop(ACCOUNTS_ID_HEADER, None)
             telegram = request.headers.pop(TELEGRAM_ID_HEADER, None)
+            if uid is not None and telegram is not None:
+                raise ValueError("Provide at most one actor header")
             if uid is not None or telegram is not None:
                 # Direct calls bypass the gateway. Never silently substitute the local key owner.
                 claims = await self.accounts.verify(token, audience=self.audience)

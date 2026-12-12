@@ -11,7 +11,6 @@ from src.room_booking.modules.rooms.repository import room_repository
 User = UserJWT()
 AiTools = ServiceJWT("room-booking/ai-tools", act_sub="uid")
 S2S = ServiceJWT("room-booking/s2s", act_sub="all")
-
 BookForUser = ServiceJWT("room-booking/book-for-user", act_sub="uid")
 
 UserOrAiDep = Annotated[Auth, Depends(Accept(User, AiTools))]

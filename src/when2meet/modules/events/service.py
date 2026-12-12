@@ -521,13 +521,12 @@ async def book_room_for_meeting(
             detail="Room is already booked for this meeting",
         )
 
-    event = await _book_meeting_room(
+    return await _book_meeting_room(
         event,
         request_body.room_id,
         request_body.title,
         rooms_api=rooms_api,
     )
-    return event
 
 
 async def change_room_for_meeting(
@@ -549,13 +548,12 @@ async def change_room_for_meeting(
             )
         return event
 
-    event = await _change_meeting_room(
+    return await _change_meeting_room(
         event,
         request_body.room_id,
         request_body.title,
         rooms_api=rooms_api,
     )
-    return event
 
 
 async def cancel_room_for_meeting(meeting_ref: str, uid: str, rooms_api: RoomBookings) -> Event:

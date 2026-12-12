@@ -169,9 +169,9 @@ async def test_service_to_service_auth_uses_api_key_for_gateway_and_explicit_tok
     )
     accounts.api_key = "inh_svc_dev_example"
     for url, expected in [
-        ("https://api.innohassle.ru/clubs/v0", "inh_svc_dev_example"),
-        ("https://p.inh.tatar/clubs/v0", "inh_svc_dev_example"),
-        ("http://gateway:8080/clubs/v0", "inh_svc_dev_example"),
+        ("https://api.innohassle.ru/printers/v0", "inh_svc_dev_example"),
+        ("https://p.inh.tatar/printers/v0", "inh_svc_dev_example"),
+        ("http://gateway:8080/printers/v0", "inh_svc_dev_example"),
         ("http://127.0.0.1:8014", local),
     ]:
         auth = ServiceToServiceAuth(

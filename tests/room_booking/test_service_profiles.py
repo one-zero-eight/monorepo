@@ -422,7 +422,36 @@ def test_when2meet_uses_gateway_actor_for_booking_changes(
     assert len(ews.writes) == 2
 
 
-def test_s2s_audit_logs_caller_and_operation_without_credentials(receiver, make_service_token, caplog):
+def test_local_meeting_booking_requires_the_signed_owner(
+    receiver, ews, make_internal_token, caller_accounts, internal_signing_key
+):
+    from fastapi import HTTPException
+    from pydantic import SecretStr
+
+    from src.auth.service_to_service import service_client
+    from src.clients.room_booking import CreateBookingRequest, RoomBookingClient
+    from src.when2meet.room_booking import RoomBookings
+
+    caller_accounts.key_set = {"keys": [internal_signing_key.as_dict(private=False)]}
+    token = make_internal_token("room-booking", uid=ACTOR, email=EMAIL, roles=["student"])
+    target = ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token))
+
+    async def roundtrip():
+        async with service_client(
+            caller_accounts, target, "room-booking", RoomBookingClient, transport=httpx.ASGITransport(app=receiver.app)
+        ) as client:
+            request = CreateBookingRequest.model_validate(create_body())
+            with pytest.raises(HTTPException) as error:
+                await RoomBookings(client, OTHER).create(request)
+            assert error.value.status_code == 502
+            assert not ews.writes
+            await RoomBookings(client, ACTOR).create(request)
+
+    receiver.portal.call(roundtrip)
+    assert len(ews.writes) == 1
+
+
+def test_booking_audit_logs_caller_and_operation_without_credentials(receiver, make_service_token, caplog):
     body = create_body()
     token = make_service_token(BOOK_FOR_USER, actor=ACTOR, sub="arbitrary-display-client")
     response = receiver.get(
