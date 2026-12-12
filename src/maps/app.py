@@ -1,9 +1,12 @@
 __all__ = ["app"]
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
@@ -14,6 +17,13 @@ from src.common_fastapi import (
 from src.logging_ import logger
 
 from .config import settings
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    async with accounts_lifespan(app, "maps", settings):
+        yield
+
 
 app = FastAPI(
     title="InNoHassle Maps API",
@@ -51,7 +61,7 @@ Useful links:
     root_path=settings.app_root_path,
     root_path_in_servers=False,
     generate_unique_id_function=generate_unique_operation_id,
-    lifespan=None,
+    lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,

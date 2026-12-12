@@ -1,6 +1,4 @@
-"""
-Lists of scenes for maps.
-"""
+"""Public map scenes and area search."""
 
 __all__ = ["router"]
 
@@ -11,6 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
 from src.logging_ import logger
+from src.maps.dependencies import PublicAuthDep, PublicOrAiDep
 
 from . import maps_repo
 from .config import settings
@@ -21,18 +20,18 @@ router = APIRouter(tags=["Scenes"], route_class=AutoDeriveResponsesAPIRoute)
 
 
 @router.get("/scenes/")
-def scenes() -> list[Scene]:
+def scenes(_: PublicOrAiDep) -> list[Scene]:
     return maps_repo.get_all_scenes()
 
 
 @router.get("/scenes/areas/search")
-def search_areas(query: Annotated[str, Query(min_length=1)]) -> list[SearchResult]:
+def search_areas(query: Annotated[str, Query(min_length=1)], _: PublicOrAiDep) -> list[SearchResult]:
     result = maps_repo.search_areas(query=query)
     logger.info(f"Searching areas for `{query}`, Results: {result}")
     return result
 
 
 @router.get("/pdf")
-def export_pdf() -> FileResponse:
+def export_pdf(_: PublicAuthDep) -> FileResponse:
     pdf_path = generate_all_maps_pdf(settings.static_directory, maps_repo.get_all_scenes())
     return FileResponse(pdf_path, filename="maps.pdf", media_type="application/pdf")
