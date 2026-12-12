@@ -35,11 +35,12 @@ def test_unknown_telegram_actor_is_rejected(music_room_client, bot_user_headers)
     assert music_room_client.get("/users/me", headers=bot_user_headers(4242)).status_code == 403
 
 
-def test_current_user_token_still_resolves_local_user(music_room_client, registered_user, make_user_token):
+def test_same_telegram_with_different_email_cannot_resolve_local_user(
+    music_room_client, registered_user, make_user_token
+):
     token = make_user_token(ACTOR, "old-email@innopolis.university")
     response = music_room_client.get("/users/me", headers={"Authorization": f"Bearer {token}"})
-    assert response.status_code == 200
-    assert response.json()["email"] == "guard-author@innopolis.university"
+    assert response.status_code == 403
 
 
 def test_regular_user_cannot_access_admin_endpoints(music_room_client, registered_user, make_user_token):
@@ -81,25 +82,13 @@ def test_user_registration_takes_profile_only_from_signed_actor(music_room_clien
     assert profile["name"] == "Signed Actor" and profile["alias"] == "signed_alias"
 
 
-def test_alias_sync_requires_the_real_requester_and_only_their_telegram_id(
-    music_room_client, registered_user, bot_headers, bot_user_headers
-):
-    body = {"username": "new_alias"}
-    assert music_room_client.post("/users/sync_telegram_alias", json=body, headers=bot_headers).status_code == 403
-    assert (
-        music_room_client.post(
-            "/users/sync_telegram_alias",
-            json={**body, "telegram_id": REGISTERED_TELEGRAM_ID},
-            headers=bot_user_headers(2002),
-        ).status_code
-        == 422
-    )
-    response = music_room_client.post(
-        "/users/sync_telegram_alias", json=body, headers=bot_user_headers(REGISTERED_TELEGRAM_ID)
-    )
-    assert response.status_code == 200
-    assert response.json() == registered_user["id"]
-    assert (
-        music_room_client.get("/users/me", headers=bot_user_headers(REGISTERED_TELEGRAM_ID)).json()["alias"]
-        == "new_alias"
-    )
+def test_profile_uses_signed_telegram_link(music_room_client, registered_user, make_internal_token):
+    for telegram_id, username in [(8888, "changed"), (8888, "renamed"), (None, None)]:
+        token = make_internal_token(
+            "music-room", uid=ACTOR, email=registered_user["email"], telegram_id=telegram_id, telegram_username=username
+        )
+        response = music_room_client.get("/users/me", headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 200
+        profile = response.json()
+        assert profile["id"] == registered_user["id"]
+        assert (profile["telegram_id"], profile["alias"]) == (telegram_id, username)

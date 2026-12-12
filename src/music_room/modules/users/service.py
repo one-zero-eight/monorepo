@@ -38,7 +38,7 @@ async def export_users(user_repo: SqlUserRepository) -> Response:
         row_cells = table.add_row().cells
         row_cells[0].text = str(i)
         row_cells[1].text = user.name or "неизвестно"
-        row_cells[2].text = f"@{user.alias}"
+        row_cells[2].text = f"@{user.alias}" if user.alias else ""
 
     # set width for columns
     for cell in table.columns[0].cells:

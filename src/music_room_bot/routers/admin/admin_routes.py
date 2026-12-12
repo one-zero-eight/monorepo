@@ -74,7 +74,7 @@ async def on_username_input(
 ):
     username = username.lstrip("@")
     user = await dialog_api(dialog_manager).get_user(alias=username)
-    if not user:
+    if user is None or user.telegram_id is None:
         await message.answer(_("User not found. Please try again"))
         return
 

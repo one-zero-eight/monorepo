@@ -12,7 +12,6 @@ from src.clients.music_room import (
     CreateBooking,
     FillUserProfile,
     MusicRoomClient,
-    SyncTelegramAliasRequest,
     UserStatus,
     ViewUser,
 )
@@ -71,10 +70,6 @@ class MusicRoomUserApi:
             raise
         return True, "A user has been successfully registered."
 
-    async def sync_telegram_alias(self, username: str) -> int | None:
-        body = SyncTelegramAliasRequest(username=username)
-        return await self.client.users_sync_telegram_alias(body)
-
     async def get_me(self) -> ViewUser | None:
         try:
             return await self.client.users_get_me()
@@ -96,9 +91,9 @@ class MusicRoomUserApi:
                 return None
             raise
 
-    async def fill_profile(self, name: str, alias: str) -> tuple[bool, str | None]:
+    async def fill_profile(self, name: str) -> tuple[bool, str | None]:
         try:
-            await self.client.users_fill_profile(FillUserProfile(name=name, alias=alias))
+            await self.client.users_fill_profile(FillUserProfile(name=name))
         except ApiError as error:
             if error.status_code not in (400, 403, 422):
                 raise

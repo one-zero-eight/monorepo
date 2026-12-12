@@ -2,7 +2,7 @@ __all__ = ["SqlUserRepository"]
 
 import datetime as dtm
 
-from sqlalchemy import and_, extract, or_, select, update
+from sqlalchemy import and_, extract, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +25,7 @@ class SqlUserRepository:
         obj = await session.scalar(query)
         if obj is None:
             raise UserExists()
-        await session.flush()
+        await self.detach_telegram(user.telegram_id, except_user_id=obj.id)
         return ViewUser.model_validate(obj)
 
     async def get_user(self, user_id: int | None) -> ViewUser | None:
@@ -50,16 +50,21 @@ class SqlUserRepository:
 
     async def fill_profile(self, user_id: int, data: FillUserProfile) -> ViewUser:
         session = self.session
-        query = update(User).where(User.id == user_id).values(name=data.name, alias=data.alias).returning(User)
+        query = update(User).where(User.id == user_id).values(name=data.name).returning(User)
         obj = await session.scalar(query)
         await session.flush()
         return ViewUser.model_validate(obj)
 
-    async def find_by_identity(self, email: str, telegram_id: int | None) -> User | None:
-        match = User.email == email
-        if telegram_id is not None:
-            match = or_(match, User.telegram_id == telegram_id)
-        return (await self.session.scalars(select(User).where(match))).one_or_none()
+    async def find_by_email(self, email: str) -> User | None:
+        return await self.session.scalar(select(User).where(User.email == email))
+
+    async def detach_telegram(self, telegram_id: int, *, except_user_id: int) -> None:
+        # A Telegram account can move to another Accounts user. Never transfer their bookings or roles.
+        await self.session.execute(
+            update(User)
+            .where(User.telegram_id == telegram_id, User.id != except_user_id)
+            .values(telegram_id=None, alias=None)
+        )
 
     async def set_status(self, user_id: int | None, status: UserStatus) -> None:
         session = self.session
@@ -125,5 +130,5 @@ class SqlUserRepository:
             clauses.append(User.telegram_id == telegram_id)
         if alias is not None:
             clauses.append(User.alias == alias)
-        query = select(User.id).where(or_(*clauses))
+        query = select(User.id).where(*clauses)
         return await session.scalar(query)

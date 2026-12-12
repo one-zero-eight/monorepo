@@ -19,7 +19,6 @@ def test_music_room_openapi_keeps_public_paths(music_room_client: TestClient):
     paths = music_room_client.get("/openapi.json").json()["paths"]
     assert set(paths) == {
         "/auth/registration",
-        "/auth/is_user_exists",
         "/music-room.ics",
         "/users/{user_id}/bookings.ics",
         "/bookings/",
@@ -34,7 +33,6 @@ def test_music_room_openapi_keeps_public_paths(music_room_client: TestClient):
         "/users/me/remaining_weekly_hours",
         "/users/me/remaining_daily_hours",
         "/users/user_id",
-        "/users/sync_telegram_alias",
         "/users/get_user",
         "/users/set_status",
         "/users/is_using_music_room",

@@ -31,7 +31,18 @@ async def test_filter_and_callback_use_the_same_sender():
 
     def boundary(request):
         assert request.headers["X-Telegram-User-Id"] == "1001"
-        return httpx.Response(200, json=42 if request.url.path == "/users/sync_telegram_alias" else [])
+        if request.url.path == "/users/me":
+            return httpx.Response(
+                200,
+                json={
+                    "id": 42,
+                    "email": "alice@innopolis.university",
+                    "telegram_id": 1001,
+                    "status": "free",
+                    "is_using_music_room": True,
+                },
+            )
+        return httpx.Response(200, json=[])
 
     sender = User(id=1001, is_bot=False, first_name="Alice", username="alice")
     callback = CallbackQuery(id="1", from_user=sender, chat_instance="9999", data="bookings")

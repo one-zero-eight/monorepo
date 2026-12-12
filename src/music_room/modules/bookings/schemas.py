@@ -19,7 +19,7 @@ class CreateBooking(BaseModel):
 class ViewBooking(BaseModel):
     id: int
     user_id: int
-    user_alias: str
+    user_alias: str | None
     time_start: dtm.datetime
     time_end: dtm.datetime
 

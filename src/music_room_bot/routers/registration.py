@@ -136,11 +136,7 @@ async def set_russian_name(
         )
         return
 
-    me = await api.get_me()
-    alias = me.alias if me and me.alias else event_from_user.username
-    if alias is None:
-        raise ValueError("Registered user has no Telegram username")
-    ok, _detail = await api.fill_profile(name=name, alias=alias)
+    ok, _detail = await api.fill_profile(name=name)
     if not ok:
         await bot.send_message(
             event_from_user.id,

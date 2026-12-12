@@ -38,7 +38,7 @@ async def get_music_room_ics(booking_repo: BookingRepoDep, _: PublicOrS2SDep) ->
 async def get_user_ics(
     booking_repo: BookingRepoDep, user_id: int, auth: UserOrS2SDep, user_repo: UserRepoDep
 ) -> Response:
-    if not S2S.matches(auth.claims):
+    if auth.matched != S2S:
         actor = await resolve_actor(auth, user_repo)
         if user_id != actor.id:
             raise HTTPException(403, "Not enough permissions")

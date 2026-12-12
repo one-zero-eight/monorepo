@@ -142,45 +142,6 @@ def test_registration_rejects_existing_email_without_modifying_profile(
     assert music_room_client.portal.call(read_existing_user) == [before]
 
 
-@pytest.mark.parametrize("other_registered", [False, True])
-@pytest.mark.parametrize(
-    "query",
-    [{}, {"telegram_id": 1002}, {"email": "music-room-other@innopolis.university"}, {"telegram_id": 4242}],
-)
-def test_user_cannot_enumerate_registration_state(
-    music_room_client: TestClient,
-    user_headers: dict,
-    other_accounts_user: dict,
-    other_registered: bool,
-    query: dict,
-    bot_user_headers,
-):
-    if other_registered:
-        response = music_room_client.post("/auth/registration", headers=bot_user_headers(1002))
-        assert response.status_code == 200, response.text
-    response = music_room_client.get("/auth/is_user_exists", headers=user_headers, params=query)
-    assert response.status_code == 403
-    assert response.json() == {"detail": "Not enough permissions"}
-
-
-def test_trusted_registration_lookups_remain_available(
-    music_room_client: TestClient, registered_user: dict, bot_user_headers
-):
-    response = music_room_client.get(
-        "/auth/is_user_exists",
-        headers=bot_user_headers(REGISTERED_TELEGRAM_ID),
-        params={"telegram_id": REGISTERED_TELEGRAM_ID},
-    )
-    assert response.status_code == 200
-    assert response.json() is True
-    assert (
-        music_room_client.get(
-            "/auth/is_user_exists", headers=bot_user_headers(REGISTERED_TELEGRAM_ID), params={"telegram_id": 1002}
-        ).status_code
-        == 403
-    )
-
-
 def test_concurrent_registrations_return_one_user_and_conflicts(
     music_room_client: TestClient, profiles, bot_user_headers
 ):

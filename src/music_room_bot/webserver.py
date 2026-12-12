@@ -12,6 +12,7 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import BaseModel
 
 from src.accounts_runtime import accounts_lifespan
+from src.auth.service_to_service import service_client
 from src.common_datetime import MOSCOW_TZ, moscow_now
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
@@ -54,7 +55,6 @@ async def notify_user_about_booking(booking: BookingInfo, _: S2SDep, request: Re
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.auth.service_to_service import service_client
     from src.music_room_bot.api_client import MusicRoomApi
 
     async with (

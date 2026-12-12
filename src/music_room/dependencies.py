@@ -1,7 +1,6 @@
 from typing import Annotated
 
 from fastapi import Depends, HTTPException
-from sqlalchemy.exc import MultipleResultsFound
 
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserJWT
 from src.common_sqlalchemy import AsyncSessionDep
@@ -35,18 +34,15 @@ PublicOrS2SDep = Annotated[Auth | None, Depends(Accept(User, S2S, NoToken()))]
 UserOrBotOrS2SDep = Annotated[Auth, Depends(Accept(User, Bot, S2S))]
 
 
-async def find_actor(auth: Auth, users: SqlUserRepository) -> MusicUser | None:
-    user = auth.user
-    try:
-        return await users.find_by_identity(user.email, user.telegram_id)
-    except MultipleResultsFound as error:
-        raise HTTPException(403, "Conflicting Music Room identities") from error
-
-
 async def resolve_actor(auth: Auth, users: SqlUserRepository) -> MusicUser:
-    actor = await find_actor(auth, users)
+    user = auth.user
+    actor = await users.find_by_email(user.email)
     if actor is None:
         raise HTTPException(403, "Not enough permissions")
+    if actor.telegram_id != user.telegram_id and user.telegram_id is not None:
+        await users.detach_telegram(user.telegram_id, except_user_id=actor.id)
+    actor.telegram_id = user.telegram_id
+    actor.alias = user.telegram_username
     return actor
 
 

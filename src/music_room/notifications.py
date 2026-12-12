@@ -53,8 +53,9 @@ async def notify_users_about_upcoming_bookings(
     user_id_to_telegram_id = {user.id: user.telegram_id for user in users}
     for booking in daily_bookings:
         notification_time = booking.time_start.replace(tzinfo=MOSCOW_TZ) - dtm.timedelta(hours=1)
-        if dtm.timedelta(seconds=0) <= notification_time - now < CHECK_INTERVAL:
-            await notify_user_about_booking(client, user_id_to_telegram_id[booking.user_id], booking)
+        telegram_id = user_id_to_telegram_id.get(booking.user_id)
+        if telegram_id is not None and dtm.timedelta(seconds=0) <= notification_time - now < CHECK_INTERVAL:
+            await notify_user_about_booking(client, telegram_id, booking)
 
 
 async def check_bookings(client: MusicRoomBotClient, storage: SQLAlchemyStorage) -> None:

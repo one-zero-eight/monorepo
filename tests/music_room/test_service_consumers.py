@@ -43,8 +43,7 @@ def test_actual_bot_adapter_registration_self_booking_png_usage_alias_and_backgr
             me = await api.get_me()
             assert me is not None
 
-            assert await api.sync_telegram_alias("new_own_alias") == me.id
-            assert (await api.fill_profile("Test Musician", "new_own_alias"))[0] is True
+            assert (await api.fill_profile("Test Musician"))[0] is True
             body = booking_body()
             start = dtm.datetime.fromisoformat(body["time_start"])
             end = dtm.datetime.fromisoformat(body["time_end"])

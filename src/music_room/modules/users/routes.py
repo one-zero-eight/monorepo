@@ -17,11 +17,10 @@ from src.music_room.dependencies import (
     UserOrBotOrS2SDep,
     UserRepoDep,
     actor_status,
-    find_actor,
     require_role,
     resolve_actor,
 )
-from src.music_room.modules.users.schemas import FillUserProfile, SyncTelegramAliasRequest, UserStatus, ViewUser
+from src.music_room.modules.users.schemas import FillUserProfile, UserStatus, ViewUser
 from src.music_room.modules.users.service import DOCX_MEDIA_TYPE, export_users
 
 router = APIRouter(tags=["Users"], route_class=AutoDeriveResponsesAPIRoute)
@@ -34,7 +33,7 @@ ADMIN_ROLES = frozenset({UserStatus.LORD, UserStatus.ADMIN})
     response_class=Response,
 )
 async def get_list_of_all_users(user_repo: UserRepoDep, auth: UserOrBotOrS2SDep) -> Response:
-    if not S2S.matches(auth.claims):
+    if auth.matched != S2S:
         await require_role(auth, user_repo, ADMIN_ROLES)
     return await export_users(user_repo)
 
@@ -88,24 +87,12 @@ async def get_user_id(
     email: EmailStr | None = None,
     alias: str | None = None,
 ) -> int | None:
-    if S2S.matches(auth.claims):
+    if auth.matched == S2S:
         if email is None or telegram_id is not None or alias is not None:
             raise HTTPException(422, "Service lookups require an email only")
     else:
         await require_role(auth, user_repo, ADMIN_ROLES)
     return await user_repo.get_user_id(telegram_id=telegram_id, email=email, alias=alias)
-
-
-@router.post("/users/sync_telegram_alias")
-async def sync_telegram_alias(user_repo: UserRepoDep, data: SyncTelegramAliasRequest, auth: UserOrBotDep) -> int | None:
-    telegram_id = auth.user.telegram_id
-    if telegram_id is None:
-        raise HTTPException(403, "Not enough permissions")
-    actor = await find_actor(auth, user_repo)
-    if actor is None or actor.telegram_id != telegram_id:
-        return None
-    actor.alias = data.username
-    return actor.id
 
 
 @router.get("/users/get_user")

@@ -33,8 +33,9 @@ def _booking_to_vevent(booking: ViewBooking, is_personal: bool = False) -> icale
     vevent.add("dtstart", icalendar.vDatetime(booking.time_start))
     vevent.add("dtend", icalendar.vDatetime(booking.time_end))
     vevent.add("location", "Music room 020")
-    vevent.add("description", f"Booked by https://t.me/{booking.user_alias}")
-    if is_personal:
+    if booking.user_alias:
+        vevent.add("description", f"Booked by https://t.me/{booking.user_alias}")
+    if is_personal or not booking.user_alias:
         vevent.add("summary", "Music room")
     else:
         vevent.add("summary", f"Booking @{booking.user_alias}")
