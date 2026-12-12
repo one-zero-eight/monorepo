@@ -4,7 +4,6 @@ __all__ = [
     "configure_metrics",
     "generate_unique_operation_id",
     "popule_openapi_tags",
-    "register_client_errors",
     "require_integration",
     "tune_fastapi",
 ]
@@ -30,6 +29,19 @@ from pydantic import SecretStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.auth.openapi import configure_service_openapi
+from src.clients import (
+    clubs,
+    events,
+    maps,
+    music_room,
+    music_room_bot,
+    printers,
+    room_booking,
+    schedule,
+    schedule_assistant,
+    sport_v3,
+    when2meet,
+)
 from src.logging_ import logger
 
 if TYPE_CHECKING:
@@ -85,6 +97,22 @@ def tune_fastapi(
     if use_custom_exception_handlers:
         register_exception_handlers(app)
 
+    # httpxgen emits an independent ClientError hierarchy for each service.
+    for error_type, service in (
+        (clubs.ClientError, "Clubs"),
+        (events.ClientError, "Events"),
+        (maps.ClientError, "Maps"),
+        (music_room.ClientError, "Music Room"),
+        (music_room_bot.ClientError, "Music Room Bot"),
+        (printers.ClientError, "Printers"),
+        (room_booking.ClientError, "Room Booking"),
+        (schedule.ClientError, "Schedule"),
+        (schedule_assistant.ClientError, "Schedule Assistant"),
+        (sport_v3.ClientError, "Sport"),
+        (when2meet.ClientError, "When2Meet"),
+    ):
+        _register_client_errors(app, error_type, service)
+
     configure_service_openapi(app, production=root_settings.environment == "production")
     metrics_settings = root_settings.metrics
     if metrics_settings is None:
@@ -103,7 +131,7 @@ def require_integration[T](client: T | None, name: str) -> T:
     return client
 
 
-def register_client_errors(app: FastAPI, error_type: type[Exception], service: str) -> None:
+def _register_client_errors(app: FastAPI, error_type: type[Exception], service: str) -> None:
     """Map unhandled upstream failures to 502 without exposing response bodies."""
 
     @app.exception_handler(error_type)

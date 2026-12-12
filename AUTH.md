@@ -46,11 +46,12 @@ S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 ```
 
 - The first matching alternative in `Accept` wins. `auth.matched` determines the active permissions, not other scopes on the key.
-- Use `auth.user` for a user or signed actor. Pass only needed fields or permissions to business logic.
+- Read the current user’s name, email and Telegram details from `auth.user`. Use Accounts lookups only for other people.
+  Pass only needed fields or permissions to business logic.
 - On routes accepting `ai-tools`, the signed actor sees the same data as an ordinary user, including other
   participants' details and the actor's linked calendar settings. AI does not inherit elevated roles such as
   administrator or moderator. Resolve permissions in service dependencies, not response builders.
-- `auth.via_ai` and `auth.via_bot` check independent grants. Neither implies unrestricted service access.
+- `auth.via_ai` and `auth.via_bot` reflect the matched alternative. Neither implies unrestricted service access.
 - Share a route when callers need the same result: `Accept(User, Bot, S2S)`. The path is not a permission.
   Reserve `/s2s/` for distinct service behavior. `act_sub="all"` has no user. For owner-bound S2S, check
   `auth.require_owner(target_uid)` or filter results to the owner. Never authorize by the caller's `sub`.
@@ -80,6 +81,7 @@ events_service:
 In every environment, Accounts and internal integrations default to `https://api.innohassle.ru/<aud>/v0`.
 Each service sets its own `accounts.api_url` and `accounts.api_key`. Set `api_url` inside an integration to override its target.
 Sport uses `https://sport.innopolis.university/api/v3`.
+Enabled integrations require the caller’s API key at startup, unless a direct local target has a `local_token`.
 The example uses local URLs and disables optional integrations. Set `enabled: true` to use one.
 Omitting the block entirely leaves the integration enabled at its default URL.
 Events requires Clubs for permissions and host details. The Music Room and Printers bots require their own APIs.

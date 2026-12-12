@@ -18,6 +18,8 @@ class ServiceToServiceAuth(httpx.Auth):
         self.audience = audience
         self.api_url = target.api_url or f"{DEFAULT_GATEWAY}/{audience}/v0"
         self.origin = httpx.URL(self.api_url)
+        if not self.origin.host or self.origin.scheme not in ("http", "https"):
+            raise ValueError(f"{audience} integration requires an absolute HTTP(S) URL")
         self.uses_gateway = self.origin.host in OFFICIAL_ACCOUNTS_HOSTS
         if accounts.environment == "production" and not self.uses_gateway:
             raise ValueError("Service-to-service requests must use the gateway in production")
@@ -61,6 +63,9 @@ async def service_client[T](
 ) -> AsyncGenerator[T]:
     """Keep the HTTP connection pool open for the lifetime of the generated client."""
     auth = ServiceToServiceAuth(accounts, integration, audience=audience)
+    if not accounts.api_key_value() and (auth.uses_gateway or not integration.local_token):
+        required = "accounts.api_key" if auth.uses_gateway else "accounts.api_key or local_token"
+        raise ValueError(f"{audience} integration requires {required}")
     async with httpx.AsyncClient(auth=auth, transport=transport) as http:
         yield factory(http, auth.api_url)
 

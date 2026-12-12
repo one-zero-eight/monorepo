@@ -140,7 +140,10 @@ def test_separate_process_workflows_and_single_notification_owner(
                 "local_token": make_internal_token("music-room-bot", scope="music-room-bot/s2s", act_sub="all"),
             },
         },
-        "music_room_bot_service": {"accounts": accounts, "bot_token": MUSIC_ROOM_BOT_TOKEN},
+        "music_room_bot_service": {
+            "accounts": {**accounts, "api_key": "inh_svc_music-bot-test-only"},
+            "bot_token": MUSIC_ROOM_BOT_TOKEN,
+        },
         "printers_service": {
             "accounts": accounts,
             "mongo": {"uri": mongo_uri},

@@ -10,9 +10,9 @@ from starlette.middleware.cors import CORSMiddleware
 
 from src.accounts_runtime import accounts_lifespan
 from src.auth.service_to_service import optional_service_client
-from src.clients import events, music_room, room_booking, schedule_assistant, sport_v3
+from src.clients import events, music_room, room_booking, schedule_assistant
 from src.common_config import Environment
-from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, register_client_errors, tune_fastapi
+from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, tune_fastapi
 from src.logging_ import logger
 from src.schedule import docs
 from src.schedule.config import root_settings, settings
@@ -107,11 +107,6 @@ app = FastAPI(
     swagger_ui_oauth2_redirect_url=None,
 )
 tune_fastapi(app, root_settings, logger=logger, metrics_namespace="schedule")
-register_client_errors(app, schedule_assistant.ClientError, "Schedule Assistant")
-register_client_errors(app, events.ClientError, "Events")
-register_client_errors(app, music_room.ClientError, "Music Room")
-register_client_errors(app, room_booking.ClientError, "Room Booking")
-register_client_errors(app, sport_v3.ClientError, "Sport")
 
 app.add_middleware(
     CORSMiddleware,

@@ -7,14 +7,13 @@ from starlette.middleware.cors import CORSMiddleware
 
 from src.accounts_runtime import accounts_lifespan
 from src.auth.service_to_service import service_client
-from src.clients.clubs import ClientError, ClubsClient
+from src.clients.clubs import ClubsClient
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
     generate_unique_operation_id,
     popule_openapi_tags,
-    register_client_errors,
     tune_fastapi,
 )
 from src.logging_ import logger
@@ -70,7 +69,6 @@ publish them, and any authenticated user can view published events and enroll.
     swagger_ui_oauth2_redirect_url=None,
 )
 tune_fastapi(app, root_settings, logger=logger, metrics_namespace="events")
-register_client_errors(app, ClientError, "Clubs")
 
 # CORS settings
 app.add_middleware(

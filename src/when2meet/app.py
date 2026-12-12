@@ -7,14 +7,12 @@ from starlette.middleware.cors import CORSMiddleware
 
 from src.accounts_runtime import accounts_lifespan
 from src.auth.service_to_service import optional_service_client
-from src.clients.room_booking import ClientError
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
     generate_unique_operation_id,
     popule_openapi_tags,
-    register_client_errors,
     tune_fastapi,
 )
 from src.logging_ import logger
@@ -65,7 +63,6 @@ app = FastAPI(
     swagger_ui_parameters={"filter": True},
 )
 tune_fastapi(app, root_settings, logger=logger, metrics_namespace="when2meet")
-register_client_errors(app, ClientError, "Room Booking")
 
 app.add_middleware(
     CORSMiddleware,
