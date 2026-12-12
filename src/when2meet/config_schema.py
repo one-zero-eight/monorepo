@@ -1,6 +1,6 @@
 from pydantic import Field
 
-from src.common_config import MongoDatabaseSettings, ServiceSettingsBase, ServiceToServiceSettings
+from src.common_config import MongoDatabaseSettings, OptionalServiceToServiceSettings, ServiceSettingsBase
 
 
 class When2MeetSettings(ServiceSettingsBase):
@@ -8,5 +8,5 @@ class When2MeetSettings(ServiceSettingsBase):
     "Human-readable service name returned by the health endpoint"
     mongo: MongoDatabaseSettings = Field(default_factory=MongoDatabaseSettings)
     "Configuration for MongoDB"
-    room_booking_integration: ServiceToServiceSettings | None = None
+    room_booking_integration: OptionalServiceToServiceSettings = Field(default_factory=OptionalServiceToServiceSettings)
     "Room Booking API integration settings"

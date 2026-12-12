@@ -34,6 +34,10 @@ class ServiceToServiceSettings(ApiSettings):
     "Internal JWT for a local service in development"
 
 
+class OptionalServiceToServiceSettings(ServiceToServiceSettings):
+    enabled: bool = True
+
+
 class ServiceSettingsBase(BaseSchema):
     """Common application settings for all services."""
 

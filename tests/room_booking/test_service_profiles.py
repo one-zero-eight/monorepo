@@ -423,35 +423,35 @@ def test_actual_runtime_selected_client_imports_and_sends_typed_actor_query(
 
 
 def test_when2meet_process_client_reaches_actual_receiver_without_forwarding_user_jwt(
-    receiver, ews, make_internal_token, monkeypatch, caller_accounts
+    receiver, ews, make_internal_token, caller_accounts
 ):
     from fastapi import HTTPException
     from pydantic import SecretStr
 
-    from src.clients.room_booking import CreateBookingRequest
-    from src.when2meet.modules.events import routes as sender
+    from src.auth.service_to_service import service_client
+    from src.clients.room_booking import CreateBookingRequest, RoomBookingClient
+    from src.when2meet.room_booking import RoomBookings
 
     token = make_internal_token("room-booking", scope="room-booking/s2s", act_sub="all", sub="when2meet-process")
-    monkeypatch.setattr(
-        sender.settings,
-        "room_booking_integration",
-        ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token)),
-    )
+    integration = ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token))
 
     async def roundtrip() -> None:
-        monkeypatch.setattr(sender, "room_booking_transport", sender._RoomBookingTransport())
-        sender.room_booking_transport.start(caller_accounts, transport=httpx.ASGITransport(app=receiver.app))
-        try:
+        async with service_client(
+            caller_accounts,
+            integration,
+            "room-booking",
+            RoomBookingClient,
+            transport=httpx.ASGITransport(app=receiver.app),
+        ) as client:
+            rooms = RoomBookings(client)
             start, end = slot()
-            assert (await sender._get_room_can_book("3.1", start, end, ACTOR)).can_book is True
-            created = await sender._room_booking_post(CreateBookingRequest.model_validate(create_body()), ACTOR)
+            assert (await rooms.can_book("3.1", start, end, ACTOR)).can_book is True
+            created = await rooms.create(CreateBookingRequest.model_validate(create_body()), ACTOR)
             assert created.outlook_booking_id is not None
             with pytest.raises(HTTPException) as error:
-                await sender._room_booking_delete(created.outlook_booking_id, OTHER)
+                await rooms.cancel(created.outlook_booking_id, OTHER)
             assert error.value.status_code == 403
-            await sender._room_booking_delete(created.outlook_booking_id, ACTOR)
-        finally:
-            await sender.room_booking_transport.aclose()
+            await rooms.cancel(created.outlook_booking_id, ACTOR)
 
     receiver.portal.call(roundtrip)
     assert len(ews.writes) == 2

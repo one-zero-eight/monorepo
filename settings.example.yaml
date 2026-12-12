@@ -26,7 +26,7 @@ board_games_service:
 when2meet_service:
   accounts:
     api_key: null # accounts/read-users
-  # room_booking_integration: {} # Enable room booking with the room-booking/s2s scope.
+  room_booking_integration: {enabled: false} # Enable with the room-booking/s2s scope.
 
 timer_service:
   accounts: {}

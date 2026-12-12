@@ -1,33 +1,22 @@
-"""Meetings and availability. AI clients see only their own participant details. Archived meetings are read-only."""
+"""Create meetings, collect availability and reserve rooms."""
 
 import asyncio
 import datetime as dtm
-import json
-from collections.abc import Awaitable
 from typing import Annotated, cast
 
 import httpx
 from beanie.odm.queries.update import UpdateResponse
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
-from pydantic import ValidationError
 
 from src.accounts_runtime import AccountsDep
 from src.auth import UserClaims, UserDep
-from src.auth.service_to_service import ServiceToServiceAuth
-from src.clients.room_booking import (
-    ApiError,
-    CreateBookingRequest,
-    PatchBookingRequest,
-    ResponseValidationError,
-    RoomBookingClient,
-    TransportError,
-)
+from src.clients.room_booking import CreateBookingRequest, PatchBookingRequest
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
-from src.when2meet.config import settings
-from src.when2meet.dependencies import UserOrAiDep
+from src.when2meet.dependencies import RoomBookingsDep, UserOrAiDep
 from src.when2meet.mongo import Event, Participant
+from src.when2meet.room_booking import RoomBookings
 
 from . import events_repo
 from .archive import archive_state, calculate_archive_after
@@ -45,7 +34,6 @@ from .schemas import (
     ParticipantView,
     RoomBookingBooking,
     RoomBookingCanBook,
-    RoomBookingCreatedBooking,
     RoomBookingRoom,
 )
 
@@ -54,29 +42,6 @@ router = APIRouter(
     tags=["Meetings"],
     route_class=AutoDeriveResponsesAPIRoute,
 )
-
-
-class _RoomBookingTransport:
-    def __init__(self) -> None:
-        self._client: httpx.AsyncClient | None = None
-        self.api: RoomBookingClient | None = None
-
-    def start(self, accounts: InNoHassleAccounts, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        target = settings.room_booking_integration
-        if target is None:
-            return
-        auth = ServiceToServiceAuth(accounts, target, audience="room-booking")
-        self._client = httpx.AsyncClient(auth=auth, transport=transport)
-        self.api = RoomBookingClient(self._client, auth.api_url)
-
-    async def aclose(self) -> None:
-        if self._client is not None:
-            await self._client.aclose()
-            self._client = None
-            self.api = None
-
-
-room_booking_transport = _RoomBookingTransport()
 
 
 def _event_view(event: Event, participants: list[ParticipantView]) -> EventView:
@@ -107,7 +72,8 @@ async def _full_event_view(event: Event, accounts: InNoHassleAccounts) -> EventV
     user_ids = list(dict.fromkeys(p.user_id for p in event.participants))
     try:
         profiles = await accounts.get_users(user_ids)
-    except httpx.HTTPError, ValidationError, ValueError:
+    except httpx.HTTPError, ValueError:
+        # Availability is useful even when Accounts cannot supply participant profiles.
         logger.warning("Failed to enrich When2Meet participants from Accounts", exc_info=True)
         profiles = {}
     participants = []
@@ -175,107 +141,16 @@ def _selected_time_for_room_booking(event: Event) -> tuple[dtm.datetime, dtm.dat
     return event.selected_time.start_datetime, event.selected_time.end_datetime
 
 
-def room_booking_client() -> RoomBookingClient:
-    if settings.room_booking_integration is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Room Booking integration is not configured",
-        )
-    if room_booking_transport.api is None:
-        raise RuntimeError("Room Booking client has not been started")
-    return room_booking_transport.api
-
-
-def _room_booking_error_detail(error: ApiError) -> object:
-    try:
-        data = json.loads(error.raw_body)
-    except ValueError:
-        return "Room Booking API returned an error"
-    if isinstance(data, dict) and "detail" in data:
-        return data["detail"]
-    return data
-
-
-async def _room_booking_call[T](operation: Awaitable[T], *, forward_client_errors: bool = False) -> T:
-    try:
-        return await operation
-    except ApiError as exc:
-        if forward_client_errors and exc.status_code in {400, 403, 404}:
-            raise HTTPException(
-                status_code=exc.status_code,
-                detail=_room_booking_error_detail(exc),
-            ) from exc
-        logger.warning("Room Booking API returned an error", exc_info=True)
-        raise HTTPException(status_code=502, detail="Room Booking API returned an error") from exc
-    except TransportError as exc:
-        logger.warning("Failed to call Room Booking API", exc_info=True)
-        raise HTTPException(status_code=502, detail="Failed to call Room Booking API") from exc
-    except ResponseValidationError as exc:
-        if not 200 <= exc.status_code < 300:
-            logger.warning("Room Booking API returned an error", exc_info=True)
-            raise HTTPException(status_code=502, detail="Room Booking API returned an error") from exc
-        logger.warning("Room Booking API returned an invalid response", exc_info=True)
-        raise HTTPException(status_code=502, detail="Room Booking API returned an invalid response") from exc
-
-
-async def _room_booking_post(body: CreateBookingRequest, actor_user_id: str) -> RoomBookingCreatedBooking:
-    booking = await _room_booking_call(
-        room_booking_client().room_booking_s2s_create_booking(body=body, actor_user_id=actor_user_id),
-        forward_client_errors=True,
-    )
-    return RoomBookingCreatedBooking.model_validate(booking.model_dump())
-
-
-async def _room_booking_patch(
-    outlook_booking_id: str, body: PatchBookingRequest, actor_user_id: str
-) -> RoomBookingCreatedBooking:
-    booking = await _room_booking_call(
-        room_booking_client().room_booking_s2s_update_booking(
-            outlook_booking_id=outlook_booking_id, body=body, actor_user_id=actor_user_id
-        ),
-        forward_client_errors=True,
-    )
-    return RoomBookingCreatedBooking.model_validate(booking.model_dump())
-
-
-async def _room_booking_delete(outlook_booking_id: str, actor_user_id: str) -> None:
-    await _room_booking_call(
-        room_booking_client().room_booking_s2s_delete_booking(
-            outlook_booking_id=outlook_booking_id, actor_user_id=actor_user_id
-        ),
-        forward_client_errors=True,
-    )
-
-
-async def _get_rooms() -> list[RoomBookingRoom]:
-    rooms = await _room_booking_call(room_booking_client().room_booking_s2s_rooms(include_red=True))
-    return [RoomBookingRoom.model_validate(room.model_dump()) for room in rooms]
-
-
-async def _get_room_bookings(room_ids: list[str], start: dtm.datetime, end: dtm.datetime) -> list[RoomBookingBooking]:
-    bookings = await _room_booking_call(
-        room_booking_client().room_booking_s2s_bookings(room_ids=room_ids, start=start, end=end)
-    )
-    return [RoomBookingBooking.model_validate(booking.model_dump()) for booking in bookings]
-
-
-async def _get_room_can_book(
-    room_id: str, start: dtm.datetime, end: dtm.datetime, actor_user_id: str
-) -> RoomBookingCanBook:
-    can_book = await _room_booking_call(
-        room_booking_client().room_booking_s2s_can_book(id=room_id, actor_user_id=actor_user_id, start=start, end=end)
-    )
-    return RoomBookingCanBook.model_validate(can_book.model_dump())
-
-
 async def _get_available_rooms_for_time(
     start: dtm.datetime,
     end: dtm.datetime,
     actor_user_id: str,
+    *,
+    rooms_api: RoomBookings,
 ) -> list[AvailableRoom]:
-    rooms = await _get_rooms()
+    rooms = await rooms_api.list_rooms()
     can_book_results = await asyncio.gather(
-        *[_get_room_can_book(room.id, start, end, actor_user_id) for room in rooms],
+        *[rooms_api.can_book(room.id, start, end, actor_user_id) for room in rooms],
         return_exceptions=True,
     )
     if rooms and all(isinstance(result, BaseException) for result in can_book_results):
@@ -289,7 +164,7 @@ async def _get_available_rooms_for_time(
     if not bookable_rooms:
         return []
 
-    bookings = await _get_room_bookings(
+    bookings = await rooms_api.list_bookings(
         [room.id for room in bookable_rooms],
         start=start,
         end=end,
@@ -304,17 +179,19 @@ async def _book_room(
     room_id: str,
     booking_title: str | None,
     actor_user_id: str,
+    *,
+    rooms_api: RoomBookings,
 ) -> BookedRoom:
     start, end = _selected_time_for_room_booking(event)
 
-    can_book = await _get_room_can_book(room_id, start, end, actor_user_id)
+    can_book = await rooms_api.can_book(room_id, start, end, actor_user_id)
     if not can_book.can_book:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=can_book.reason_why_cannot or "Room is unavailable for the selected meeting time",
         )
 
-    booking = await _room_booking_post(
+    booking = await rooms_api.create(
         CreateBookingRequest(
             room_id=room_id,
             title=booking_title if booking_title is not None else event.name,
@@ -343,9 +220,9 @@ def _manageable_booking_id(booked_room: BookedRoom) -> str:
     return booked_room.outlook_booking_id
 
 
-async def _cancel_room_booking(booked_room: BookedRoom, actor_user_id: str) -> None:
+async def _cancel_room_booking(booked_room: BookedRoom, actor_user_id: str, *, rooms_api: RoomBookings) -> None:
     try:
-        await _room_booking_delete(_manageable_booking_id(booked_room), actor_user_id=actor_user_id)
+        await rooms_api.cancel(_manageable_booking_id(booked_room), actor_user_id=actor_user_id)
     except HTTPException as exc:
         if exc.status_code != status.HTTP_404_NOT_FOUND:
             raise
@@ -354,6 +231,7 @@ async def _cancel_room_booking(booked_room: BookedRoom, actor_user_id: str) -> N
 async def _update_room_booking(
     event: Event,
     *,
+    rooms_api: RoomBookings,
     selected_time: bool,
     booking_title: str | None,
     actor_user_id: str,
@@ -362,7 +240,7 @@ async def _update_room_booking(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Room is not booked for this meeting")
     start, end = _selected_time_for_room_booking(event)
 
-    booking = await _room_booking_patch(
+    booking = await rooms_api.update(
         _manageable_booking_id(event.booked_room),
         PatchBookingRequest(
             title=booking_title,
@@ -459,6 +337,7 @@ async def _update_meeting_room_booking(
     event: Event,
     event_update: EventUpdate,
     *,
+    rooms_api: RoomBookings,
     update_booking_time: bool,
     actor_user_id: str,
 ) -> Event:
@@ -480,6 +359,7 @@ async def _update_meeting_room_booking(
                     selected_time=True,
                     booking_title=None,
                     actor_user_id=actor_user_id,
+                    rooms_api=rooms_api,
                 )
             except HTTPException as exc:
                 if exc.status_code != status.HTTP_404_NOT_FOUND:
@@ -497,6 +377,8 @@ async def _book_meeting_room(
     room_id: str,
     booking_title: str | None,
     actor_user_id: str,
+    *,
+    rooms_api: RoomBookings,
 ) -> Event:
     await _require_room_booking_lock(
         event,
@@ -505,7 +387,7 @@ async def _book_meeting_room(
     )
 
     try:
-        booked_room = await _book_room(event, room_id, booking_title, actor_user_id)
+        booked_room = await _book_room(event, room_id, booking_title, actor_user_id, rooms_api=rooms_api)
     except Exception:
         await _release_room_booking_lock(event)
         raise
@@ -518,6 +400,8 @@ async def _change_meeting_room(
     room_id: str,
     booking_title: str | None,
     actor_user_id: str,
+    *,
+    rooms_api: RoomBookings,
 ) -> Event:
     await _require_room_booking_lock(
         event,
@@ -529,20 +413,22 @@ async def _change_meeting_room(
     try:
         locked_event = await _locked_event_with_booked_room(event)
         old_booked_room = cast(BookedRoom, locked_event.booked_room)
-        new_booked_room = await _book_room(locked_event, room_id, booking_title, actor_user_id)
-        await _cancel_room_booking(old_booked_room, actor_user_id)
+        new_booked_room = await _book_room(locked_event, room_id, booking_title, actor_user_id, rooms_api=rooms_api)
+        await _cancel_room_booking(old_booked_room, actor_user_id, rooms_api=rooms_api)
         return await _replace_booked_room(locked_event, new_booked_room)
     except Exception:
         if new_booked_room is not None:
             try:
-                await _cancel_room_booking(new_booked_room, actor_user_id)
+                await _cancel_room_booking(new_booked_room, actor_user_id, rooms_api=rooms_api)
             except HTTPException:
                 logger.warning("Failed to roll back newly created Room Booking reservation", exc_info=True)
         await _release_room_booking_lock(event)
         raise
 
 
-async def _update_meeting_room_booking_title(event: Event, booking_title: str, actor_user_id: str) -> Event:
+async def _update_meeting_room_booking_title(
+    event: Event, booking_title: str, actor_user_id: str, *, rooms_api: RoomBookings
+) -> Event:
     await _require_room_booking_lock(
         event,
         require_unbooked=False,
@@ -557,6 +443,7 @@ async def _update_meeting_room_booking_title(event: Event, booking_title: str, a
                 selected_time=False,
                 booking_title=booking_title,
                 actor_user_id=actor_user_id,
+                rooms_api=rooms_api,
             )
         except HTTPException as exc:
             if exc.status_code != status.HTTP_404_NOT_FOUND:
@@ -569,7 +456,7 @@ async def _update_meeting_room_booking_title(event: Event, booking_title: str, a
         raise
 
 
-async def _cancel_meeting_room(event: Event, actor_user_id: str) -> Event:
+async def _cancel_meeting_room(event: Event, actor_user_id: str, *, rooms_api: RoomBookings) -> Event:
     await _require_room_booking_lock(
         event,
         require_unbooked=False,
@@ -579,14 +466,14 @@ async def _cancel_meeting_room(event: Event, actor_user_id: str) -> Event:
     try:
         locked_event = await _locked_event_with_booked_room(event)
         booked_room = cast(BookedRoom, locked_event.booked_room)
-        await _cancel_room_booking(booked_room, actor_user_id)
+        await _cancel_room_booking(booked_room, actor_user_id, rooms_api=rooms_api)
         return await _replace_booked_room(locked_event, None)
     except Exception:
         await _release_room_booking_lock(event)
         raise
 
 
-async def _cancel_room_before_delete(event: Event, actor_user_id: str) -> None:
+async def _cancel_room_before_delete(event: Event, actor_user_id: str, *, rooms_api: RoomBookings) -> None:
     if event.booked_room is None:
         return
 
@@ -599,7 +486,7 @@ async def _cancel_room_before_delete(event: Event, actor_user_id: str) -> None:
     try:
         locked_event = await Event.get(event.id)
         if locked_event is not None and locked_event.booked_room is not None:
-            await _cancel_room_booking(locked_event.booked_room, actor_user_id)
+            await _cancel_room_booking(locked_event.booked_room, actor_user_id, rooms_api=rooms_api)
             await Event.find_one(
                 Event.id == event.id,
                 {"room_booking_in_progress": True},
@@ -749,7 +636,7 @@ async def get_meeting(meeting_ref: str, auth: UserOrAiDep, accounts: AccountsDep
     },
 )
 async def update_meeting(
-    meeting_ref: str, event_update: EventUpdate, auth: UserDep, accounts: AccountsDep
+    meeting_ref: str, event_update: EventUpdate, auth: UserDep, accounts: AccountsDep, *, rooms_api: RoomBookingsDep
 ) -> EventView:
     """Update meeting details (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
@@ -784,6 +671,7 @@ async def update_meeting(
             event_update,
             update_booking_time=updates_booking_time,
             actor_user_id=auth.user.uid,
+            rooms_api=rooms_api,
         )
         return await _full_event_view(event, accounts)
 
@@ -821,13 +709,13 @@ async def archive_meeting(meeting_ref: str, auth: UserDep, accounts: AccountsDep
     },
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_meeting(meeting_ref: str, auth: UserDep) -> None:
+async def delete_meeting(meeting_ref: str, auth: UserDep, *, rooms_api: RoomBookingsDep) -> None:
     """Delete a meeting (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
     _ensure_owner(event, auth.user.uid, "delete")
 
     try:
-        await _cancel_room_before_delete(event, auth.user.uid)
+        await _cancel_room_before_delete(event, auth.user.uid, rooms_api=rooms_api)
         await events_repo.delete_event(event)
     finally:
         await _release_room_booking_lock(event)
@@ -885,7 +773,7 @@ async def delete_participant(meeting_ref: str, user_id: str, auth: UserDep, acco
     },
 )
 async def book_room_for_meeting(
-    meeting_ref: str, request_body: BookRoomRequest, auth: UserDep, accounts: AccountsDep
+    meeting_ref: str, request_body: BookRoomRequest, auth: UserDep, accounts: AccountsDep, *, rooms_api: RoomBookingsDep
 ) -> EventView:
     """Book a room for the meeting's selected time window (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
@@ -904,6 +792,7 @@ async def book_room_for_meeting(
         request_body.room_id,
         request_body.title,
         auth.user.uid,
+        rooms_api=rooms_api,
     )
     return await _full_event_view(event, accounts)
 
@@ -921,7 +810,7 @@ async def book_room_for_meeting(
     },
 )
 async def change_room_for_meeting(
-    meeting_ref: str, request_body: BookRoomRequest, auth: UserDep, accounts: AccountsDep
+    meeting_ref: str, request_body: BookRoomRequest, auth: UserDep, accounts: AccountsDep, *, rooms_api: RoomBookingsDep
 ) -> EventView:
     """Change the booked room for a meeting (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
@@ -937,6 +826,7 @@ async def change_room_for_meeting(
                 event,
                 request_body.title,
                 auth.user.uid,
+                rooms_api=rooms_api,
             )
         return await _full_event_view(event, accounts)
 
@@ -945,6 +835,7 @@ async def change_room_for_meeting(
         request_body.room_id,
         request_body.title,
         auth.user.uid,
+        rooms_api=rooms_api,
     )
     return await _full_event_view(event, accounts)
 
@@ -959,7 +850,9 @@ async def change_room_for_meeting(
         status.HTTP_409_CONFLICT: {"description": "Meeting is archived or its room booking is being changed"},
     },
 )
-async def cancel_room_for_meeting(meeting_ref: str, auth: UserDep, accounts: AccountsDep) -> EventView:
+async def cancel_room_for_meeting(
+    meeting_ref: str, auth: UserDep, accounts: AccountsDep, *, rooms_api: RoomBookingsDep
+) -> EventView:
     """Cancel the booked room for a meeting (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
     _ensure_owner(event, auth.user.uid, "cancel the booked room for")
@@ -967,7 +860,7 @@ async def cancel_room_for_meeting(meeting_ref: str, auth: UserDep, accounts: Acc
     if event.booked_room is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Room is not booked for this meeting")
 
-    event = await _cancel_meeting_room(event, auth.user.uid)
+    event = await _cancel_meeting_room(event, auth.user.uid, rooms_api=rooms_api)
     return await _full_event_view(event, accounts)
 
 
@@ -983,6 +876,8 @@ async def cancel_room_for_meeting(meeting_ref: str, auth: UserDep, accounts: Acc
 async def get_available_rooms(
     meeting_ref: str,
     auth: UserDep,
+    *,
+    rooms_api: RoomBookingsDep,
 ) -> list[AvailableRoom]:
     """Get rooms free and bookable by the verified meeting organizer (owner only)."""
     event = await _get_meeting_or_404(meeting_ref)
@@ -995,4 +890,5 @@ async def get_available_rooms(
         start=start,
         end=end,
         actor_user_id=auth.user.uid,
+        rooms_api=rooms_api,
     )

@@ -693,6 +693,33 @@ $defs:
     - jwt_marker
     title: OmnideskSettings
     type: object
+  OptionalServiceToServiceSettings:
+    additionalProperties: false
+    properties:
+      api_url:
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        description: Override the gateway URL, for example to run the target service
+          locally.
+        title: Api Url
+      local_token:
+        anyOf:
+        - format: password
+          type: string
+          writeOnly: true
+        - type: 'null'
+        default: null
+        description: Internal JWT for a local service in development
+        title: Local Token
+      enabled:
+        default: true
+        title: Enabled
+        type: boolean
+    title: OptionalServiceToServiceSettings
+    type: object
   Printer:
     additionalProperties: false
     properties:
@@ -1204,10 +1231,7 @@ $defs:
         $ref: '#/$defs/MongoDatabaseSettings'
         description: Configuration for MongoDB
       room_booking_integration:
-        anyOf:
-        - $ref: '#/$defs/ServiceToServiceSettings'
-        - type: 'null'
-        default: null
+        $ref: '#/$defs/OptionalServiceToServiceSettings'
         description: Room Booking API integration settings
     title: When2MeetSettings
     type: object

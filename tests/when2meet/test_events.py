@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from src.clients.room_booking import CreateBookingRequest, PatchBookingRequest
+from src.when2meet.config import settings
 from src.when2meet.modules.events import events_repo, routes
 from src.when2meet.modules.events.schemas import BookedRoom
 
@@ -20,8 +21,8 @@ ROOM_BOOKING_API_URL = "https://room-booking.test/api/v0"
 
 
 def room_booking_local_token() -> str:
-    integration = routes.settings.room_booking_integration
-    assert integration is not None and integration.local_token is not None
+    integration = settings.room_booking_integration
+    assert integration.local_token is not None
     return integration.local_token.get_secret_value()
 
 
@@ -118,12 +119,12 @@ def _patch_second_event_get(monkeypatch, first_event: Any, second_event: Any | N
 
 def test_room_booking_get_requires_config(when2meet_client: TestClient, monkeypatch):
     """Verify room-booking HTTP helper validates integration config."""
-    monkeypatch.setattr(routes.settings, "room_booking_integration", None)
+    monkeypatch.setattr(when2meet_client.app.state.room_bookings, "enabled", False)
     portal = when2meet_client.portal
     assert portal is not None
 
     with pytest.raises(HTTPException) as exc_info:
-        portal.call(routes._get_rooms)
+        portal.call(when2meet_client.app.state.room_bookings.list_rooms)
 
     assert exc_info.value.status_code == 503
     assert exc_info.value.detail == "Room Booking integration is not configured"
@@ -147,7 +148,7 @@ def test_room_booking_wrappers_isolate_actor_queries_with_one_process_credential
         end = start + dtm.timedelta(hours=1)
         await asyncio.gather(
             *[
-                routes._get_room_can_book("3.1", start, end, actor)
+                when2meet_client.app.state.room_bookings.can_book("3.1", start, end, actor)
                 for actor in ("507f1f77bcf86cd799439011", "507f1f77bcf86cd799439012")
             ]
         )
@@ -160,26 +161,6 @@ def test_room_booking_wrappers_isolate_actor_queries_with_one_process_credential
     assert sorted(calls) == [(expected, "507f1f77bcf86cd799439011"), (expected, "507f1f77bcf86cd799439012")]
 
 
-def test_room_booking_transport_reopens_after_lifespan_shutdown(when2meet_client: TestClient):
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    async def get_rooms_across_lifespans() -> None:
-        first_transport = routes.room_booking_transport._client
-        assert await routes._get_rooms() == []
-        assert routes.room_booking_transport._client is first_transport
-        await routes.room_booking_transport.aclose()
-        assert first_transport is not None and first_transport.is_closed
-        routes.room_booking_transport.start(when2meet_client.app.state.inh_accounts)
-        assert await routes._get_rooms() == []
-        assert routes.room_booking_transport._client is not first_transport
-        assert routes.room_booking_transport._client is not None and not routes.room_booking_transport._client.is_closed
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/rooms/").mock(return_value=httpx.Response(200, json=[]))
-        portal.call(get_rooms_across_lifespans)
-
-
 def test_room_booking_get_network_failure_returns_bad_gateway(when2meet_client: TestClient):
     """Verify room-booking network errors are hidden behind a stable API error."""
     portal = when2meet_client.portal
@@ -189,7 +170,7 @@ def test_room_booking_get_network_failure_returns_bad_gateway(when2meet_client: 
         respx_mock.get(f"{ROOM_BOOKING_API_URL}/s2s/rooms/").mock(side_effect=httpx.ConnectError("boom"))
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(routes._get_rooms)
+            portal.call(when2meet_client.app.state.room_bookings.list_rooms)
 
     assert exc_info.value.status_code == 502
     assert exc_info.value.detail == "Failed to call Room Booking API"
@@ -207,7 +188,7 @@ def test_room_booking_get_invalid_json_returns_bad_gateway(when2meet_client: Tes
         )
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(routes._get_rooms)
+            portal.call(when2meet_client.app.state.room_bookings.list_rooms)
 
     assert exc_info.value.status_code == 502
     assert exc_info.value.detail == "Room Booking API returned an invalid response"
@@ -224,7 +205,11 @@ def test_room_booking_post_forwards_client_errors(when2meet_client: TestClient):
         )
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(routes._room_booking_post, _create_booking_request("3.2"), "507f1f77bcf86cd799439011")
+            portal.call(
+                when2meet_client.app.state.room_bookings.create,
+                _create_booking_request("3.2"),
+                "507f1f77bcf86cd799439011",
+            )
 
     assert exc_info.value.status_code == 403
     assert exc_info.value.detail == "No access"
@@ -241,7 +226,11 @@ def test_room_booking_post_forwards_json_client_error_without_detail(when2meet_c
         )
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(routes._room_booking_post, _create_booking_request("3.2"), "507f1f77bcf86cd799439011")
+            portal.call(
+                when2meet_client.app.state.room_bookings.create,
+                _create_booking_request("3.2"),
+                "507f1f77bcf86cd799439011",
+            )
 
     assert exc_info.value.status_code == 400
     assert exc_info.value.detail == ["bad request"]
@@ -258,7 +247,11 @@ def test_room_booking_post_forwards_non_json_client_error(when2meet_client: Test
         )
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(routes._room_booking_post, _create_booking_request("missing"), "507f1f77bcf86cd799439011")
+            portal.call(
+                when2meet_client.app.state.room_bookings.create,
+                _create_booking_request("missing"),
+                "507f1f77bcf86cd799439011",
+            )
 
     assert exc_info.value.status_code == 404
     assert exc_info.value.detail == "Room Booking API returned an error"
@@ -273,7 +266,11 @@ def test_room_booking_post_upstream_error_returns_bad_gateway(when2meet_client: 
         respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(return_value=httpx.Response(503))
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(routes._room_booking_post, _create_booking_request("3.2"), "507f1f77bcf86cd799439011")
+            portal.call(
+                when2meet_client.app.state.room_bookings.create,
+                _create_booking_request("3.2"),
+                "507f1f77bcf86cd799439011",
+            )
 
     assert exc_info.value.status_code == 502
     assert exc_info.value.detail == "Room Booking API returned an error"
@@ -288,7 +285,11 @@ def test_room_booking_post_network_failure_returns_bad_gateway(when2meet_client:
         respx_mock.post(f"{ROOM_BOOKING_API_URL}/s2s/bookings/").mock(side_effect=httpx.ConnectError("boom"))
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(routes._room_booking_post, _create_booking_request("3.2"), "507f1f77bcf86cd799439011")
+            portal.call(
+                when2meet_client.app.state.room_bookings.create,
+                _create_booking_request("3.2"),
+                "507f1f77bcf86cd799439011",
+            )
 
     assert exc_info.value.status_code == 502
     assert exc_info.value.detail == "Failed to call Room Booking API"
@@ -302,7 +303,11 @@ def test_room_booking_mutation_timeout_is_not_retried(when2meet_client: TestClie
             side_effect=httpx.ReadTimeout("outcome unknown")
         )
         with pytest.raises(HTTPException) as error:
-            portal.call(routes._room_booking_post, _create_booking_request("3.1"), "507f1f77bcf86cd799439011")
+            portal.call(
+                when2meet_client.app.state.room_bookings.create,
+                _create_booking_request("3.1"),
+                "507f1f77bcf86cd799439011",
+            )
         assert error.value.status_code == 502
         assert route.call_count == 1
 
@@ -319,7 +324,7 @@ def test_room_booking_patch_forwards_client_errors(when2meet_client: TestClient)
 
         with pytest.raises(HTTPException) as exc_info:
             portal.call(
-                routes._room_booking_patch,
+                when2meet_client.app.state.room_bookings.update,
                 "booking-1",
                 PatchBookingRequest(title="New", start=None, end=None),
                 "507f1f77bcf86cd799439011",
@@ -339,7 +344,7 @@ def test_room_booking_patch_upstream_error_returns_bad_gateway(when2meet_client:
 
         with pytest.raises(HTTPException) as exc_info:
             portal.call(
-                routes._room_booking_patch,
+                when2meet_client.app.state.room_bookings.update,
                 "booking-1",
                 PatchBookingRequest(title="New", start=None, end=None),
                 "507f1f77bcf86cd799439011",
@@ -359,7 +364,7 @@ def test_room_booking_patch_network_failure_returns_bad_gateway(when2meet_client
 
         with pytest.raises(HTTPException) as exc_info:
             portal.call(
-                routes._room_booking_patch,
+                when2meet_client.app.state.room_bookings.update,
                 "booking-1",
                 PatchBookingRequest(title="New", start=None, end=None),
                 "507f1f77bcf86cd799439011",
@@ -380,7 +385,7 @@ def test_room_booking_delete_forwards_client_errors(when2meet_client: TestClient
         )
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(routes._room_booking_delete, "booking-1", "507f1f77bcf86cd799439011")
+            portal.call(when2meet_client.app.state.room_bookings.cancel, "booking-1", "507f1f77bcf86cd799439011")
 
     assert exc_info.value.status_code == 404
     assert exc_info.value.detail == "Missing"
@@ -395,7 +400,7 @@ def test_room_booking_delete_upstream_error_returns_bad_gateway(when2meet_client
         respx_mock.delete(f"{ROOM_BOOKING_API_URL}/s2s/bookings/booking-1").mock(return_value=httpx.Response(503))
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(routes._room_booking_delete, "booking-1", "507f1f77bcf86cd799439011")
+            portal.call(when2meet_client.app.state.room_bookings.cancel, "booking-1", "507f1f77bcf86cd799439011")
 
     assert exc_info.value.status_code == 502
     assert exc_info.value.detail == "Room Booking API returned an error"
@@ -410,7 +415,7 @@ def test_room_booking_delete_network_failure_returns_bad_gateway(when2meet_clien
         respx_mock.delete(f"{ROOM_BOOKING_API_URL}/s2s/bookings/booking-1").mock(side_effect=httpx.ConnectError("boom"))
 
         with pytest.raises(HTTPException) as exc_info:
-            portal.call(routes._room_booking_delete, "booking-1", "507f1f77bcf86cd799439011")
+            portal.call(when2meet_client.app.state.room_bookings.cancel, "booking-1", "507f1f77bcf86cd799439011")
 
     assert exc_info.value.status_code == 502
     assert exc_info.value.detail == "Failed to call Room Booking API"
@@ -1537,7 +1542,13 @@ def test_book_room_helper_requires_selected_meeting_time(when2meet_client: TestC
     assert event is not None
 
     with pytest.raises(HTTPException) as exc_info:
-        portal.call(routes._book_room, event, "3.2", None, "507f1f77bcf86cd799439011")
+        portal.call(
+            partial(routes._book_room, rooms_api=when2meet_client.app.state.room_bookings),
+            event,
+            "3.2",
+            None,
+            "507f1f77bcf86cd799439011",
+        )
 
     assert exc_info.value.status_code == 400
     assert exc_info.value.detail == "Selected meeting time is not set"
@@ -1610,6 +1621,7 @@ def test_update_room_booking_requires_booked_room(when2meet_client: TestClient, 
             partial(
                 routes._update_room_booking,
                 event,
+                rooms_api=when2meet_client.app.state.room_bookings,
                 selected_time=True,
                 booking_title=None,
                 actor_user_id="507f1f77bcf86cd799439011",
@@ -1639,6 +1651,7 @@ def test_update_room_booking_requires_selected_time(when2meet_client: TestClient
             partial(
                 routes._update_room_booking,
                 event,
+                rooms_api=when2meet_client.app.state.room_bookings,
                 selected_time=True,
                 booking_title=None,
                 actor_user_id="507f1f77bcf86cd799439011",

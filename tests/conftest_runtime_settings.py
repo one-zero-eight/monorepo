@@ -25,6 +25,7 @@ from src.common_config import (
     Environment,
     MinioSettings,
     MongoDatabaseSettings,
+    OptionalServiceToServiceSettings,
     ServiceToServiceSettings,
 )
 from src.config_root_schema import MetricsSettings, Settings
@@ -186,7 +187,7 @@ def load_root_settings() -> Settings:
             mongo=MongoDatabaseSettings(
                 uri=SecretStr(mongo_uri.replace("<service_name>", "when2meet")),
             ),
-            room_booking_integration=ServiceToServiceSettings(
+            room_booking_integration=OptionalServiceToServiceSettings(
                 local_token=local_s2s_token("room-booking"),
                 api_url="https://room-booking.test/api/v0",
             ),
