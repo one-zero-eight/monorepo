@@ -27,7 +27,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session, sessionmaker
 
-from src.auth import Accept, Auth, NoToken, ServiceClaims, ServiceJWT, UserClaims, UserDep, UserJWT
+from src.auth import Accept, Auth, NoToken, ServiceClaims, ServiceJWT, UserDep, UserJWT
 from src.schedule_assistant.config import settings
 from src.schedule_assistant.modules.distributions.repository import DistributionUploadRepository
 from src.schedule_assistant.modules.instructor_preferences.repository import PreferenceInviteRepository
@@ -131,8 +131,12 @@ def is_moderator_email(email: str) -> bool:
     return any(moderator_email.casefold() == normalized for moderator_email in settings.moderator_emails)
 
 
+def is_moderator(auth: Auth | None) -> bool:
+    return auth is not None and not auth.via_ai and is_moderator_email(auth.user.email)
+
+
 async def verify_moderator_dep(auth: UserDep) -> Auth:
-    if not is_moderator_email(auth.user.email):
+    if not is_moderator(auth):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User is not a moderator",
@@ -143,8 +147,8 @@ async def verify_moderator_dep(auth: UserDep) -> Auth:
 ModeratorDep = Annotated[Auth, Depends(verify_moderator_dep)]
 
 
-def readable_config(config_repo: ScheduleConfigRepository, user: UserClaims | None) -> ScheduleConfigRepository:
-    if config_repo.get_status() == TermStatus.HIDDEN and (user is None or not is_moderator_email(user.email)):
+def readable_config(config_repo: ScheduleConfigRepository, auth: Auth | None) -> ScheduleConfigRepository:
+    if config_repo.get_status() == TermStatus.HIDDEN and not is_moderator(auth):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Term not found: {config_repo.term_id!r}")
     return config_repo
 
@@ -152,7 +156,7 @@ def readable_config(config_repo: ScheduleConfigRepository, user: UserClaims | No
 def get_public_schedule_config_repository(
     config_repo: ScheduleConfigRepoDep, auth: PublicOrAiDep
 ) -> ScheduleConfigRepository:
-    return readable_config(config_repo, auth.user if auth and not auth.via_ai else None)
+    return readable_config(config_repo, auth)
 
 
 PublicScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_public_schedule_config_repository)]
@@ -162,7 +166,7 @@ def get_readable_schedule_config_repository(
     config_repo: ScheduleConfigRepoDep, auth: UserDep
 ) -> ScheduleConfigRepository:
     """User-only reads retain moderator previews and existing per-term permissions."""
-    return readable_config(config_repo, auth.user)
+    return readable_config(config_repo, auth)
 
 
 ReadableScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_readable_schedule_config_repository)]
@@ -171,7 +175,7 @@ ReadableScheduleConfigRepoDep = Annotated[ScheduleConfigRepository, Depends(get_
 def get_ai_readable_schedule_config_repository(
     config_repo: ScheduleConfigRepoDep, auth: UserOrAiDep
 ) -> ScheduleConfigRepository:
-    return readable_config(config_repo, auth.user if not auth.via_ai else None)
+    return readable_config(config_repo, auth)
 
 
 AiReadableScheduleConfigRepoDep = Annotated[

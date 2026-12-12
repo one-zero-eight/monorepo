@@ -46,6 +46,9 @@ S2SDep = Annotated[Auth, Depends(Accept(S2S))]
 ```
 
 - Use `auth.user` for a user or signed actor. Pass only needed fields or permissions to business logic.
+- On routes accepting `ai-tools`, the signed actor sees the same data as an ordinary user, including other
+  participants' details and the actor's linked calendar settings. AI does not inherit elevated roles such as
+  administrator or moderator. Resolve permissions in service dependencies, not response builders.
 - `auth.via_ai` and `auth.via_bot` check independent grants. Neither implies unrestricted service access.
 - Reserve `/s2s/` for service calls. `act_sub="all"` has no user. If you also allow `act_sub="uid"`, check
   `auth.require_owner(target_uid)` or filter results to the owner. Never authorize by the caller's `sub`.

@@ -68,14 +68,12 @@ class OwnedClub(BaseSchema):
 class EventViewer(BaseSchema):
     innohassle_id: str
     email: str
-    can_view_private_fields: bool
+    is_moderator: bool
 
 
 class UserRoles(EventViewer):
-    can_submit_drafts: bool
     is_club_leader: bool
     is_event_manager: bool
-    is_moderator: bool
     is_club_moderator: bool
     clubs: list[OwnedClub]
     "Clubs owned by the user"

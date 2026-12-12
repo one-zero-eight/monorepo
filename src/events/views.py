@@ -1,6 +1,5 @@
 """Response builders with per-role visibility rules."""
 
-from src.events.config import settings
 from src.events.mongo import Event, EventData, PublicEvent, Submission, SubmissionData
 from src.events.schemas import (
     DraftDataOut,
@@ -109,7 +108,7 @@ def _event_list_data(data: SubmissionData, hosts: list[PublicHost]) -> EventList
 
 
 def build_draft_out(event: Event, roles: UserRoles) -> DraftOut:
-    reasons = eligibility_reasons(event, roles)
+    reasons = eligibility_reasons(event)
     feedback = None
     if event.submission is not None and event.submission.moderation.feedback is not None:
         feedback = event.submission.moderation.feedback
@@ -172,15 +171,12 @@ def _set_viewer_fields(item: EventOut | EventListItem, public: PublicEvent, view
     if viewer is None:
         return
     item.enrolled = viewer.email in public.enrolled_emails
-    if not viewer.can_view_private_fields:
-        return
     if isinstance(item, EventOut):
         item.enrolled_emails = list(public.enrolled_emails)
-    is_moderator = viewer.email in settings.moderator_emails
-    if item.creator_id == viewer.innohassle_id or is_moderator:
+    if item.creator_id == viewer.innohassle_id or viewer.is_moderator:
         item.revision = public.revision
         item.approved_at = public.approved_at
-    if is_moderator:
+    if viewer.is_moderator:
         item.approved_by = public.approved_by
 
 

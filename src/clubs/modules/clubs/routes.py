@@ -15,7 +15,7 @@ from starlette.responses import RedirectResponse
 
 from src.accounts_runtime import AccountsDep
 from src.auth import PublicDep, UserDep
-from src.clubs.dependencies import ClubLeaderOrAdminDep, ClubsAdminDep, PublicOrAiDep
+from src.clubs.dependencies import CatalogViewerIdDep, ClubLeaderOrAdminDep, ClubsAdminDep
 from src.clubs.modules.clubs.schemas import ClubView
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, PendingClubUpdate, UserRole
@@ -49,9 +49,8 @@ def _club_view(club: Club | None, viewer_id: str | None, is_admin: bool) -> Club
 
 
 @router.get("/", responses={status.HTTP_200_OK: {"description": "List of clubs"}})
-async def get_clubs_list(auth: PublicOrAiDep) -> list[ClubView]:
+async def get_clubs_list(viewer_id: CatalogViewerIdDep) -> list[ClubView]:
     """Get list of clubs."""
-    viewer_id = auth.user.uid if auth and not auth.via_ai else None
     is_admin = await _is_admin(viewer_id)
     return [_club_view(club, viewer_id, is_admin) for club in await clubs_repo.read_all()]
 

@@ -30,7 +30,7 @@ async def _get_submission_or_404(id: PydanticObjectId) -> tuple[Event, Submissio
 async def submit_draft(id: PydanticObjectId, roles: UserRolesDep) -> SubmissionOut:
     """Submit the draft to moderators."""
     event = await get_editable_draft(id, roles)
-    reasons = eligibility_reasons(event, roles)
+    reasons = eligibility_reasons(event)
     if reasons:
         raise HTTPException(status_code=400, detail="; ".join(reasons))
     if event.submission is not None and event.draft.revision == event.submission.revision:

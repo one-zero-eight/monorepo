@@ -173,3 +173,17 @@ def test_equivalent_dependencies_verify_once(app, make_internal_token, monkeypat
     response = TestClient(app).get("/twice", headers={"Authorization": f"Bearer {token}"})
     assert response.json() is True
     verify.assert_awaited_once_with(token)
+
+
+def test_ai_uses_membership_without_inheriting_admin_rights(app, make_internal_token):
+    @app.get("/roles")
+    def roles(auth: Annotated[Auth, Depends(Accept(User, Bot, AI))]):
+        return auth.user.roles
+
+    client = TestClient(app)
+    for scope in (AI.scope, f"{AI.scope} {Bot.scope}", Bot.scope):
+        token = make_internal_token(
+            "music-room", scope=scope, act_sub=UID, email="user@example.org", roles=["student", "innohassle_admin"]
+        )
+        response = client.get("/roles", headers={"Authorization": f"Bearer {token}"})
+        assert response.json() == (["student", "innohassle_admin"] if scope == Bot.scope else ["student"])

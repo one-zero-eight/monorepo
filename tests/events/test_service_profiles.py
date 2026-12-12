@@ -38,7 +38,7 @@ def published(events_client, user_headers, superadmin_headers):
     return create_and_publish(events_client, user_headers, superadmin_headers)["id"]
 
 
-def test_ai_moderator_enrollment_is_own_and_never_discloses_other_emails_or_moderation(
+def test_ai_sees_enrollment_like_a_user_but_not_moderation_details(
     events_client, published, actor_roles, make_service_token, auth_header_factory
 ):
     other = auth_header_factory(OTHER, OTHER_EMAIL)
@@ -52,12 +52,12 @@ def test_ai_moderator_enrollment_is_own_and_never_discloses_other_emails_or_mode
     assert enrolled.status_code == 200
     assert enrolled.json()["enrolled"] is True
     assert enrolled.json()["enrolled_count"] == 2
+    assert before.json()["enrolled_emails"] == [OTHER_EMAIL]
+    assert set(enrolled.json()["enrolled_emails"]) == {EMAIL, OTHER_EMAIL}
     for payload in (before.json(), enrolled.json()):
-        assert payload["enrolled_emails"] is None
         assert payload["approved_by"] is None
         assert payload["approved_at"] is None
         assert payload["revision"] is None
-        assert OTHER_EMAIL not in str(payload)
     listed = events_client.get("/events/", headers=ai).json()
     assert listed[0]["enrolled"] is True
     assert listed[0]["enrolled_count"] == 2
@@ -104,9 +104,14 @@ def test_ai_capacity_uses_current_actor_and_preserves_no_other_enrollment(
     )
 
 
-def test_ai_draft_workflow_preserves_roles_owned_hosts_and_can_edit_even_for_moderators(
-    events_client, actor_roles, make_service_token, user_headers
-):
+def test_ai_only_represents_owned_clubs(events_client, actor_roles, make_service_token, monkeypatch):
+    monkeypatch.setattr(settings, "club_moderator_emails", [EMAIL])
+    me = events_client.get("/users/me", headers=credentials(make_service_token)).json()
+    assert me["roles"] == ["club-leader"]
+    assert [club["club_id"] for club in me["clubs"]] == [CLUB_ID]
+
+
+def test_ai_draft_workflow_uses_owned_hosts(events_client, actor_roles, make_service_token, user_headers):
     ai = credentials(make_service_token)
     created = events_client.post("/drafts/", headers=ai, json=draft_payload())
     assert created.status_code == 200
@@ -125,7 +130,8 @@ def test_ai_draft_workflow_preserves_roles_owned_hosts_and_can_edit_even_for_mod
     assert events_client.post(f"/drafts/{id}/hosts/clubs", headers=ai, json={"club_id": CLUB_ID_2}).status_code == 400
     hosted = events_client.post(f"/drafts/{id}/hosts/clubs", headers=ai, json={"club_id": CLUB_ID})
     assert hosted.status_code == 200
-    assert hosted.json()["can_submit"] is False
+    assert "You cannot submit drafts" not in hosted.json()["cannot_submit_reasons"]
+    assert events_client.post(f"/submissions/{id}", headers=ai).status_code == 403
     assert events_client.get(f"/drafts/{id}", headers=ai).status_code == 200
     assert events_client.get(f"/drafts/{id}", headers=credentials(make_service_token, actor=OTHER)).status_code == 404
     foreign = create_draft(events_client, user_headers)["id"]
@@ -235,7 +241,7 @@ def test_generated_ai_client_performs_real_draft_and_enrollment_flow(
             )
             enrolled = await client.events_enroll(published)
             assert enrolled.enrolled is True
-            assert enrolled.enrolled_emails is None
+            assert enrolled.enrolled_emails == [EMAIL]
             draft = await client.drafts_create_draft(CreateDraft(location="108"))
             assert draft.creator_id == ACTOR
             assert draft.can_submit is False

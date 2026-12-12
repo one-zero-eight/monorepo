@@ -28,7 +28,10 @@ class Auth:
         if isinstance(self.claims, UserClaims):
             return self.claims
         if isinstance(self.claims, ServiceClaims) and self.claims.actor is not None:
-            return self.claims.actor
+            actor = self.claims.actor
+            if self.via_ai and "innohassle_admin" in actor.roles:
+                return actor.model_copy(update={"roles": [role for role in actor.roles if role != "innohassle_admin"]})
+            return actor
         raise HTTPException(403, "A signed user is required")
 
     @property
