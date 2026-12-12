@@ -22,15 +22,14 @@ _OMNIDESK_TIMEOUT_S = 30.0
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.inh_accounts_sdk import inh_accounts
+    from src.accounts_runtime import accounts_lifespan
 
-    await inh_accounts.update_key_set()
-    app.state.httpx_client = httpx.AsyncClient(timeout=_OMNIDESK_TIMEOUT_S)
-    try:
-        yield
-    finally:
-        await inh_accounts.aclose()
-        await app.state.httpx_client.aclose()
+    async with accounts_lifespan(app, "student-affairs", settings):
+        app.state.httpx_client = httpx.AsyncClient(timeout=_OMNIDESK_TIMEOUT_S)
+        try:
+            yield
+        finally:
+            await app.state.httpx_client.aclose()
 
 
 app = FastAPI(

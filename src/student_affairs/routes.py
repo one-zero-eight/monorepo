@@ -5,7 +5,6 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from joserfc import jwk, jwt
 
 from src.dependencies import INH_TOKEN_AUTH
-from src.inh_accounts_sdk import inh_accounts
 
 from .config import settings
 
@@ -26,10 +25,8 @@ async def generate_signin_link(
     https://support.omnidesk.ru/knowledge_base/item/54180
     """
 
-    # Get user info
-    accounts_user = await inh_accounts.get_user(innohassle_id=auth.innohassle_id)
-    if accounts_user is None:
-        raise HTTPException(status_code=400, detail="User not found")
+    if not auth.name:
+        raise HTTPException(400, "User name is unavailable")
     # Build JWT
     issued_at = dtm.datetime.now(dtm.UTC)
     expire = issued_at + dtm.timedelta(minutes=30)
@@ -37,8 +34,8 @@ async def generate_signin_link(
         "iat": issued_at,
         "exp": expire,
         "email": auth.email,
-        "name": accounts_user.innopolis_info.name,
-        "external_id": auth.innohassle_id,  # Should we add this?
+        "name": auth.name,
+        "external_id": auth.uid,  # Should we add this?
     }
     key = jwk.import_key(settings.omnidesk.jwt_marker.get_secret_value(), "oct")
     encoded_jwt = jwt.encode({"alg": "HS256"}, payload, key)
