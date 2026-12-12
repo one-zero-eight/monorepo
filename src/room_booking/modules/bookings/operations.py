@@ -2,7 +2,6 @@
 
 import datetime as dtm
 from collections.abc import Collection
-from hashlib import sha256
 from typing import cast
 
 import httpx
@@ -185,24 +184,3 @@ async def can_book_room(
         raise HTTPException(404, "Room not found")
     allowed, reason = can_book(user=user, room=room, start=start, end=end, is_update=is_update)
     return CanBookResponse(can_book=allowed, reason_why_cannot=reason)
-
-
-def project_booking(booking: Booking, email: str, *, hide_unrelated: bool) -> Booking:
-    result = set_related_to_me(booking.model_copy(deep=True), email)
-    if not hide_unrelated or result.related_to_me is True:
-        return result
-    return Booking(
-        room_id=booking.room_id,
-        start=booking.start,
-        end=booking.end,
-        title="Busy",
-        outlook_booking_id=None,
-        outlook_entry_id=None,
-        attendees=None,
-        source=booking.source,
-        source_item_id=sha256(booking.id.encode()).hexdigest(),
-        busy_type=booking.busy_type,
-        room_presence=booking.room_presence,
-        checked_at=booking.checked_at,
-        related_to_me=False,
-    )

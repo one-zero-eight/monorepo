@@ -54,6 +54,7 @@ def test_set_related_to_me_list():
     result = set_related_to_me(bookings, "me@innopolis.university")
     assert result[0].related_to_me is True
     assert result[1].related_to_me is False
+    assert all(booking.related_to_me is None for booking in bookings)
 
 
 def test_apply_related_to_me_room_tv_passthrough():

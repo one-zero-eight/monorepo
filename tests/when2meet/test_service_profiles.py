@@ -4,7 +4,6 @@ import datetime as dtm
 
 import httpx
 import pytest
-import respx
 
 from scripts.service_openapi import select_service_operations
 from src.when2meet.mongo import Event
@@ -48,7 +47,7 @@ def test_ai_creation_and_own_lists_never_take_actor_from_body_or_query(
     assert other["id"] != own["id"]
 
 
-def test_ai_shared_reference_projection_and_own_availability_preserve_other_participants(
+def test_ai_sees_every_participant_but_updates_only_the_actor(
     when2meet_client, user_headers, make_service_token, auth_header_factory
 ):
     owner = auth_header_factory(OTHER, "guard-other@innopolis.university")
@@ -72,28 +71,21 @@ def test_ai_shared_reference_projection_and_own_availability_preserve_other_part
     )
     assert response.status_code == 200
     result = response.json()
-    assert result["owner_id"] is None
-    assert len(result["participants"]) == 1
-    assert result["participants"][0]["user_id"] == ACTOR
-    assert result["participants"][0]["email"] == "guard-author@innopolis.university"
-    assert {dtm.datetime.fromisoformat(value) for value in result["participants"][0]["availability"]} == {
+    assert result["owner_id"] == OTHER
+    assert len(result["participants"]) == 2
+    own = next(p for p in result["participants"] if p["user_id"] == ACTOR)
+    assert own["email"] == "guard-author@innopolis.university"
+    assert {dtm.datetime.fromisoformat(value) for value in own["availability"]} == {
         dtm.datetime.fromisoformat(value) for value in (hidden_slot, *availability)
     }
-    assert "guard-other@innopolis.university" not in response.text
-    assert OTHER not in response.text
-    with respx.mock(assert_all_called=False) as mock:
-        bulk = mock.post(f"{when2meet_client.app.state.inh_accounts.api_url.rstrip('/')}/users/by-id/get-bulk").respond(
-            500
-        )
-        exact = when2meet_client.get(f"{PREFIX}/meetings/{meeting['id']}", headers=ai)
-        assert exact.status_code == 200
-        assert exact.json() == when2meet_client.get(f"{PREFIX}/meetings/{ref}", headers=ai).json()
-        assert bulk.call_count == 0  # AI projection never even looks up foreign participant profiles.
+    for key in (meeting["id"], ref):
+        assert when2meet_client.get(f"{PREFIX}/meetings/{key}", headers=ai).json() == result
     participating = when2meet_client.get(f"{PREFIX}/meetings/participating", headers=ai)
     assert [item["id"] for item in participating.json()] == [meeting["id"]]
     user_view = when2meet_client.get(f"{PREFIX}/meetings/{ref}", headers=owner).json()
-    assert len(user_view["participants"]) == 2
+    assert result == user_view
     foreign = next(p for p in user_view["participants"] if p["user_id"] == OTHER)
+    assert foreign["email"] == "guard-other@innopolis.university"
     assert foreign["availability"] == availability
     spoofed = when2meet_client.put(
         f"{PREFIX}/meetings/{ref}/participants", headers=ai, json={"availability": [], "user_id": OTHER}
@@ -150,7 +142,7 @@ def test_ai_owner_has_no_adjacent_mutation_or_room_booking_authority(
     )
 
 
-def test_ai_hides_manageable_outlook_ids_even_for_meeting_owner(when2meet_client, make_service_token, user_headers):
+def test_ai_and_owner_see_the_same_booking_references(when2meet_client, make_service_token, user_headers):
     meeting = create(when2meet_client, user_headers)
 
     async def set_room():
@@ -167,10 +159,9 @@ def test_ai_hides_manageable_outlook_ids_even_for_meeting_owner(when2meet_client
     ai = when2meet_client.get(f"{PREFIX}/meetings/{meeting['slug']}", headers=credentials(make_service_token))
     assert ai.status_code == 200
     assert ai.json()["owner_id"] == ACTOR
-    assert ai.json()["booked_room"] == {"room_id": "3.1", "outlook_booking_id": None, "outlook_entry_id": None}
-    assert "private-ews-id" not in ai.text
     normal = when2meet_client.get(f"{PREFIX}/meetings/{meeting['slug']}", headers=user_headers)
-    assert normal.json()["booked_room"]["outlook_booking_id"] == "private-ews-id"
+    assert ai.json() == normal.json()
+    assert ai.json()["booked_room"]["outlook_booking_id"] == "private-ews-id"
 
 
 def test_generated_meeting_client(when2meet_client, make_service_token):

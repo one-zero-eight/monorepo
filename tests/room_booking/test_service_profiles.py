@@ -4,7 +4,7 @@ import datetime as dtm
 import importlib
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import exchangelib
 import exchangelib.errors
@@ -113,37 +113,34 @@ def test_old_pairwise_key_is_not_a_credential(receiver, path):
     assert receiver.get(path, headers={"Authorization": "Bearer test-room-booking-api-key"}).status_code == 401
 
 
-def test_ai_occupancy_redacts_unrelated_data_without_poisoning_cached_user_or_machine_views(
-    receiver, ews, make_service_token, user_headers, service_headers
+def test_ai_reads_the_same_bookings_as_the_actor(
+    receiver, ews, make_service_token, auth_header_factory, service_headers
 ):
     parameters = {"room_id": "3.1", "start": ews.item.start.isoformat(), "end": ews.item.end.isoformat()}
     ews.item.subject = "Private research meeting"
     ews.item.categories = ["Private category"]
     response = receiver.get("/bookings/", params=parameters, headers=headers(make_service_token, actor=OTHER))
     assert response.status_code == 200
-    busy = response.json()[0]
-    assert busy["title"] == "Busy"
-    assert busy["attendees"] is None
-    assert busy["outlook_booking_id"] is None
-    assert busy["outlook_entry_id"] is None
-    assert busy["organizer_mailbox"] is None
-    assert busy["categories"] is None
-    assert busy["uid"] is None
-    assert EMAIL not in str(busy)
+    ordinary = receiver.get("/bookings/", params=parameters, headers=auth_header_factory(OTHER, OTHER_EMAIL))
+    assert response.json() == ordinary.json()
+    booking = response.json()[0]
+    assert booking["title"] == "Private research meeting"
+    assert booking["outlook_booking_id"] == "item-1"
+    assert booking["related_to_me"] is False
+    assert EMAIL in {attendee["email"] for attendee in booking["attendees"]}
     machine = receiver.get("/s2s/bookings/", params=parameters, headers=service_headers)
     assert machine.status_code == 200
     assert machine.json()[0]["title"] == "Private research meeting"
     assert machine.json()[0]["related_to_me"] is None
-    ordinary = receiver.get("/bookings/", params=parameters, headers=user_headers)
-    assert ordinary.status_code == 200
-    assert ordinary.json()[0]["title"] == "Private research meeting"
 
 
 def test_ai_exact_booking_read_and_own_list_use_actor_permission(receiver, ews, make_service_token):
     own = receiver.get("/bookings/item-1", headers=headers(make_service_token))
     assert own.status_code == 200
     assert own.json()["related_to_me"] is True
-    assert receiver.get("/bookings/item-1", headers=headers(make_service_token, actor=OTHER)).status_code == 403
+    other = receiver.get("/bookings/item-1", headers=headers(make_service_token, actor=OTHER))
+    assert other.status_code == 200
+    assert other.json() == {**own.json(), "related_to_me": False, "checked_at": ANY}
     response = receiver.get(
         "/bookings/my",
         headers=headers(make_service_token),

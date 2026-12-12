@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 
 from src.accounts_runtime import AccountsDep
-from src.auth import UserClaims, UserDep
+from src.auth import UserDep
 from src.clients.room_booking import CreateBookingRequest, PatchBookingRequest
 from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
@@ -90,20 +90,6 @@ async def _full_event_view(event: Event, accounts: InNoHassleAccounts) -> EventV
             )
         )
     return _event_view(event, participants)
-
-
-def _own_availability(event: Event, user: UserClaims) -> EventView:
-    participants = [
-        _participant_view(p, email=user.email, name=user.name, username=user.telegram_username)
-        for p in event.participants
-        if p.user_id == user.uid
-    ]
-    view = _event_view(event, participants)
-    if view.owner_id != user.uid:
-        view.owner_id = None
-    if view.booked_room:
-        view.booked_room = BookedRoom(room_id=view.booked_room.room_id)
-    return view
 
 
 def _event_summary(event: Event) -> EventSummary:
@@ -601,11 +587,9 @@ async def get_participating_meetings(
         status.HTTP_404_NOT_FOUND: {"description": "Meeting not found"},
     },
 )
-async def get_meeting(meeting_ref: str, auth: UserOrAiDep, accounts: AccountsDep) -> EventView:
+async def get_meeting(meeting_ref: str, _: UserOrAiDep, accounts: AccountsDep) -> EventView:
     """Get meeting details and participants' availability."""
     event = await _get_meeting_or_404(meeting_ref)
-    if auth.via_ai:
-        return _own_availability(event, auth.user)
     return await _full_event_view(event, accounts)
 
 
@@ -737,8 +721,6 @@ async def update_participant(
     _ensure_active(event)
 
     event = await events_repo.update_participant(event, participant_in, user_id=auth.user.uid)
-    if auth.via_ai:
-        return _own_availability(event, auth.user)
     return await _full_event_view(event, accounts)
 
 

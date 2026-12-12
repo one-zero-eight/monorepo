@@ -144,35 +144,17 @@ def set_related_to_me(bookings: Booking, user_email: str) -> Booking: ...
 
 
 def set_related_to_me(bookings: list[Booking] | Booking, user_email: str) -> list[Booking] | Booking:
-    """
-    Set related_to_me field for bookings to True if the booking is related to the user, otherwise set it to False.
-    If the booking is not related to the user, set it to None. Note that original bookings are modified in place.
-    """
-
-    if isinstance(bookings, Booking):
-        bookings_to_set = [bookings]
-    else:
-        bookings_to_set = bookings
-
-    for booking in bookings_to_set:
-        if booking.attendees is None:  # We don't know whether the booking is related to the user, so we set it to None
-            booking.related_to_me = None
-        else:
-            for attendee in booking.attendees:
-                if attendee.email == user_email:
-                    booking.related_to_me = True
-                    break
-            else:
-                booking.related_to_me = False
-
-    return bookings
+    """Compute the viewer's flag without modifying shared Exchange cache entries."""
+    if isinstance(bookings, list):
+        return [set_related_to_me(booking, user_email) for booking in bookings]
+    attendees = bookings.attendees
+    related = None if attendees is None else any(attendee.email == user_email for attendee in attendees)
+    return bookings.model_copy(update={"related_to_me": related})
 
 
 def apply_related_to_me(bookings: list[Booking], auth: BookingViewer) -> list[Booking]:
-    # Exchange caches are shared; a request must not leave another actor's flag behind.
-    projected = [booking.model_copy(deep=True, update={"related_to_me": None}) for booking in bookings]
     if auth.room is not None:
-        return projected
+        return [booking.model_copy(update={"related_to_me": None}) for booking in bookings]
     if auth.user is None:
         raise RuntimeError("User is not authenticated")
-    return set_related_to_me(projected, auth.user.email)
+    return set_related_to_me(bookings, auth.user.email)
