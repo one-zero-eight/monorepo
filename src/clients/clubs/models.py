@@ -93,13 +93,6 @@ class Leader(BaseModel):
     telegram_alias: str | None
 
 
-class OwnedClub(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    club_id: str
-    title: str
-
-
 class PublicClub(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 

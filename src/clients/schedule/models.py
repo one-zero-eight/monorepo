@@ -77,4 +77,4 @@ class ViewUser(BaseModel):
     room_bookings_hidden: bool
     ai_calendar_hidden: bool
     moodle_userid: int | None = None
-    moodle_calendar_authtoken: str | None = None
+    has_moodle_token: bool = False

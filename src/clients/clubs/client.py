@@ -20,7 +20,6 @@ from src.clients.clubs.models import (
     ClubView,
     HTTPValidationError,
     Leader,
-    OwnedClub,
     PublicClub,
     PydanticObjectId,
 )
@@ -99,6 +98,132 @@ class ClubsClient:
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 403:
                 detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+
+            raise ApiError(response.status_code, response.text, response=response)
+        except ClientError:
+            raise
+        except Exception as error:
+            validation_error = ResponseValidationError(
+                response.status_code, response, error
+            )
+            raise validation_error from error
+
+    async def clubs_get_club_info(
+        self,
+        id: PydanticObjectId,
+        x__innohassle__user__id: str | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> ClubView:
+        try:
+            path = "/clubs/by-id/{id}"
+            path = path.replace("{id}", serialize_path("id", id))
+
+            headers = dict(self._headers)
+            set_header(headers, "Accept", "application/json", default=True)
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+
+        except ClientError:
+            raise
+        except Exception as error:
+            raise RequestValidationError(error) from error
+
+        try:
+            response = await self._client.request(
+                method=HttpMethods.GET,
+                url=f"{self._base_url}{path}",
+                headers=headers,
+                timeout=self._timeout if timeout is None else timeout,
+            )
+        except ClientError:
+            raise
+        except Exception as error:
+            raise TransportError(error) from error
+
+        try:
+            if response.status_code == 200:
+                return ClubView.model_validate(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 404:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 422:
+                detail = HTTPValidationError.model_validate(response.json())
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 503:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+
+            raise ApiError(response.status_code, response.text, response=response)
+        except ClientError:
+            raise
+        except Exception as error:
+            validation_error = ResponseValidationError(
+                response.status_code, response, error
+            )
+            raise validation_error from error
+
+    async def clubs_get_club_info_by_slug(
+        self,
+        slug: str,
+        x__innohassle__user__id: str | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> ClubView:
+        try:
+            path = "/clubs/by-slug/{slug}"
+            path = path.replace("{slug}", serialize_path("slug", slug))
+
+            headers = dict(self._headers)
+            set_header(headers, "Accept", "application/json", default=True)
+            if x__innohassle__user__id is not None:
+                set_header(
+                    headers, "X-Innohassle-User-Id", serialize_simple(x__innohassle__user__id)
+                )
+
+        except ClientError:
+            raise
+        except Exception as error:
+            raise RequestValidationError(error) from error
+
+        try:
+            response = await self._client.request(
+                method=HttpMethods.GET,
+                url=f"{self._base_url}{path}",
+                headers=headers,
+                timeout=self._timeout if timeout is None else timeout,
+            )
+        except ClientError:
+            raise
+        except Exception as error:
+            raise TransportError(error) from error
+
+        try:
+            if response.status_code == 200:
+                return ClubView.model_validate(response.json())
+            if response.status_code == 401:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 403:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 404:
+                detail = None
+                raise ApiError(response.status_code, response.text, detail, response)
+            if response.status_code == 422:
+                detail = HTTPValidationError.model_validate(response.json())
                 raise ApiError(response.status_code, response.text, detail, response)
             if response.status_code == 503:
                 detail = None
@@ -251,63 +376,6 @@ class ClubsClient:
         try:
             if response.status_code == 200:
                 return PublicClub.model_validate(response.json())
-            if response.status_code == 401:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 403:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 422:
-                detail = HTTPValidationError.model_validate(response.json())
-                raise ApiError(response.status_code, response.text, detail, response)
-            if response.status_code == 503:
-                detail = None
-                raise ApiError(response.status_code, response.text, detail, response)
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def clubs_s2s_get_clubs_owned_by(
-        self,
-        innohassle_id: str,
-        *,
-        timeout: float | None = None,
-    ) -> list[OwnedClub]:
-        try:
-            path = "/s2s/clubs/owned-by/{innohassle_id}"
-            path = path.replace(
-                "{innohassle_id}", serialize_path("innohassle_id", innohassle_id)
-            )
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.GET,
-                url=f"{self._base_url}{path}",
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return TypeAdapter(list[OwnedClub]).validate_python(response.json())
             if response.status_code == 401:
                 detail = None
                 raise ApiError(response.status_code, response.text, detail, response)
