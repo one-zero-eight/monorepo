@@ -3,16 +3,18 @@ from typing import Annotated
 import httpx
 from fastapi import Depends, HTTPException, Request
 
-from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserJWT
+from src.auth import Accept, Auth, NoToken, ServiceJWT, UserDep, UserJWT
 from src.clients.events import EventsClient
 from src.clients.music_room import MusicRoomClient
 from src.clients.room_booking import RoomBookingClient
 from src.common_fastapi import require_integration
 from src.common_sqlalchemy import AsyncSessionDep
+from src.schedule.exceptions import ObjectNotFound
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
 from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from src.schedule.modules.tags.repository import SqlTagRepository
 from src.schedule.modules.users.repository import SqlUserRepository
+from src.schedule.modules.users.schemas import ViewUser
 
 
 async def get_schedule_assistant(request: Request) -> ScheduleAssistantClient:
@@ -76,11 +78,35 @@ def require_parser_or_admin(auth: Annotated[Auth, Depends(Accept(Parser, User))]
     return auth
 
 
-async def resolve_local_user(user: UserClaims, users: SqlUserRepository) -> int:
-    user_id = await users.fetch_user_id_or_create(user)
+ParserOrAdminDep = Annotated[Auth, Depends(require_parser_or_admin)]
+
+
+async def get_local_user_id(auth: UserDep, users: UserRepoDep) -> int:
+    user_id = await users.fetch_user_id_or_create(auth.user)
     if user_id is None:
-        raise HTTPException(401, "Unable to verify credentials")
+        raise HTTPException(409, "Schedule profile conflicts with another Accounts identity")
     return user_id
 
 
-ParserOrAdminDep = Annotated[Auth, Depends(require_parser_or_admin)]
+LocalUserIdDep = Annotated[int, Depends(get_local_user_id)]
+
+
+async def get_local_user(user_id: LocalUserIdDep, users: UserRepoDep) -> ViewUser:
+    """:raises HTTPException: 409 Schedule profile conflicts with another Accounts identity"""
+    user = await users.read(user_id)
+    if user is None:
+        raise ObjectNotFound()
+    return user
+
+
+async def get_local_user_or_ai(auth: UserOrAiDep, users: UserRepoDep) -> ViewUser:
+    """
+    :raises HTTPException: 404 Object not found
+    :raises HTTPException: 409 Schedule profile conflicts with another Accounts identity
+    """
+    user_id = await get_local_user_id(auth, users)
+    return await get_local_user(user_id, users)
+
+
+LocalUserDep = Annotated[ViewUser, Depends(get_local_user)]
+LocalUserOrAiDep = Annotated[ViewUser, Depends(get_local_user_or_ai)]

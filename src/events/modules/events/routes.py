@@ -8,7 +8,6 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from starlette.responses import RedirectResponse, Response
 
-from src.auth import PublicDep
 from src.events import repo as events_repo
 from src.events.calendars import published_calendar
 from src.events.clubs_client import ClubsDep
@@ -132,7 +131,7 @@ async def unpublish_event(id: PydanticObjectId, _: ModeratorDep) -> None:
 
 
 @router.get("/{id}/image")
-async def get_event_image(id: PydanticObjectId, _: PublicDep) -> RedirectResponse:
+async def get_event_image(id: PydanticObjectId) -> RedirectResponse:
     """Redirect to the event image in MinIO (public; for <img src>)."""
     _, public = await _get_published_or_404(id)
     image_id = public.data.image_id

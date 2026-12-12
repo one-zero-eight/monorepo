@@ -10,18 +10,18 @@ from pydantic import HttpUrl
 from starlette.responses import FileResponse, Response, StreamingResponse
 
 from src.accounts_runtime import AccountsDep
-from src.auth import PublicDep, UserDep
+from src.auth import UserDep
 from src.logging_ import logger
 from src.schedule.dependencies import (
     EventGroupRepoDep,
     EventsDep,
+    LocalUserDep,
+    LocalUserOrAiDep,
     MusicRoomDep,
     RoomBookingDep,
     ScheduleAssistantDep,
     SportHttpDep,
-    UserOrAiDep,
     UserRepoDep,
-    resolve_local_user,
 )
 from src.schedule.exceptions import EventGroupNotFoundException, ObjectNotFound
 from src.schedule.modules.ics.utils import (
@@ -53,16 +53,11 @@ router = APIRouter(prefix="", tags=["ICS"], route_class=AutoDeriveResponsesAPIRo
     tags=["Users"],
 )
 async def get_current_user_schedule(
-    auth: UserOrAiDep, users: UserRepoDep, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep
+    user: LocalUserOrAiDep, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep
 ) -> StreamingResponse:
     """
     Get schedule in ICS format for the current user
     """
-
-    user_id = await resolve_local_user(auth.user, users)
-    user = await users.read(user_id)
-    if user is None:
-        raise ObjectNotFound()
 
     ical_generator = await get_personal_event_groups_ics(user, event_groups, assistant)
 
@@ -89,7 +84,6 @@ async def get_user_schedule(
     users: UserRepoDep,
     event_groups: EventGroupRepoDep,
     assistant: ScheduleAssistantDep,
-    _: PublicDep,
 ) -> StreamingResponse:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/all.ics` resource
@@ -123,17 +117,10 @@ async def get_user_schedule(
     },
     tags=["Users"],
 )
-async def get_music_room_current_user_schedule(
-    auth: UserDep, users: UserRepoDep, *, music_room: MusicRoomDep
-) -> Response:
+async def get_music_room_current_user_schedule(user: LocalUserDep, *, music_room: MusicRoomDep) -> Response:
     """
     Get schedule in ICS format for the current user
     """
-
-    user_id = await resolve_local_user(auth.user, users)
-    user = await users.read(user_id)
-    if user is None:
-        raise ObjectNotFound()
 
     ical_bytes = await get_personal_music_room_ics(user, music_room=music_room)
 
@@ -152,7 +139,7 @@ async def get_music_room_current_user_schedule(
     tags=["Users"],
 )
 async def get_music_room_user_schedule(
-    user_id: int, access_key: str, users: UserRepoDep, _: PublicDep, *, music_room: MusicRoomDep
+    user_id: int, access_key: str, users: UserRepoDep, *, music_room: MusicRoomDep
 ) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/music-room.ics` resource
@@ -182,16 +169,11 @@ async def get_music_room_user_schedule(
     tags=["Users"],
 )
 async def get_sport_current_user_schedule(
-    auth: UserOrAiDep, users: UserRepoDep, accounts: AccountsDep, *, sport_http: SportHttpDep
+    user: LocalUserOrAiDep, accounts: AccountsDep, *, sport_http: SportHttpDep
 ) -> Response:
     """
     Get schedule in ICS format for the current user
     """
-
-    user_id = await resolve_local_user(auth.user, users)
-    user = await users.read(user_id)
-    if user is None:
-        raise ObjectNotFound()
 
     ical_bytes = await get_personal_sport_ics(user, accounts, sport_http=sport_http)
     return Response(content=ical_bytes, media_type="text/calendar")
@@ -209,7 +191,7 @@ async def get_sport_current_user_schedule(
     tags=["Users"],
 )
 async def get_sport_user_schedule(
-    user_id: int, access_key: str, users: UserRepoDep, _: PublicDep, accounts: AccountsDep, *, sport_http: SportHttpDep
+    user_id: int, access_key: str, users: UserRepoDep, accounts: AccountsDep, *, sport_http: SportHttpDep
 ) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/sport.ics` resource
@@ -238,15 +220,10 @@ async def get_sport_user_schedule(
     },
     tags=["Users"],
 )
-async def get_events_current_user_schedule(auth: UserDep, users: UserRepoDep, *, events: EventsDep) -> Response:
+async def get_events_current_user_schedule(user: LocalUserDep, *, events: EventsDep) -> Response:
     """
     Get schedule in ICS format for the current user
     """
-
-    user_id = await resolve_local_user(auth.user, users)
-    user = await users.read(user_id)
-    if user is None:
-        raise ObjectNotFound()
 
     ical_bytes = await get_personal_events_ics(user, events=events)
     return Response(content=ical_bytes, media_type="text/calendar")
@@ -263,9 +240,7 @@ async def get_events_current_user_schedule(auth: UserDep, users: UserRepoDep, *,
     },
     tags=["Users"],
 )
-async def get_events_user_schedule(
-    user_id: int, access_key: str, users: UserRepoDep, _: PublicDep, *, events: EventsDep
-) -> Response:
+async def get_events_user_schedule(user_id: int, access_key: str, users: UserRepoDep, *, events: EventsDep) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/events.ics` resource
     """
@@ -293,15 +268,10 @@ async def get_events_user_schedule(
     },
     tags=["Users"],
 )
-async def get_moodle_user_schedule(auth: UserDep, users: UserRepoDep) -> Response:
+async def get_moodle_user_schedule(user: LocalUserDep) -> Response:
     """
     Get schedule in ICS format for the current user
     """
-
-    user_id = await resolve_local_user(auth.user, users)
-    user = await users.read(user_id)
-    if user is None:
-        raise ObjectNotFound()
 
     if user.moodle_userid is None or user.moodle_calendar_authtoken is None:
         raise HTTPException(status_code=404, detail="Moodle for user is not configured")
@@ -322,7 +292,7 @@ async def get_moodle_user_schedule(auth: UserDep, users: UserRepoDep) -> Respons
     },
     tags=["Users"],
 )
-async def get_moodle_current_user_schedule(user_id: int, access_key: str, users: UserRepoDep, _: PublicDep) -> Response:
+async def get_moodle_current_user_schedule(user_id: int, access_key: str, users: UserRepoDep) -> Response:
     """
     Get schedule in ICS format for the user; requires access key for `/users/{user_id}/moodle.ics` resource
     """
@@ -375,7 +345,7 @@ async def check_calendar_url(_: UserDep, calendar_url: HttpUrl) -> Response:
     },
     tags=["Users"],
 )
-async def get_user_linked_schedule(user_id: int, linked_alias: str, users: UserRepoDep, _: PublicDep) -> Response:
+async def get_user_linked_schedule(user_id: int, linked_alias: str, users: UserRepoDep) -> Response:
     """
     Get schedule in ICS format for the user
     """
@@ -407,7 +377,7 @@ async def get_user_linked_schedule(user_id: int, linked_alias: str, users: UserR
     },
     response_class=Response,
 )
-async def get_music_room_schedule(_: PublicDep, *, music_room: MusicRoomDep) -> Response:
+async def get_music_room_schedule(*, music_room: MusicRoomDep) -> Response:
     """
     Get schedule in ICS format for the music room
     """
@@ -427,7 +397,7 @@ async def get_music_room_schedule(_: PublicDep, *, music_room: MusicRoomDep) -> 
         503: {"description": "Events integration is disabled"},
     },
 )
-async def get_events_schedule(_: PublicDep, only_published: bool = True, *, events: EventsDep) -> Response:
+async def get_events_schedule(only_published: bool = True, *, events: EventsDep) -> Response:
     """
     Get schedule in ICS format for events.
     By default, returns only active non-draft events.
@@ -454,7 +424,6 @@ async def get_event_group_ics_by_alias(
     export_type: str,
     event_group_alias: str,
     event_groups: EventGroupRepoDep,
-    _: PublicDep,
     assistant: ScheduleAssistantDep,
     user_agent: Annotated[str | None, Header()] = None,
 ):
@@ -511,16 +480,10 @@ async def get_event_group_ics_by_alias(
         **ObjectNotFound.responses,
     },
 )
-async def get_current_user_room_bookings(
-    auth: UserDep, users: UserRepoDep, *, room_booking: RoomBookingDep
-) -> Response:
+async def get_current_user_room_bookings(user: LocalUserDep, *, room_booking: RoomBookingDep) -> Response:
     """
     Get bookings in ICS format for the room bookings
     """
-    user_id = await resolve_local_user(auth.user, users)
-    user = await users.read(user_id)
-    if user is None:
-        raise ObjectNotFound()
 
     ical_bytes = await get_personal_room_bookings(user, room_booking=room_booking)
     return Response(content=ical_bytes, media_type="text/calendar")
@@ -537,7 +500,7 @@ async def get_current_user_room_bookings(
     },
 )
 async def get_user_room_bookings(
-    user_id: int, access_key: str, users: UserRepoDep, _: PublicDep, *, room_booking: RoomBookingDep
+    user_id: int, access_key: str, users: UserRepoDep, *, room_booking: RoomBookingDep
 ) -> Response:
     """
     Get bookings in ICS format for the room bookings;

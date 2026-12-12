@@ -5,7 +5,6 @@ from fastapi import APIRouter, Body
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import BaseModel
 
-from src.auth import PublicDep
 from src.schedule.dependencies import ParserDep, TagRepoDep
 from src.schedule.modules.tags.schemas import CreateTag, ViewTag
 
@@ -22,7 +21,7 @@ class ListTagsResponse(BaseModel):
         200: {"description": "List of event groups", "model": ListTagsResponse},
     },
 )
-async def list_tags(tag_repo: TagRepoDep, _: PublicDep) -> ListTagsResponse:
+async def list_tags(tag_repo: TagRepoDep) -> ListTagsResponse:
     """
     Get a list of all tags
     """

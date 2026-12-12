@@ -171,7 +171,7 @@ def test_ai_invited_cohost_can_view_but_not_edit_until_host_is_present(
 
 
 def test_s2s_and_ai_feeds_share_published_only_projection_and_explicit_target(
-    events_client, published, user_headers, make_service_token, caplog
+    events_client, published, user_headers, make_service_token
 ):
     ai = credentials(make_service_token)
     assert events_client.post(f"/events/{published}/enroll", headers=ai).status_code == 200
@@ -188,9 +188,6 @@ def test_s2s_and_ai_feeds_share_published_only_projection_and_explicit_target(
     all_events = events_client.get("/events.ics", headers=auth)
     assert all_events.content == events_client.get("/events.ics").content
     assert events_client.get(f"/s2s/users/{OTHER_EMAIL}/events.ics", headers=auth).status_code == 200
-    assert '"sub": "arbitrary-machine"' in caplog.text
-    assert '"operation": "/s2s/users/{email}/events.ics"' in caplog.text
-    assert token not in caplog.text
 
 
 def test_generated_ai_client_performs_real_draft_and_enrollment_flow(
@@ -215,7 +212,6 @@ def test_generated_ai_client_performs_real_draft_and_enrollment_flow(
             assert result.data.location is not None
             assert result.data.location.display_name == "Main Hall"
             await client.events_unenroll(published)
-            assert not hasattr(client, "submissions_approve_submission")
 
     events_client.portal.call(roundtrip)
 

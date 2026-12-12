@@ -3,7 +3,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from starlette.responses import RedirectResponse
 
-from src.auth import PublicDep, UserDep
+from src.auth import UserDep
 from src.events import repo as events_repo
 from src.events.clubs_client import ClubsDep
 from src.events.dependencies import ModeratorDep, resolve_user_roles
@@ -82,7 +82,7 @@ async def get_submission(id: PydanticObjectId, auth: UserDep, clubs_client: Club
 
 
 @router.get("/{id}/image")
-async def get_submission_image(id: PydanticObjectId, _: PublicDep) -> RedirectResponse:
+async def get_submission_image(id: PydanticObjectId) -> RedirectResponse:
     """Redirect to the submission image in MinIO (public; for <img src>)."""
     _event, submission = await _get_submission_or_404(id)
     image_id = submission.data.image_id

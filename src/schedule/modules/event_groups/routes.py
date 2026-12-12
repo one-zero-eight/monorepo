@@ -8,7 +8,6 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from sqlalchemy.exc import IntegrityError
 from starlette.responses import JSONResponse
 
-from src.auth import PublicDep
 from src.schedule.dependencies import EventGroupRepoDep, ParserDep, PublicOrAiOrParserDep, ScheduleAssistantDep
 from src.schedule.exceptions import (
     EventGroupNotFoundException,
@@ -87,7 +86,7 @@ async def update_event_group(
         **EventGroupNotFoundException.responses,
     },
 )
-async def find_event_group_by_path(path: str, event_groups: EventGroupRepoDep, _: PublicDep) -> ViewEventGroup:
+async def find_event_group_by_path(path: str, event_groups: EventGroupRepoDep) -> ViewEventGroup:
     """
     Get event group info by path
     """
@@ -107,7 +106,7 @@ async def find_event_group_by_path(path: str, event_groups: EventGroupRepoDep, _
     },
 )
 async def find_event_group_by_alias(
-    alias: str, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep, _: PublicDep
+    alias: str, event_groups: EventGroupRepoDep, assistant: ScheduleAssistantDep
 ) -> ViewEventGroup:
     """
     Get event group info by alias
@@ -168,7 +167,7 @@ async def delete_event_group_by_tag_alias(tag_alias: str, _: ParserDep, event_gr
         **EventGroupNotFoundException.responses,
     },
 )
-async def get_event_group(event_group_id: int, event_groups: EventGroupRepoDep, _: PublicDep) -> ViewEventGroup:
+async def get_event_group(event_group_id: int, event_groups: EventGroupRepoDep) -> ViewEventGroup:
     """
     Get event group info by id
     """

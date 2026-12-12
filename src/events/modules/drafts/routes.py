@@ -10,7 +10,7 @@ from PIL import Image
 from starlette.responses import RedirectResponse
 
 from src.accounts_runtime import AccountsDep
-from src.auth import PublicDep, UserDep
+from src.auth import UserDep
 from src.events import repo as events_repo
 from src.events.clubs_client import ClubsDep
 from src.events.config import settings
@@ -404,7 +404,7 @@ async def upload_image(
 
 
 @router.get("/{id}/image")
-async def get_draft_image(id: PydanticObjectId, _: PublicDep) -> RedirectResponse:
+async def get_draft_image(id: PydanticObjectId) -> RedirectResponse:
     """Redirect to the draft image in MinIO (public; for <img src>)."""
     event = await events_repo.get(id)
     if event is None:

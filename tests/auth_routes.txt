@@ -18,14 +18,14 @@ board_games POST /users/change_role UserJWT
 clubs DELETE /clubs/by-id/{id} UserJWT
 clubs GET /clubs/ UserJWT, ServiceJWT(clubs/ai-tools, act_sub=uid), NoToken
 clubs GET /clubs/by-id/{id} UserJWT, NoToken
-clubs GET /clubs/by-id/{id}/logo UserJWT, NoToken
+clubs GET /clubs/by-id/{id}/logo -
 clubs GET /clubs/by-id/{id}/pending-logo UserJWT
 clubs GET /clubs/by-slug/{slug} UserJWT, NoToken
-clubs GET /clubs/description-images/{image_id} UserJWT, NoToken
+clubs GET /clubs/description-images/{image_id} -
 clubs GET /clubs/pending-updates UserJWT
 clubs GET /leaders/ UserJWT, ServiceJWT(clubs/ai-tools, act_sub=uid), NoToken
-clubs GET /leaders/by-club-id/{id} UserJWT, NoToken
-clubs GET /leaders/by-club-slug/{slug} UserJWT, NoToken
+clubs GET /leaders/by-club-id/{id} -
+clubs GET /leaders/by-club-slug/{slug} -
 clubs GET /s2s/clubs/ ServiceJWT(clubs/s2s, act_sub=all)
 clubs GET /s2s/clubs/by-id/{id} ServiceJWT(clubs/s2s, act_sub=all)
 clubs GET /s2s/clubs/owned-by/{innohassle_id} ServiceJWT(clubs/s2s, act_sub=all), ServiceJWT(clubs/s2s, act_sub=uid)
@@ -47,16 +47,16 @@ events DELETE /events/{id} UserJWT
 events DELETE /submissions/{id} UserJWT
 events GET /drafts/ UserJWT
 events GET /drafts/{id} UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
-events GET /drafts/{id}/image UserJWT, NoToken
+events GET /drafts/{id}/image -
 events GET /events.ics UserJWT, ServiceJWT(events/s2s, act_sub=all), NoToken
 events GET /events/ UserJWT, ServiceJWT(events/ai-tools, act_sub=uid), NoToken
 events GET /events/{id} UserJWT, ServiceJWT(events/ai-tools, act_sub=uid), NoToken
-events GET /events/{id}/image UserJWT, NoToken
-events GET /locales UserJWT, NoToken
+events GET /events/{id}/image -
+events GET /locales -
 events GET /s2s/users/{email}/events.ics ServiceJWT(events/s2s, act_sub=all)
 events GET /submissions/ UserJWT
 events GET /submissions/{id} UserJWT
-events GET /submissions/{id}/image UserJWT, NoToken
+events GET /submissions/{id}/image -
 events GET /users/me UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
 events GET /users/me/events.ics UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
 events PATCH /drafts/{id} UserJWT, ServiceJWT(events/ai-tools, act_sub=uid)
@@ -98,11 +98,10 @@ guard POST /google/files/{slug}/cleanup UserJWT
 guard POST /google/files/{slug}/joins UserJWT
 guard PUT /google/files/{slug}/joins/{user_id}/role UserJWT
 guard PUT /google/files/{slug}/role UserJWT
-maps GET /pdf UserJWT, NoToken
+maps GET /pdf -
 maps GET /scenes/ UserJWT, ServiceJWT(maps/ai-tools, act_sub=uid), NoToken
 maps GET /scenes/areas/search UserJWT, ServiceJWT(maps/ai-tools, act_sub=uid), NoToken
 music_room DELETE /bookings/{booking_id} UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid)
-music_room GET /auth/is_user_exists UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
 music_room GET /bookings/daily_bookings UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid), NoToken
 music_room GET /bookings/form_schedule UserJWT, ServiceJWT(music-room/bot, act_sub=uid), NoToken
 music_room GET /bookings/my_bookings UserJWT, ServiceJWT(music-room/bot, act_sub=uid), ServiceJWT(music-room/ai-tools, act_sub=uid)
@@ -120,7 +119,6 @@ music_room POST /bookings/ UserJWT, ServiceJWT(music-room/bot, act_sub=uid), Ser
 music_room POST /users/is_using_music_room UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
 music_room POST /users/me/fill_profile UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
 music_room POST /users/set_status UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
-music_room POST /users/sync_telegram_alias UserJWT, ServiceJWT(music-room/bot, act_sub=uid)
 music_room_bot POST /s2s/booking/notify ServiceJWT(music-room-bot/s2s, act_sub=all)
 printers GET /print/get_file UserJWT, ServiceJWT(printers/bot, act_sub=uid)
 printers GET /print/get_printer_status UserJWT, ServiceJWT(printers/bot, act_sub=uid)
@@ -179,14 +177,14 @@ schedule DELETE /users/me/favorites UserJWT
 schedule DELETE /users/me/linked UserJWT
 schedule DELETE /users/me/schedule-access-key UserJWT
 schedule GET /event-groups/ UserJWT, ServiceJWT(schedule/ai-tools, act_sub=uid), ServiceJWT(schedule/import-schedule, act_sub=all), NoToken
-schedule GET /event-groups/by-alias UserJWT, NoToken
-schedule GET /event-groups/by-path UserJWT, NoToken
-schedule GET /event-groups/{event_group_id} UserJWT, NoToken
-schedule GET /events.ics UserJWT, NoToken
+schedule GET /event-groups/by-alias -
+schedule GET /event-groups/by-path -
+schedule GET /event-groups/{event_group_id} -
+schedule GET /events.ics -
 schedule GET /get-predefined-data ServiceJWT(schedule/import-schedule, act_sub=all), UserJWT
 schedule GET /me/check-calendar-url-to-link UserJWT
-schedule GET /music-room.ics UserJWT, NoToken
-schedule GET /tags/ UserJWT, NoToken
+schedule GET /music-room.ics -
+schedule GET /tags/ -
 schedule GET /users/me UserJWT, ServiceJWT(schedule/ai-tools, act_sub=uid)
 schedule GET /users/me/all.ics UserJWT, ServiceJWT(schedule/ai-tools, act_sub=uid)
 schedule GET /users/me/events.ics UserJWT
@@ -197,16 +195,16 @@ schedule GET /users/me/room-bookings.ics UserJWT
 schedule GET /users/me/schedule-access-keys UserJWT
 schedule GET /users/me/sport.ics UserJWT, ServiceJWT(schedule/ai-tools, act_sub=uid)
 schedule GET /users/me/workshops.ics UserJWT
-schedule GET /users/{user_id}/all.ics UserJWT, NoToken
-schedule GET /users/{user_id}/events.ics UserJWT, NoToken
-schedule GET /users/{user_id}/linked/{linked_alias}.ics UserJWT, NoToken
-schedule GET /users/{user_id}/moodle.ics UserJWT, NoToken
-schedule GET /users/{user_id}/music-room.ics UserJWT, NoToken
-schedule GET /users/{user_id}/room-bookings.ics UserJWT, NoToken
-schedule GET /users/{user_id}/sport.ics UserJWT, NoToken
-schedule GET /users/{user_id}/workshops.ics UserJWT, NoToken
-schedule GET /workshops.ics UserJWT, NoToken
-schedule GET /{event_group_alias}.ics UserJWT, NoToken
+schedule GET /users/{user_id}/all.ics -
+schedule GET /users/{user_id}/events.ics -
+schedule GET /users/{user_id}/linked/{linked_alias}.ics -
+schedule GET /users/{user_id}/moodle.ics -
+schedule GET /users/{user_id}/music-room.ics -
+schedule GET /users/{user_id}/room-bookings.ics -
+schedule GET /users/{user_id}/sport.ics -
+schedule GET /users/{user_id}/workshops.ics -
+schedule GET /workshops.ics -
+schedule GET /{event_group_alias}.ics -
 schedule PATCH /users/me/linked UserJWT
 schedule POST /event-groups/ ServiceJWT(schedule/import-schedule, act_sub=all)
 schedule POST /event-groups/batch-create-or-read ServiceJWT(schedule/import-schedule, act_sub=all)

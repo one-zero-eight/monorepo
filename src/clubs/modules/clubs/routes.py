@@ -228,7 +228,7 @@ async def _resolve_club_access(club: Club, innohassle_id: str) -> tuple[bool, bo
     },
     response_class=RedirectResponse,
 )
-async def get_club_logo(id: PydanticObjectId, _: PublicDep) -> RedirectResponse:
+async def get_club_logo(id: PydanticObjectId) -> RedirectResponse:
     """Get club info."""
     club = await clubs_repo.read(id)
     if not club:
@@ -348,7 +348,7 @@ class DescriptionImageUploadResponse(BaseSchema):
     },
     response_class=RedirectResponse,
 )
-async def get_description_image(image_id: str, _: PublicDep) -> RedirectResponse:
+async def get_description_image(image_id: str) -> RedirectResponse:
     """Get a club description image."""
     if not description_images_repo.exists(image_id):
         raise HTTPException(status_code=404, detail="Image not found")

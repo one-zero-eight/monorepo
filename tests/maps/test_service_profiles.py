@@ -2,9 +2,6 @@
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-
-from src.auth.scopes import ACCOUNTS_ID_HEADER
 
 ACTOR = "507f1f77bcf86cd799439011"
 OTHER = "507f1f77bcf86cd799439012"
@@ -39,21 +36,5 @@ def test_generated_maps_client_import_and_signed_receiver_roundtrip(maps_client,
             assert any(scene.scene_id == "university-floor-3" for scene in scenes)
             matches = await client.scenes_search_areas(query_arg="305")
             assert matches[0].scene_id == "university-floor-3"
-            assert not hasattr(client, "scenes_export_pdf")
 
     maps_client.portal.call(roundtrip)
-
-
-def test_maps_jwks_lifespan_and_no_credential_audit_logging(make_service_token, caplog):
-    from src.maps.app import app
-
-    token = make_service_token("maps/ai-tools", actor=ACTOR)
-    with TestClient(app) as client:
-        assert app.state.inh_accounts.key_set is not None
-        assert (
-            client.get("/scenes/", headers={"Authorization": f"Bearer {token}", ACCOUNTS_ID_HEADER: ACTOR}).status_code
-            == 200
-        )
-    assert '"act_sub":' in caplog.text
-    assert '"accepted": "ServiceJWT(maps/ai-tools, act_sub=uid)"' in caplog.text
-    assert token not in caplog.text

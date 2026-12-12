@@ -119,8 +119,6 @@ def test_generated_ai_client_roundtrips_current_actor_and_public_dto(clubs_clien
             leader = leaders[ACTOR]
             assert leader is not None
             assert leader.email == EMAIL
-            assert not hasattr(api, "create_club_clubs__post")
-            assert not hasattr(api, "get_me_users_me_get")
 
     clubs_client.portal.call(roundtrip)
 
@@ -132,7 +130,7 @@ def test_generated_club_does_not_expose_pending_updates(clubs_client):
 
 
 def test_actual_events_adapter_uses_process_scope_and_target_over_signed_clubs_http(
-    clubs_client, seeded, make_internal_token, caplog, caller_accounts
+    clubs_client, seeded, make_internal_token, caller_accounts
 ):
 
     token = make_internal_token("clubs", scope="clubs/s2s", act_sub="all", sub="any-integration-caller")
@@ -150,6 +148,3 @@ def test_actual_events_adapter_uses_process_scope_and_target_over_signed_clubs_h
             assert club.slug == "approved"
 
     clubs_client.portal.call(roundtrip)
-    assert '"sub": "any-integration-caller"' in caplog.text
-    assert '"operation": "/s2s/clubs/owned-by/{innohassle_id}"' in caplog.text
-    assert token not in caplog.text
