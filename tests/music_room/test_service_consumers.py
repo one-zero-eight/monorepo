@@ -9,6 +9,7 @@ from icalendar import Calendar
 from PIL import Image
 from pydantic import SecretStr
 
+from src.auth.service_to_service import ServiceToServiceAuth, service_client
 from src.clients.music_room import TransportError, UserStatus
 from src.common_config import ServiceToServiceSettings
 from src.music_room_bot.api_client import MusicRoomApi
@@ -24,20 +25,15 @@ def test_actual_bot_adapter_registration_self_booking_png_usage_alias_and_backgr
     caller_accounts.api_key = SecretStr("inh_svc_music-room-bot-test-only")
 
     async def workflow():
-        api = MusicRoomApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/music-room/v0"))
-        api.start(
-            caller_accounts,
-            http=httpx.AsyncClient(
-                transport=gateway_transport(
-                    music_room_client.app,
-                    "music-room",
-                    {"inh_svc_music-room-bot-test-only": "music-room/bot music-room/s2s"},
-                    inh_accounts_mock_users,
-                    make_internal_token,
-                )
-            ),
+        integration = ServiceToServiceSettings(api_url="https://api.innohassle.ru/music-room/v0")
+        transport = gateway_transport(
+            music_room_client.app,
+            "music-room",
+            {"inh_svc_music-room-bot-test-only": "music-room/bot music-room/s2s"},
+            inh_accounts_mock_users,
+            make_internal_token,
         )
-        try:
+        async with service_client(caller_accounts, integration, "music-room", MusicRoomApi, transport=transport) as api:
             assert (await api.start_registration(REGISTERED_TELEGRAM_ID))[0] is True
             assert (await api.start_registration(REGISTERED_TELEGRAM_ID))[0] is False
             assert (await api.start_registration(4242))[0] is None
@@ -76,8 +72,6 @@ def test_actual_bot_adapter_registration_self_booking_png_usage_alias_and_backgr
             assert await api.submit_still_using_answer(REGISTERED_TELEGRAM_ID, False)
             me = await api.get_me(REGISTERED_TELEGRAM_ID)
             assert me is not None and me.is_using_music_room is False
-        finally:
-            await api.aclose()
 
     music_room_client.portal.call(workflow)
 
@@ -93,20 +87,15 @@ def test_actual_admin_adapter_checks_requester_role_not_target_or_accounts_privi
     set_role(music_room_client, registered_user["id"], UserStatus.ADMIN)
 
     async def workflow():
-        api = MusicRoomApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/music-room/v0"))
-        api.start(
-            caller_accounts,
-            http=httpx.AsyncClient(
-                transport=gateway_transport(
-                    music_room_client.app,
-                    "music-room",
-                    {"inh_svc_music-room-bot-test-only": "music-room/bot music-room/s2s"},
-                    inh_accounts_mock_users,
-                    make_internal_token,
-                )
-            ),
+        integration = ServiceToServiceSettings(api_url="https://api.innohassle.ru/music-room/v0")
+        transport = gateway_transport(
+            music_room_client.app,
+            "music-room",
+            {"inh_svc_music-room-bot-test-only": "music-room/bot music-room/s2s"},
+            inh_accounts_mock_users,
+            make_internal_token,
         )
-        try:
+        async with service_client(caller_accounts, integration, "music-room", MusicRoomApi, transport=transport) as api:
             assert await api.set_user_status(REGISTERED_TELEGRAM_ID, 2002, UserStatus.SENIOR)
             target = await api.get_me(2002)
             assert target is not None and target.status == UserStatus.SENIOR
@@ -116,8 +105,6 @@ def test_actual_admin_adapter_checks_requester_role_not_target_or_accounts_privi
             assert await api.get_user(2002, telegram_id=REGISTERED_TELEGRAM_ID) is None
             assert await api.get_user(REGISTERED_TELEGRAM_ID, telegram_id=2002) is not None
             assert await api.export_users(REGISTERED_TELEGRAM_ID) is not None
-        finally:
-            await api.aclose()
 
     music_room_client.portal.call(workflow)
 
@@ -125,7 +112,6 @@ def test_actual_admin_adapter_checks_requester_role_not_target_or_accounts_privi
 def test_schedule_adapter_actual_process_s2s_general_and_explicit_email_calendars(
     music_room_client, registered_user, bot_user_headers, make_internal_token, caller_accounts
 ):
-    from src.auth.service_to_service import service_client
     from src.clients.music_room import MusicRoomClient
     from src.schedule.modules.ics import utils
     from src.schedule.modules.users.schemas import ViewUser
@@ -176,12 +162,13 @@ async def test_bot_mutation_timeout_is_not_resent(caller_accounts):
         captured.append(request)
         raise httpx.ReadTimeout("Unknown mutation outcome", request=request)
 
-    api = MusicRoomApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/music-room/v0"))
-    http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
-    api.start(caller_accounts, http=http)
-    try:
+    auth = ServiceToServiceAuth(
+        caller_accounts,
+        ServiceToServiceSettings(api_url="https://api.innohassle.ru/music-room/v0"),
+        audience="music-room",
+    )
+    async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(boundary)) as http:
+        api = MusicRoomApi(http, auth.api_url)
         with pytest.raises(TransportError, match="Unknown mutation outcome"):
             await api.set_user_status(1001, 1002, UserStatus.SENIOR)
         assert len(captured) == 1
-    finally:
-        await api.aclose()

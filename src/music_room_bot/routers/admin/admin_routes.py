@@ -12,7 +12,7 @@ from aiogram_dialog.widgets.text import Const, Format
 
 from src.clients.music_room import UserStatus
 from src.common_aiogram import callback_message, event_user
-from src.music_room_bot.api_client import api_client
+from src.music_room_bot.api_client import MusicRoomApi
 from src.music_room_bot.constants import admin_commands, bot_commands
 from src.music_room_bot.i18n import I18NFormat
 from src.music_room_bot.routers.admin import router
@@ -25,7 +25,9 @@ class StatusFilter(Filter):
     def __init__(self, status: list[UserStatus] | None = None):
         self._status = status
 
-    async def __call__(self, event: TelegramObject, event_from_user: User) -> bool | dict[str, Any]:
+    async def __call__(
+        self, event: TelegramObject, event_from_user: User, api_client: MusicRoomApi
+    ) -> bool | dict[str, Any]:
         telegram_id = event_from_user.id
         user = await api_client.get_me(telegram_id=telegram_id)
         if user is None:
@@ -51,7 +53,7 @@ async def enable_admin_mode(message: types.Message, bot: Bot):
 
 
 @router.message(Command("export_users"), StatusFilter([UserStatus.LORD, UserStatus.ADMIN]))
-async def export_users(message: types.Message):
+async def export_users(message: types.Message, api_client: MusicRoomApi):
     response = await api_client.export_users(event_user(message).id)
     if response:
         bytes_, filename = response
@@ -73,6 +75,7 @@ async def change_status(message: types.Message, dialog_manager: DialogManager):
 async def on_username_input(
     message: types.Message, _widget: ManagedTextInput[str], dialog_manager: DialogManager, username: str
 ):
+    api_client: MusicRoomApi = dialog_manager.middleware_data["api_client"]
     username = username.lstrip("@")
     user = await api_client.get_user(event_user(message).id, alias=username)
     if not user:
@@ -89,6 +92,7 @@ async def on_username_input(
 async def on_status_selected(
     callback: types.CallbackQuery, _widget: Select, dialog_manager: DialogManager, new_status: str
 ):
+    api_client: MusicRoomApi = dialog_manager.middleware_data["api_client"]
     user_tg_id = dialog_manager.dialog_data["user_tg_id"]
 
     success = await api_client.set_user_status(
@@ -115,6 +119,7 @@ CUSTOM_STATUSES = [status for status in UserStatus if status != UserStatus.FREE]
 
 
 async def get_users_with_status(dialog_manager: DialogManager, event_from_user: User, **_kwargs):
+    api_client: MusicRoomApi = dialog_manager.middleware_data["api_client"]
     users = await api_client.get_all_users(event_from_user.id)
 
     grouped: dict[UserStatus, list[str]] = {}

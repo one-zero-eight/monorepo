@@ -8,12 +8,14 @@ from aiogram.types import (
 )
 
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 
 
 class InnohassleUserFilter(Filter):
-    async def __call__(self, event: TelegramObject, event_from_user: User) -> bool | dict[str, Any]:
+    async def __call__(
+        self, event: TelegramObject, event_from_user: User, api_client: PrintersApi
+    ) -> bool | dict[str, Any]:
         telegram_id = event_from_user.id
         innohassle_user_id = await api_client.get_innohassle_user_id(telegram_id)
         if innohassle_user_id is None:

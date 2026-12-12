@@ -10,6 +10,7 @@ import pytest
 import respx
 from pydantic import SecretStr
 
+from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.printers import PrintingOptions, Scanner, ScanningOptions, TransportError
 from src.common_config import ServiceToServiceSettings
 from src.printers_bot.api_client import PrintersApi
@@ -199,10 +200,11 @@ async def test_bot_transport_process_credential_actor_concurrency_bodies_and_lon
             return httpx.Response(200, json="urn:uuid:test")
         return httpx.Response(200, json=[])
 
-    api = PrintersApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru"))
-    http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
-    api.start(caller_accounts, http=http)
-    try:
+    auth = ServiceToServiceAuth(
+        caller_accounts, ServiceToServiceSettings(api_url="https://api.innohassle.ru"), audience="printers"
+    )
+    async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(boundary)) as http:
+        api = PrintersApi(http, auth.api_url)
         await asyncio.gather(api.get_printers_list(3001), api.get_printers_list(3002))
         await api.prepare_document(3001, "input.pdf", io.BytesIO(b"%PDF-test"))
         await api.get_prepared_document(3001, "prepared.pdf")
@@ -220,8 +222,6 @@ async def test_bot_transport_process_credential_actor_concurrency_bodies_and_lon
         assert json.loads(captured[4].content)["printing_options"]["copies"] == "2"
         assert json.loads(captured[5].content)["scanning_options"]["crop"] == "true"
         assert captured[5].headers["X-Telegram-User-Id"] == "3002"
-    finally:
-        await api.aclose()
 
 
 @pytest.mark.asyncio
@@ -232,12 +232,11 @@ async def test_uncertain_print_mutation_is_not_resent(caller_accounts):
         captured.append(request)
         raise httpx.ReadTimeout("Unknown print outcome", request=request)
 
-    api = PrintersApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru"))
-    http = httpx.AsyncClient(transport=httpx.MockTransport(boundary))
-    api.start(caller_accounts, http=http)
-    try:
+    auth = ServiceToServiceAuth(
+        caller_accounts, ServiceToServiceSettings(api_url="https://api.innohassle.ru"), audience="printers"
+    )
+    async with httpx.AsyncClient(auth=auth, transport=httpx.MockTransport(boundary)) as http:
+        api = PrintersApi(http, auth.api_url)
         with pytest.raises(TransportError, match="Unknown print outcome"):
             await api.begin_job(3001, "prepared.pdf", "test", PrintingOptions())
         assert len(captured) == 1
-    finally:
-        await api.aclose()

@@ -13,7 +13,7 @@ from src.common_aiogram import accessible_message, callback_message, event_user
 from src.common_datetime import moscow_today
 from src.logging_ import logger
 from src.music_room_bot import constants
-from src.music_room_bot.api_client import api_client
+from src.music_room_bot.api_client import MusicRoomApi
 
 router = Router(name="schedule")
 
@@ -40,7 +40,7 @@ def get_image_schedule_kb() -> types.InlineKeyboardMarkup:
 @router.message(
     any_state, (F.text == constants.image_schedule_message) | (F.text == constants.image_schedule_message_en)
 )
-async def get_image_schedule(message: types.Message):
+async def get_image_schedule(message: types.Message, api_client: MusicRoomApi):
     start_of_week = get_start_of_week()
     image_bytes = await api_client.get_image_schedule(start_of_week, event_user(message).id)
     if image_bytes is None:
@@ -69,7 +69,7 @@ def get_start_of_week(current_week=True):
 
 
 @router.callback_query(ImageScheduleCallbackData.filter(F.key))
-async def get_image_schedule_for_current_week(callback: types.CallbackQuery, bot: Bot):
+async def get_image_schedule_for_current_week(callback: types.CallbackQuery, bot: Bot, api_client: MusicRoomApi):
     await callback.answer()
     choice = callback.data
     chat_id = callback.from_user.id

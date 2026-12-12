@@ -6,7 +6,7 @@ from aiogram.filters.callback_data import CallbackData
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_states import PrintWork
 from src.printers_bot.routers.printing.printing_tools import (
@@ -99,7 +99,11 @@ def sub(integers: map) -> int:
 
 @router.callback_query(PrintWork.setup_pages, PagesActionCallback.filter())
 async def handle_pages_action(
-    callback: CallbackQuery, callback_data: PagesActionCallback, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery,
+    callback_data: PagesActionCallback,
+    state: PrinterFSMContext,
+    bot: Bot,
+    api_client: PrintersApi,
 ):
     await callback.answer()
 
@@ -120,7 +124,7 @@ async def handle_pages_action(
 
 
 @router.message(PrintWork.setup_pages)
-async def change_settings_pages(message: Message, state: PrinterFSMContext, bot: Bot):
+async def change_settings_pages(message: Message, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi):
     await message.delete()
     data = await state.get_data()
     if message.text == "all":

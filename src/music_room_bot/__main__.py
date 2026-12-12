@@ -11,7 +11,6 @@ os.chdir(BASE_DIR)
 
 import uvicorn  # noqa: E402
 
-from src.music_room_bot.api_client import api_client  # noqa: E402
 from src.music_room_bot.app import bot, dp, run_polling, run_receptionist_notifications  # noqa: E402
 from src.music_room_bot.config import settings  # noqa: E402
 from src.music_room_bot.webserver import app  # noqa: E402
@@ -48,14 +47,15 @@ async def main() -> None:
     previous_handlers = {sig: signal.signal(sig, lambda *_: stopped.set()) for sig in (signal.SIGINT, signal.SIGTERM)}
     server_task = asyncio.create_task(server.serve(), name="webserver")
     tasks = [
-        asyncio.create_task(run_after_server_start(server, run_polling), name="polling"),
+        asyncio.create_task(run_after_server_start(server, lambda: run_polling(app.state.api_client)), name="polling"),
         server_task,
         asyncio.create_task(stopped.wait(), name="shutdown-signal"),
     ]
     if settings.users and settings.notification_time:
         tasks.append(
             asyncio.create_task(
-                run_after_server_start(server, run_receptionist_notifications), name="receptionist-notifications"
+                run_after_server_start(server, lambda: run_receptionist_notifications(app.state.api_client)),
+                name="receptionist-notifications",
             )
         )
     try:
@@ -74,7 +74,6 @@ async def main() -> None:
         for sig, previous in previous_handlers.items():
             signal.signal(sig, previous)
         await dp.storage.close()
-        await api_client.aclose()
         await bot.session.close()
 
 

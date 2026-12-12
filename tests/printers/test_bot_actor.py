@@ -18,8 +18,10 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.methods import TelegramMethod
 from aiogram.types import CallbackQuery, Chat, Document, File, Message, Update, User
 
+from src.auth.service_to_service import ServiceToServiceAuth
 from src.clients.printers import PrintingOptions, ScanningOptions
-from src.printers_bot.api_client import api_client
+from src.common_config import ServiceToServiceSettings
+from src.printers_bot.api_client import PrintersApi
 from src.printers_bot.entry_filters import CallbackFromConfirmationMessageFilter
 from src.printers_bot.fsm_context import PrinterFSMContext, PrinterFSMContextMiddleware
 from src.printers_bot.routers import tools
@@ -106,7 +108,9 @@ class TelegramBoundary(BaseSession):
 
 @asynccontextmanager
 async def flow(app, monkeypatch, users, make_internal_token, printers_bot_accounts):
-    monkeypatch.setattr(api_client.integration, "api_url", "https://api.innohassle.ru")
+    auth = ServiceToServiceAuth(
+        printers_bot_accounts, ServiceToServiceSettings(api_url="https://api.innohassle.ru"), audience="printers"
+    )
     captured = []
 
     async def capture(request):
@@ -147,13 +151,14 @@ async def flow(app, monkeypatch, users, make_internal_token, printers_bot_accoun
     async with (
         Bot(PRINTERS_BOT_TOKEN, session=session) as bot,
         httpx.AsyncClient(
+            auth=auth,
             transport=gateway_transport(
                 app, "printers", {"inh_svc_printers-bot-test-only": "printers/bot"}, users, make_internal_token
             ),
             event_hooks={"request": [capture]},
         ) as http,
     ):
-        api_client.start(printers_bot_accounts, http=http)
+        dispatcher["api_client"] = PrintersApi(http, auth.api_url)
         with respx.mock(assert_all_called=False, assert_all_mocked=False) as equipment:
             equipment.head("http://printer.test:631").respond(405)
             equipment.get("http://printer.test:631").respond(200, text="<html></html>")
@@ -172,7 +177,6 @@ async def flow(app, monkeypatch, users, make_internal_token, printers_bot_accoun
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
-                await api_client.aclose()
                 await dispatcher.storage.close()
 
 
@@ -323,6 +327,7 @@ def test_group_command_interrupts_only_own_print_or_scan_work(
 ):
     async def scenario():
         async with bot_flow() as (dispatcher, bot, telegram, captured):
+            api_client = dispatcher["api_client"]
             chat_id = -1009000
             owner = context(dispatcher, bot, chat_id, 3001)
             foreign = context(dispatcher, bot, chat_id, 3002)

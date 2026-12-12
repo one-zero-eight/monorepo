@@ -10,7 +10,7 @@ from aiogram.types import (
 )
 
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_states import PrintWork
 from src.printers_bot.routers.printing.printing_tools import (
@@ -62,7 +62,7 @@ async def job_settings_layout(callback: CallbackQuery, state: PrinterFSMContext,
 
 @router.callback_query(PrintWork.setup_layout, LayoutCallback.filter())
 async def apply_settings_layout(
-    callback: CallbackQuery, callback_data: LayoutCallback, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery, callback_data: LayoutCallback, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi
 ):
     data = await state.update_data(number_up=callback_data.number_up)
     await discard_job_settings_message(data, callback_message(callback), state, bot)

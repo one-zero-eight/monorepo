@@ -1,5 +1,6 @@
 import asyncio
 import time as tm
+from functools import partial
 from typing import get_args
 
 from aiogram import Bot, F, Router, flags
@@ -16,7 +17,7 @@ from aiogram.types import (
 
 from src.clients.printers import ApiError, ScanningOptions
 from src.common_aiogram import accessible_message, callback_message
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersApi
 from src.printers_bot.entry_filters import CallbackFromConfirmationMessageFilter
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.interrupts import gracefully_interrupt_state
@@ -46,8 +47,8 @@ router = Router(name="scanning")
 
 
 @router.message(Command("scan"))
-async def command_scan_handler(message: Message, state: PrinterFSMContext, bot: Bot):
-    await gracefully_interrupt_state(message, state, bot)
+async def command_scan_handler(message: Message, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi):
+    await gracefully_interrupt_state(message, state, bot, api_client=api_client)
     await state.set_state(ScanWork.settings_menu)
 
     data = await state.update_data(quality="300", scan_sides="false", crop="false")
@@ -66,35 +67,44 @@ async def command_scan_handler(message: Message, state: PrinterFSMContext, bot: 
     await make_expiring(msg)
 
     if data.get("scanner") is None:
-        await start_scanner_setup(message, state, bot)
+        await start_scanner_setup(message, state, bot, api_client=api_client)
     elif data["mode"] is None:
         await start_scan_mode_setup(message, state, bot)
 
 
 @router.callback_query(CallbackFromConfirmationMessageFilter(), ScanConfigureCallback.filter(F.menu == "cancel"))
-async def scan_options_cancel(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot):
+async def scan_options_cancel(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi):
     await callback.answer()
     await cancel_expiring(callback_message(callback))
     data = await state.get_data()
     await discard_job_settings_message(data, callback_message(callback), state, bot)
-    await gracefully_interrupt_scanning_state(callback, state, bot)
+    await gracefully_interrupt_scanning_state(callback, state, bot, api_client=api_client)
     await go_to_default_state(callback, state)
 
 
 @router.callback_query(CallbackFromConfirmationMessageFilter(), ScanConfigureCallback.filter(F.menu == "start"))
 @flags.chat_action(ChatAction.UPLOAD_DOCUMENT)
 async def start_new_scan_handler(
-    callback: CallbackQuery, state: PrinterFSMContext, bot: Bot, pretending_callback_message: Message | None = None
+    callback: CallbackQuery,
+    state: PrinterFSMContext,
+    bot: Bot,
+    pretending_callback_message: Message | None = None,
+    *,
+    api_client: PrintersApi,
 ):
     data = await state.update_data(scan_server_name=None, scan_result_pages_count=None, scan_name=None)
     await discard_job_settings_message(data, pretending_callback_message or callback_message(callback), state, bot)
-    await continue_scan_handler(callback, state, pretending_callback_message)
+    await continue_scan_handler(callback, state, pretending_callback_message, api_client=api_client)
 
 
 @router.callback_query(CallbackFromConfirmationMessageFilter(), ScanningPausedCallback.filter(F.menu == "scan-more"))
 @flags.chat_action(ChatAction.UPLOAD_DOCUMENT)
 async def continue_scan_handler(
-    callback: CallbackQuery, state: PrinterFSMContext, pretending_callback_message: Message | None = None
+    callback: CallbackQuery,
+    state: PrinterFSMContext,
+    pretending_callback_message: Message | None = None,
+    *,
+    api_client: PrintersApi,
 ):
     message: Message = pretending_callback_message or accessible_message(callback)
     await callback.answer()
@@ -202,7 +212,7 @@ async def continue_scan_handler(
 @router.callback_query(CallbackFromConfirmationMessageFilter(), ScanningPausedCallback.filter(F.menu == "scan-new"))
 @flags.chat_action(ChatAction.UPLOAD_DOCUMENT)
 async def send_new_started_scan_confirmation_message_handler(
-    callback: CallbackQuery, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi
 ):
     data = await state.update_data(scan_server_name=None, scan_result_pages_count=None, scan_name=None)
     scanner_status = await api_client.get_scanner_status(state.key.user_id, data.get("scanner"))
@@ -211,12 +221,16 @@ async def send_new_started_scan_confirmation_message_handler(
     text = format_scanning_message(data, scanner_status, "starting")
     msg = await callback_message(callback).answer(text)
     await state.update_data(confirmation_message_id=msg.message_id)
-    await start_new_scan_handler(callback, state, bot, msg)
+    await start_new_scan_handler(callback, state, bot, msg, api_client=api_client)
 
 
 @router.callback_query(CallbackFromConfirmationMessageFilter(), ScanningPausedCallback.filter(F.menu == "remove-last"))
 async def scanning_paused_remove_last_handler(
-    callback: CallbackQuery, callback_data: ScanningPausedCallback, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery,
+    callback_data: ScanningPausedCallback,
+    state: PrinterFSMContext,
+    bot: Bot,
+    api_client: PrintersApi,
 ):
     await callback.answer()
     await cancel_expiring(callback_message(callback))
@@ -251,7 +265,9 @@ async def scanning_paused_remove_last_handler(
 
 
 @router.callback_query(CallbackFromConfirmationMessageFilter(), ScanningPausedCallback.filter(F.menu == "finish"))
-async def scanning_paused_finish_handler(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot):
+async def scanning_paused_finish_handler(
+    callback: CallbackQuery, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi
+):
     await callback.answer()
     await cancel_expiring(callback_message(callback))
     data = await state.get_data()
@@ -271,13 +287,17 @@ async def scanning_paused_finish_handler(callback: CallbackQuery, state: Printer
     ~StateFilter(ScanWork.settings_menu), CallbackFromConfirmationMessageFilter(), ScanConfigureCallback.filter()
 )
 async def switch_settings_option(
-    callback: CallbackQuery, callback_data: ScanConfigureCallback, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery,
+    callback_data: ScanConfigureCallback,
+    state: PrinterFSMContext,
+    bot: Bot,
+    api_client: PrintersApi,
 ):
     await callback.answer()
     await discard_job_settings_message(await state.get_data(), callback_message(callback), state, bot)
     await [
         start_scan_mode_setup,
-        start_scanner_setup,
+        partial(start_scanner_setup, api_client=api_client),
         start_quality_setup,
         start_scan_sides_setup,
         start_scan_crop_setup,

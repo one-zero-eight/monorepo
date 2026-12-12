@@ -3,11 +3,13 @@ from typing import Any
 from aiogram.filters import Filter
 from aiogram.types import TelegramObject, User
 
-from src.music_room_bot.api_client import api_client
+from src.music_room_bot.api_client import MusicRoomApi
 
 
 class RegisteredUserFilter(Filter):
-    async def __call__(self, event: TelegramObject, event_from_user: User) -> bool | dict[str, Any]:
+    async def __call__(
+        self, event: TelegramObject, event_from_user: User, api_client: MusicRoomApi
+    ) -> bool | dict[str, Any]:
         telegram_id = event_from_user.id
         username = event_from_user.username
 

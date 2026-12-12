@@ -24,6 +24,7 @@ from sqlalchemy import delete, insert
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from src.auth.service_to_service import service_client
 from src.clients.printers import PrintingOptions, ScanningOptions
 from src.common_config import ServiceToServiceSettings
 from src.common_datetime import moscow_now, moscow_today
@@ -251,19 +252,16 @@ def test_separate_process_workflows_and_single_notification_owner(
 
                 local.route(host="api.innohassle.ru", path__startswith="/music-room/v0/").mock(side_effect=forward)
                 local.route(host="api.innohassle.ru", path__startswith="/printers/v0/").mock(side_effect=forward)
-                music = MusicRoomApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/music-room/v0"))
-                printers = PrintersApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/printers/v0"))
-                music.start(
-                    InNoHassleAccounts(
-                        service_name="music-room-bot", environment="testing", api_key="inh_svc_music-bot-test-only"
-                    )
+                music_accounts = InNoHassleAccounts(
+                    service_name="music-room-bot", environment="testing", api_key="inh_svc_music-bot-test-only"
                 )
-                printers.start(
-                    InNoHassleAccounts(
-                        service_name="printers-bot", environment="testing", api_key="inh_svc_printers-bot-test-only"
-                    )
+                printer_accounts = InNoHassleAccounts(
+                    service_name="printers-bot", environment="testing", api_key="inh_svc_printers-bot-test-only"
                 )
-                try:
+                async with (
+                    service_client(music_accounts, ServiceToServiceSettings(), "music-room", MusicRoomApi) as music,
+                    service_client(printer_accounts, ServiceToServiceSettings(), "printers", PrintersApi) as printers,
+                ):
                     musician = await music.get_me(1001)
                     assert musician is not None and musician.email == "test-user-1@innopolis.university"
                     image = await music.get_image_schedule(moscow_today(), 1001)
@@ -295,9 +293,6 @@ def test_separate_process_workflows_and_single_notification_owner(
                     ) as pdf:
                         assert len(pdf) == 5
                     await printers.delete_scanned_file(1001, result.filename)
-                finally:
-                    await music.aclose()
-                    await printers.aclose()
 
             asyncio.run(workflows())
             events = json.loads(events_path.read_text())

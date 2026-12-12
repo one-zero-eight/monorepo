@@ -6,6 +6,7 @@ from aiogram.fsm.state import State, StatesGroup, any_state
 from aiogram.types import LoginUrl, Message
 from aiogram.utils.i18n import gettext as _
 
+from src.music_room_bot.api_client import MusicRoomApi
 from src.music_room_bot.config import settings
 from src.music_room_bot.constants import rules_confirmation_message
 from src.music_room_bot.filters import EmptyUsernameFilter, RegisteredUserFilter
@@ -31,8 +32,7 @@ async def empty_username(__, bot: Bot, state: FSMContext, event_from_user: types
 
 @router.message(any_state, ~RegisteredUserFilter())
 @router.callback_query(any_state, ~RegisteredUserFilter())
-async def not_registered(__, bot: Bot, state: FSMContext, event_from_user: types.User):
-    from src.music_room_bot.api_client import api_client
+async def not_registered(__, bot: Bot, state: FSMContext, event_from_user: types.User, api_client: MusicRoomApi):
 
     bot_name = (await bot.me()).username
     is_new_user, _detail = await api_client.start_registration(event_from_user.id)
@@ -124,8 +124,9 @@ async def confirm_rules(message: Message, state: FSMContext):
 # (see `start_booking`); viewing bookings and other read-only actions stay available.
 # Commands (/menu, /my_bookings, ...) are let through so the user is never trapped here.
 @router.message(RegistrationStates.russian_name_requested, ~F.text.startswith("/"))
-async def set_russian_name(message: Message, bot: Bot, state: FSMContext, event_from_user: types.User):
-    from src.music_room_bot.api_client import api_client
+async def set_russian_name(
+    message: Message, bot: Bot, state: FSMContext, event_from_user: types.User, api_client: MusicRoomApi
+):
 
     name = (message.text or "").strip()
     if not is_russian_name(name):

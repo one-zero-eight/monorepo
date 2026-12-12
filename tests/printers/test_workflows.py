@@ -8,6 +8,7 @@ import pytest
 import respx
 from fastapi.testclient import TestClient
 
+from src.auth.service_to_service import service_client
 from src.clients.printers import ApiError, PrintingOptions, Scanner, ScanningOptions
 from src.common_config import ServiceToServiceSettings
 from src.printers_bot.api_client import PrintersApi
@@ -25,20 +26,17 @@ def test_prepare_print_cancel_and_user_isolation(
     printers_client: TestClient, cups_server: Mock, make_internal_token, inh_accounts_mock_users, printers_bot_accounts
 ):
     async def scenario() -> None:
-        api = PrintersApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/printers/v0"))
-        api.start(
-            printers_bot_accounts,
-            http=httpx.AsyncClient(
-                transport=gateway_transport(
-                    printers_client.app,
-                    "printers",
-                    {"inh_svc_printers-bot-test-only": "printers/bot"},
-                    inh_accounts_mock_users,
-                    make_internal_token,
-                )
-            ),
+        integration = ServiceToServiceSettings(api_url="https://api.innohassle.ru/printers/v0")
+        transport = gateway_transport(
+            printers_client.app,
+            "printers",
+            {"inh_svc_printers-bot-test-only": "printers/bot"},
+            inh_accounts_mock_users,
+            make_internal_token,
         )
-        try:
+        async with service_client(
+            printers_bot_accounts, integration, "printers", PrintersApi, transport=transport
+        ) as api:
             prepared = await api.prepare_document(3001, "scan.pdf", io.BytesIO(SCANS.read_bytes()))
             assert prepared.pages == 5
             downloaded = await api.get_prepared_document(3001, prepared.filename)
@@ -76,8 +74,6 @@ def test_prepare_print_cancel_and_user_isolation(
             await api.cancel_not_started_job(3001, another.filename)
             with pytest.raises(ApiError):
                 await api.get_prepared_document(3001, another.filename)
-        finally:
-            await api.aclose()
 
     assert printers_client.portal is not None
     printers_client.portal.call(scenario)
@@ -87,24 +83,21 @@ def test_manual_and_adf_scan_merge_remove_and_crop(
     printers_client: TestClient, make_internal_token, inh_accounts_mock_users, printers_bot_accounts
 ):
     async def scenario() -> None:
-        api = PrintersApi(ServiceToServiceSettings(api_url="https://api.innohassle.ru/printers/v0"))
-        api.start(
-            printers_bot_accounts,
-            http=httpx.AsyncClient(
-                transport=gateway_transport(
-                    printers_client.app,
-                    "printers",
-                    {"inh_svc_printers-bot-test-only": "printers/bot"},
-                    inh_accounts_mock_users,
-                    make_internal_token,
-                )
-            ),
+        integration = ServiceToServiceSettings(api_url="https://api.innohassle.ru/printers/v0")
+        transport = gateway_transport(
+            printers_client.app,
+            "printers",
+            {"inh_svc_printers-bot-test-only": "printers/bot"},
+            inh_accounts_mock_users,
+            make_internal_token,
         )
         scanner = Scanner(display_name="Test scanner", name="test-scanner", escl="https://scanner.test/eSCL")
         scan_bytes = SCANS.read_bytes()
         with pymupdf.open(stream=scan_bytes, filetype="pdf") as original:
             expected_pages = page_digests(original)
-        try:
+        async with service_client(
+            printers_bot_accounts, integration, "printers", PrintersApi, transport=transport
+        ) as api:
             with respx.mock(assert_all_called=True, assert_all_mocked=False) as equipment:
                 start = equipment.post("https://scanner.test/eSCL/ScanJobs").respond(
                     201, headers={"Location": "/eSCL/ScanJobs/urn:uuid:test-job"}
@@ -139,8 +132,6 @@ def test_manual_and_adf_scan_merge_remove_and_crop(
                 assert cropped is not None and cropped.page_count == 5
                 await api.delete_scanned_file(3001, cropped.filename)
                 await api.cancel_manual_scan(3001, scanner, job)
-        finally:
-            await api.aclose()
 
     assert printers_client.portal is not None
     printers_client.portal.call(scenario)

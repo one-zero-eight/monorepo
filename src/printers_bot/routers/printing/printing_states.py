@@ -6,7 +6,7 @@ from aiogram.types import CallbackQuery, Message
 from src.clients.printers import ApiError
 from src.common_aiogram import callback_message
 from src.logging_ import logger
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_tools import (
     discard_job_settings_message,
@@ -29,7 +29,7 @@ class PrintWork(StatesGroup):
 
 
 async def gracefully_interrupt_printing_state(
-    callback_or_message: CallbackQuery | Message, state: PrinterFSMContext, bot: Bot
+    callback_or_message: CallbackQuery | Message, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi
 ):
     current_state = await state.get_state()
     data = await state.get_data()

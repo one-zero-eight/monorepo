@@ -40,7 +40,8 @@ async def test_supervisor_stops_all_services_and_closes_resources(reason: str, m
             finally:
                 observed.append("webserver-stopped")
 
-    async def polling() -> None:
+    async def polling(api_client) -> None:
+        assert api_client is api
         try:
             if reason == "polling":
                 return
@@ -52,18 +53,18 @@ async def test_supervisor_stops_all_services_and_closes_resources(reason: str, m
         finally:
             observed.append("polling-stopped")
 
-    async def scheduler() -> None:
+    async def scheduler(api_client) -> None:
+        assert api_client is api
         try:
             await asyncio.Event().wait()
         finally:
             observed.append("scheduler-stopped")
 
-    storage, http, bot_session = AsyncMock(), AsyncMock(), AsyncMock()
+    storage, api, bot_session = AsyncMock(), object(), AsyncMock()
     monkeypatch.setattr(entrypoint, "NotificationServer", Server)
-    monkeypatch.setattr(entrypoint, "app", SimpleNamespace(state=SimpleNamespace()))
+    monkeypatch.setattr(entrypoint, "app", SimpleNamespace(state=SimpleNamespace(api_client=api)))
     monkeypatch.setattr(entrypoint, "bot", SimpleNamespace(session=bot_session))
     monkeypatch.setattr(entrypoint, "dp", SimpleNamespace(storage=storage))
-    monkeypatch.setattr(entrypoint, "api_client", http)
     monkeypatch.setattr(entrypoint, "run_polling", polling)
     monkeypatch.setattr(entrypoint, "run_receptionist_notifications", scheduler)
     monkeypatch.setattr(entrypoint.settings, "users", [1001])
@@ -77,5 +78,4 @@ async def test_supervisor_stops_all_services_and_closes_resources(reason: str, m
         assert sorted(observed) == ["polling-stopped", "scheduler-stopped", "webserver-stopped"]
     assert signal.getsignal(signal.SIGTERM) is previous_signal_handler
     storage.close.assert_awaited_once()
-    http.aclose.assert_awaited_once()
     bot_session.close.assert_awaited_once()

@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import time as tm
+from functools import partial
 from typing import get_args
 
 import aiogram.exceptions
@@ -22,7 +23,7 @@ from src.clients.printers import ApiError, PrintingOptions
 from src.common_aiogram import accessible_message, callback_message
 from src.logging_ import logger
 from src.printers_bot import shared_messages
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersApi
 from src.printers_bot.entry_filters import CallbackFromConfirmationMessageFilter
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.interrupts import gracefully_interrupt_state
@@ -56,8 +57,8 @@ async def album_handler(messages: list[Message]):
 
 @router.message(F.document | F.photo)
 @flags.chat_action("upload_document")
-async def document_handler(message: Message, state: PrinterFSMContext, bot: Bot):
-    await gracefully_interrupt_state(message, state, bot)
+async def document_handler(message: Message, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi):
+    await gracefully_interrupt_state(message, state, bot, api_client=api_client)
 
     file_size, file_telegram_identifier, file_telegram_name = await retrieve_sent_file_properties(message)
     if not all([file_size, file_telegram_identifier, file_telegram_name]):
@@ -105,7 +106,7 @@ async def document_handler(message: Message, state: PrinterFSMContext, bot: Bot)
 
     # Start printer choice if printer is not set
     if data.get("printer") is None:
-        await start_printer_setup(message, state, bot)
+        await start_printer_setup(message, state, bot, api_client=api_client)
 
     # Attach document to the message
     document = await api_client.get_prepared_document(state.key.user_id, data["filename"])
@@ -130,7 +131,9 @@ async def document_handler(message: Message, state: PrinterFSMContext, bot: Bot)
 
 
 @router.callback_query(CallbackFromConfirmationMessageFilter(), MenuCallback.filter(F.menu == "cancel"))
-async def cancel_print_configuration_handler(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot):
+async def cancel_print_configuration_handler(
+    callback: CallbackQuery, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi
+):
     await callback.answer()
 
     data = await state.get_data()
@@ -151,7 +154,7 @@ async def cancel_print_configuration_handler(callback: CallbackQuery, state: Pri
 
 @router.callback_query(CallbackFromConfirmationMessageFilter(), MenuCallback.filter(F.menu == "confirm"))
 @flags.chat_action("typing")
-async def start_print_handler(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot):
+async def start_print_handler(callback: CallbackQuery, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi):
     await cancel_expiring(callback_message(callback))
     await callback.answer()
     await state.set_state(PrintWork.printing)
@@ -266,7 +269,10 @@ async def start_print_handler(callback: CallbackQuery, state: PrinterFSMContext,
     CallbackFromConfirmationMessageFilter(), PrintWork.printing, MenuDuringPrintingCallback.filter(F.menu == "cancel")
 )
 async def cancel_print_handler(
-    callback: CallbackQuery, callback_data: MenuDuringPrintingCallback, state: PrinterFSMContext
+    callback: CallbackQuery,
+    callback_data: MenuDuringPrintingCallback,
+    state: PrinterFSMContext,
+    api_client: PrintersApi,
 ):
     job_id = callback_data.job_id
     data = await state.get_data()
@@ -283,18 +289,22 @@ async def cancel_print_handler(
     F.reply_to_message,
     lambda message: message.reply_to_message.content_type in (ContentType.DOCUMENT, ContentType.PHOTO),
 )
-async def reply_handler(message: Message, state: PrinterFSMContext, bot: Bot):
-    await document_handler(message.reply_to_message, state, bot)
+async def reply_handler(message: Message, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi):
+    await document_handler(message.reply_to_message, state, bot, api_client=api_client)
 
 
 @router.callback_query(
     ~StateFilter(PrintWork.settings_menu), CallbackFromConfirmationMessageFilter(), MenuCallback.filter()
 )
 async def switch_settings_option(
-    callback: CallbackQuery, callback_data: MenuCallback, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery, callback_data: MenuCallback, state: PrinterFSMContext, bot: Bot, api_client: PrintersApi
 ):
     await callback.answer()
     await discard_job_settings_message(await state.get_data(), callback_message(callback), state, bot)
-    await [start_printer_setup, start_copies_setup, start_pages_setup, start_sides_setup, start_layout_setup][
-        get_args(MenuCallback.model_fields["menu"].annotation).index(callback_data.menu)
-    ](callback, state, bot)
+    await [
+        partial(start_printer_setup, api_client=api_client),
+        start_copies_setup,
+        start_pages_setup,
+        start_sides_setup,
+        start_layout_setup,
+    ][get_args(MenuCallback.model_fields["menu"].annotation).index(callback_data.menu)](callback, state, bot)

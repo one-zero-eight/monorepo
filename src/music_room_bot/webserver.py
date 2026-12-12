@@ -54,10 +54,14 @@ async def notify_user_about_booking(booking: BookingInfo, _: S2SDep, request: Re
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.music_room_bot.api_client import api_client
+    from src.auth.service_to_service import service_client
+    from src.music_room_bot.api_client import MusicRoomApi
 
-    async with accounts_lifespan(app, "music-room-bot", settings.accounts, root_settings) as accounts:
-        api_client.start(accounts)
+    async with (
+        accounts_lifespan(app, "music-room-bot", settings.accounts, root_settings) as accounts,
+        service_client(accounts, settings.music_room_integration, "music-room", MusicRoomApi) as api_client,
+    ):
+        app.state.api_client = api_client
         yield
 
 
