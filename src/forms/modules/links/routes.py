@@ -22,7 +22,6 @@ from src.forms.modules.links.schemas import (
     ViewResolvedLink,
 )
 from src.forms.modules.links.signature import sign_payload, verify_signature
-from src.inh_accounts_sdk import inh_accounts
 
 router = APIRouter(
     prefix="/links",
@@ -80,7 +79,7 @@ async def create_link(link: CreateLink, auth: INH_TOKEN_AUTH) -> ViewLink:
     normalized_url = _validate_yandex_forms_url(link.form_url)
 
     existing_link = await link_repository.read_by_owner_and_form_url(
-        owner_innohassle_id=auth.innohassle_id,
+        owner_innohassle_id=auth.uid,
         form_url=normalized_url,
     )
     if existing_link is not None:
@@ -92,12 +91,12 @@ async def create_link(link: CreateLink, auth: INH_TOKEN_AUTH) -> ViewLink:
             await link_repository.create(
                 link=CreateLink(form_url=normalized_url),
                 slug=slug,
-                owner_innohassle_id=auth.innohassle_id,
+                owner_innohassle_id=auth.uid,
             )
             return ViewLink(slug=slug, short_path=f"/links/{slug}")
         except DuplicateKeyError:
             existing_link = await link_repository.read_by_owner_and_form_url(
-                owner_innohassle_id=auth.innohassle_id,
+                owner_innohassle_id=auth.uid,
                 form_url=normalized_url,
             )
             if existing_link is not None:
@@ -109,13 +108,13 @@ async def create_link(link: CreateLink, auth: INH_TOKEN_AUTH) -> ViewLink:
 
 @router.get("", responses={200: {"description": "Current user links"}})
 async def get_links(auth: INH_TOKEN_AUTH) -> list[ViewLinksItem]:
-    links = await link_repository.read_all_by_owner(owner_innohassle_id=auth.innohassle_id)
+    links = await link_repository.read_all_by_owner(owner_innohassle_id=auth.uid)
     return [ViewLinksItem(slug=link.slug, form_url=link.form_url, created_at=link.created_at) for link in links]
 
 
 @router.delete("/{slug}", responses={200: {"description": "Link deleted"}})
 async def delete_link(slug: str, auth: INH_TOKEN_AUTH) -> None:
-    deleted = await link_repository.delete_by_slug_and_owner(slug=slug, owner_innohassle_id=auth.innohassle_id)
+    deleted = await link_repository.delete_by_slug_and_owner(slug=slug, owner_innohassle_id=auth.uid)
     if not deleted:
         raise HTTPException(status_code=404, detail="Link not found")
 
@@ -126,19 +125,9 @@ async def resolve_link(slug: str, auth: INH_TOKEN_AUTH) -> ViewResolvedLink:
     if link is None:
         raise HTTPException(status_code=404, detail="Link not found")
 
-    user = await inh_accounts.get_user(innohassle_id=auth.innohassle_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    email = auth.email or ""
-    fio = ""
-    telegram = ""
-
-    if user.innopolis_info is not None:
-        email = user.innopolis_info.email or email
-        fio = user.innopolis_info.name or ""
-    if user.telegram_info is not None and user.telegram_info.username:
-        telegram = f"@{user.telegram_info.username}"
+    email = auth.email
+    fio = auth.name or ""
+    telegram = f"@{auth.telegram_username}" if auth.telegram_username else ""
 
     payload = SignaturePayload(email=email, fio=fio, telegram=telegram)
     signature = sign_payload(payload)
