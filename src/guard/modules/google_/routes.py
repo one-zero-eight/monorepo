@@ -89,7 +89,7 @@ async def create_file(
 
     try:
         logger.info(
-            f"Creating file | user_id={user_token_data.innohassle_id} "
+            f"Creating file | user_id={user_token_data.uid} "
             f"email={user_token_data.email} type={request.file_type} "
             f"title='{request.title}' role={request.default_role} "
             f"owner_gmail={request.owner_gmail}"
@@ -148,7 +148,7 @@ async def copy_file(
     """Copy an existing Google file to service account's drive and add it to the system."""
     try:
         logger.info(
-            f"Copying file | user_id={user_token_data.innohassle_id} "
+            f"Copying file | user_id={user_token_data.uid} "
             f"source_file_id={request.file_id} default_role={request.default_role} "
             f"owner_gmail={request.owner_gmail}"
         )
@@ -179,7 +179,7 @@ async def copy_file(
         join_link = generate_join_link(file.slug)
 
         logger.info(
-            f"File copied successfully | user_id={user_token_data.innohassle_id} "
+            f"File copied successfully | user_id={user_token_data.uid} "
             f"source_file_id={request.file_id} new_file_id={new_file_id}"
         )
 
@@ -208,7 +208,7 @@ async def delete_file(
         if not file:
             raise HTTPException(status_code=404, detail="File not found")
 
-        verify_file_ownership(file, user_token_data.innohassle_id)
+        verify_file_ownership(file, user_token_data.uid)
 
         deleted = await google_file_repository.delete_by_slug(slug)
         if not deleted:
@@ -233,10 +233,10 @@ async def update_file(
         if not file:
             raise HTTPException(status_code=404, detail="File not found")
 
-        verify_file_ownership(file, user_token_data.innohassle_id)
+        verify_file_ownership(file, user_token_data.uid)
 
         logger.info(
-            f"Updating file title | user_id={user_token_data.innohassle_id} "
+            f"Updating file title | user_id={user_token_data.uid} "
             f"slug={slug} old_title='{file.title}' new_title='{request.title}'"
         )
 
@@ -266,7 +266,7 @@ async def get_files(
 ) -> list[GoogleFile]:
     """Get all files for the user (brief info without joins and banned)."""
     try:
-        files = await google_file_repository.get_by_author_id(user_token_data.innohassle_id)
+        files = await google_file_repository.get_by_author_id(user_token_data.uid)
         result: list[GoogleFile] = []
         for file in files:
             if file.id is None:
@@ -289,7 +289,7 @@ async def get_files(
             )
         return result
     except Exception as e:  # noqa: BLE001
-        logger.error(f"Error getting files | user_id={user_token_data.innohassle_id} error={e}")
+        logger.error(f"Error getting files | user_id={user_token_data.uid} error={e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -305,7 +305,7 @@ async def get_file(
         if not file:
             raise HTTPException(status_code=404, detail="File not found")
 
-        verify_file_ownership(file, user_token_data.innohassle_id)
+        verify_file_ownership(file, user_token_data.uid)
         if file.id is None:
             raise RuntimeError("Stored Google file is missing its document ID")
 
@@ -359,7 +359,7 @@ async def join_file(
 
     try:
         logger.info(
-            f"Joining file | user_id={user_token_data.innohassle_id} "
+            f"Joining file | user_id={user_token_data.uid} "
             f"innomail={user_token_data.email} gmail={request.gmail} slug={slug}"
         )
 
@@ -371,8 +371,7 @@ async def join_file(
         )
 
         logger.info(
-            f"File joined successfully | user_id={user_token_data.innohassle_id} "
-            f"gmail={request.gmail} file_id={file.file_id}"
+            f"File joined successfully | user_id={user_token_data.uid} gmail={request.gmail} file_id={file.file_id}"
         )
 
         return JoinFileResponse(
@@ -381,9 +380,7 @@ async def join_file(
         )
 
     except HttpError as e:
-        logger.error(
-            f"Google API error | user_id={user_token_data.innohassle_id} gmail={request.gmail} slug={slug} error={e}"
-        )
+        logger.error(f"Google API error | user_id={user_token_data.uid} gmail={request.gmail} slug={slug} error={e}")
         if e.resp.status == 403:
             raise HTTPException(
                 status_code=403,
@@ -408,9 +405,7 @@ async def join_file(
         logger.error(f"Gmail already used: {e}")
         raise HTTPException(status_code=400, detail=f"Gmail {e.gmail} is already used by another user")
     except Exception as e:  # noqa: BLE001
-        logger.error(
-            f"Error joining file | user_id={user_token_data.innohassle_id} gmail={request.gmail} slug={slug} error={e}"
-        )
+        logger.error(f"Error joining file | user_id={user_token_data.uid} gmail={request.gmail} slug={slug} error={e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -428,7 +423,7 @@ async def ban_user(
         if not file:
             raise HTTPException(status_code=404, detail="File not found")
 
-        verify_file_ownership(file, user_token_data.innohassle_id)
+        verify_file_ownership(file, user_token_data.uid)
 
         joins_to_ban = [join for join in file.sso_joins if join.user_id == request.user_id]
 
@@ -437,7 +432,7 @@ async def ban_user(
 
         for join_to_ban in joins_to_ban:
             logger.info(
-                f"Banning user | author_id={user_token_data.innohassle_id} "
+                f"Banning user | author_id={user_token_data.uid} "
                 f"banned_user_id={join_to_ban.user_id} gmail={join_to_ban.gmail} slug={slug}"
             )
 
@@ -481,7 +476,7 @@ async def unban_user(
         if not file:
             raise HTTPException(status_code=404, detail="File not found")
 
-        verify_file_ownership(file, user_token_data.innohassle_id)
+        verify_file_ownership(file, user_token_data.uid)
 
         try:
             user_oid = PydanticObjectId(user_id)
@@ -508,7 +503,7 @@ async def cleanup_file_permissions(
         if not file:
             raise HTTPException(status_code=404, detail="File not found")
 
-        verify_file_ownership(file, user_token_data.innohassle_id)
+        verify_file_ownership(file, user_token_data.uid)
 
         from src.guard.modules.google_.service import drive_service
 
@@ -551,7 +546,7 @@ async def update_user_role(
         if not file:
             raise HTTPException(status_code=404, detail="File not found")
 
-        verify_file_ownership(file, user_token_data.innohassle_id)
+        verify_file_ownership(file, user_token_data.uid)
 
         try:
             user_oid = PydanticObjectId(user_id)
@@ -571,7 +566,7 @@ async def update_user_role(
             raise HTTPException(status_code=400, detail="User does not have a permission_id")
 
         logger.info(
-            f"Updating user role | author_id={user_token_data.innohassle_id} "
+            f"Updating user role | author_id={user_token_data.uid} "
             f"user_id={user_id} slug={slug} new_role={request.role}"
         )
 
@@ -605,11 +600,9 @@ async def update_default_role(
         if not file:
             raise HTTPException(status_code=404, detail="File not found")
 
-        verify_file_ownership(file, user_token_data.innohassle_id)
+        verify_file_ownership(file, user_token_data.uid)
 
-        logger.info(
-            f"Updating default role | author_id={user_token_data.innohassle_id} slug={slug} new_role={request.role}"
-        )
+        logger.info(f"Updating default role | author_id={user_token_data.uid} slug={slug} new_role={request.role}")
 
         updated_count = update_all_user_permissions(file.file_id, request.role, file.sso_joins)
 

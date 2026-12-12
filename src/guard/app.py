@@ -20,19 +20,17 @@ from .config import settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from src.accounts_runtime import accounts_lifespan
     from src.guard.mongo import document_models
-    from src.inh_accounts_sdk import inh_accounts
 
-    await inh_accounts.update_key_set()
+    async with accounts_lifespan(app, "guard", settings):
+        beanie_store = await setup_beanie(settings.mongo.uri, "guard", document_models)
+        app.state.beanie_store = beanie_store
 
-    beanie_store = await setup_beanie(settings.mongo.uri, "guard", document_models)
-    app.state.beanie_store = beanie_store
-
-    try:
-        yield
-    finally:
-        await inh_accounts.aclose()
-        await beanie_store.close()
+        try:
+            yield
+        finally:
+            await beanie_store.close()
 
 
 app = FastAPI(
