@@ -1,4 +1,4 @@
-"""Room bookings. AI clients see busy times for other users and can cancel only their own bookings."""
+"""Create, update and cancel room bookings."""
 
 __all__ = ["router"]
 

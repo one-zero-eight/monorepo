@@ -1,4 +1,4 @@
-"""Personal schedules from Sport v3, using a Sport token issued by Accounts."""
+"""Read a personal training schedule from Sport v3."""
 
 import datetime as dtm
 

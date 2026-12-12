@@ -1,4 +1,4 @@
-"""Shared Music Room ICS rendering; stable UID/window/time/binary semantics."""
+"""Build Music Room calendars for public and personal subscriptions."""
 
 import datetime as dtm
 from zlib import crc32

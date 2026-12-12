@@ -1,4 +1,4 @@
-"""Service-to-service integration endpoint: explicit owned-by target and a signed Accounts grant."""
+"""Check which clubs a service may look up by owner."""
 
 from fastapi.testclient import TestClient
 

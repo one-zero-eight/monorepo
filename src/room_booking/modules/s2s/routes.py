@@ -1,4 +1,4 @@
-"""Room feeds and bookings. Changes on behalf of a user require actor_user_id and follow that user’s access rules."""
+"""Read room calendars and manage bookings for a specified user."""
 
 import datetime as dtm
 from typing import Annotated

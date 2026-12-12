@@ -1,4 +1,4 @@
-"""Shared business logic: draft access, status, submission guardrails, conversions."""
+"""Check draft access and prepare events for publication."""
 
 import datetime as dtm
 import json

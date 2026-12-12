@@ -1,4 +1,4 @@
-"""Real dispatcher/FSM/handlers/client/API; only Telegram and equipment are fake."""
+"""Keep print and scan jobs separate for users in the same chat."""
 
 import asyncio
 import datetime as dtm

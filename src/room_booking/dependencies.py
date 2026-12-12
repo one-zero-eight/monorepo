@@ -1,4 +1,4 @@
-"""Room Booking policies: user/AI, explicit S2S actors, and the separate Room TV audience."""
+"""Resolve the user or display room for a booking request."""
 
 from dataclasses import dataclass
 from typing import Annotated

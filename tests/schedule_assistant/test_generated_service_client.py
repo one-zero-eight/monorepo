@@ -1,4 +1,4 @@
-"""Generated Assistant AI DTOs remain typed and match the actual receiving policy."""
+"""Read a student timetable through the generated client."""
 
 import datetime as dtm
 

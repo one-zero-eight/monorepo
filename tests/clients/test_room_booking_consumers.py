@@ -1,4 +1,4 @@
-"""Assistant's actual generated-client transport, including actorless BMP jobs."""
+"""Check how Schedule Assistant books and releases rooms."""
 
 import datetime as dtm
 import json

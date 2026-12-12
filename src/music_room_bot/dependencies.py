@@ -1,4 +1,4 @@
-"""Actorless notification delivery; Telegram token is never an API credential."""
+"""Authorize booking reminders sent by the Music Room service."""
 
 from typing import Annotated
 

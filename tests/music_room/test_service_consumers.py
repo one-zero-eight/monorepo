@@ -1,4 +1,4 @@
-"""Real generated sender-to-receiver workflows; no Telegram polling or delivery."""
+"""Exercise Music Room from the Telegram bot and Schedule."""
 
 import datetime as dtm
 import io

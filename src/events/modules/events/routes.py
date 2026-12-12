@@ -1,4 +1,4 @@
-"""Published events and enrollment. AI clients see attendance counts and their own enrollment."""
+"""Browse published events and manage enrollment."""
 
 import datetime as dtm
 from typing import Annotated

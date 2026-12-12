@@ -1,4 +1,4 @@
-"""Public and own-user calendar views; machine calendars live only under /s2s/."""
+"""Download public and personal Music Room calendars."""
 
 from fastapi import APIRouter, HTTPException, Response
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute

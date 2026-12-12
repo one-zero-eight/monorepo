@@ -1,4 +1,4 @@
-"""Service access to personal calendars and parser access."""
+"""Check personal calendar access and schedule imports."""
 
 import json
 

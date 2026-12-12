@@ -1,4 +1,4 @@
-"""Shared document export for role-checked user and actorless S2S wrappers."""
+"""Export the Music Room user list as a Word document."""
 
 import io
 

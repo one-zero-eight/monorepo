@@ -1,4 +1,4 @@
-"""Generated Schedule AI clients against the actual signed-token HTTP receiver."""
+"""Read personal calendars through the generated Schedule client."""
 
 import httpx
 import pytest

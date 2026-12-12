@@ -1,4 +1,4 @@
-"""Shared published-only ICS business projection for browser, own and S2S feeds."""
+"""Export published events to iCalendar."""
 
 from src.clients.clubs import ClubsClient
 from src.events import repo
