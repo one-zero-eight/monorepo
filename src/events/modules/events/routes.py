@@ -11,6 +11,7 @@ from starlette.responses import RedirectResponse, Response
 from src.auth import PublicDep
 from src.events import repo as events_repo
 from src.events.calendars import published_calendar
+from src.events.clubs_client import ClubsDep
 from src.events.dependencies import AiRolesDep, EventViewerDep, ModeratorDep, OptionalAiRolesDep
 from src.events.images_repo import images_repo
 from src.events.mongo import EnrollmentType, Event, PublicEvent
@@ -44,6 +45,8 @@ async def list_events(
     to_: Annotated[TZAwareDateTime | None, Query(alias="to")] = None,
     club_id: Annotated[str | None, Query(alias="club")] = None,
     viewer: EventViewerDep = None,
+    *,
+    clubs_client: ClubsDep,
 ) -> list[EventListItem]:
     """List published events; defaults to the current month window."""
     now = utcnow()
@@ -54,7 +57,7 @@ async def list_events(
     events = await events_repo.list_published(from_dt, to_dt, club_id)
     published = [(event, event.public) for event in events if event.public is not None]
     all_hosts = [host for _, public in published for host in public.data.hosts]
-    clubs = await load_clubs_for_hosts(all_hosts)
+    clubs = await load_clubs_for_hosts(all_hosts, clubs_client=clubs_client)
     return [
         build_event_list_item(event, public, viewer, to_public_hosts(public.data.hosts, clubs))
         for event, public in published
@@ -66,21 +69,21 @@ async def list_events(
     response_class=Response,
     responses={200: {"content": {"text/calendar": {"schema": {"type": "string"}}}}},
 )
-async def get_events_ics(_: PublicDep) -> Response:
+async def get_events_ics(_: PublicDep, *, clubs_client: ClubsDep) -> Response:
     """ICS feed of all published events (no descriptions or enrollment filtering)."""
-    return Response(content=await published_calendar(), media_type="text/calendar")
+    return Response(content=await published_calendar(clubs_client=clubs_client), media_type="text/calendar")
 
 
 @router.get("/{id}")
-async def get_event(id: PydanticObjectId, roles: OptionalAiRolesDep) -> EventOut:
+async def get_event(id: PydanticObjectId, roles: OptionalAiRolesDep, *, clubs_client: ClubsDep) -> EventOut:
     """Get a published event."""
     event, public = await _get_published_or_404(id)
-    hosts = await resolve_public_hosts(public.data.hosts)
+    hosts = await resolve_public_hosts(public.data.hosts, clubs_client=clubs_client)
     return build_event_out(event, public, hosts, roles)
 
 
 @router.post("/{id}/enroll")
-async def enroll(id: PydanticObjectId, roles: AiRolesDep) -> EventOut:
+async def enroll(id: PydanticObjectId, roles: AiRolesDep, *, clubs_client: ClubsDep) -> EventOut:
     """Enroll the current user in the event (stores email)."""
     event, public = await _get_published_or_404(id)
     enrollment = public.data.enrollment
@@ -94,18 +97,18 @@ async def enroll(id: PydanticObjectId, roles: AiRolesDep) -> EventOut:
     if roles.email not in public.enrolled_emails:
         public.enrolled_emails.append(roles.email)
         await event.save()
-    hosts = await resolve_public_hosts(public.data.hosts)
+    hosts = await resolve_public_hosts(public.data.hosts, clubs_client=clubs_client)
     return build_event_out(event, public, hosts, roles)
 
 
 @router.post("/{id}/unenroll")
-async def unenroll(id: PydanticObjectId, roles: AiRolesDep) -> EventOut:
+async def unenroll(id: PydanticObjectId, roles: AiRolesDep, *, clubs_client: ClubsDep) -> EventOut:
     """Unenroll the current user from the event."""
     event, public = await _get_published_or_404(id)
     if roles.email in public.enrolled_emails:
         public.enrolled_emails.remove(roles.email)
         await event.save()
-    hosts = await resolve_public_hosts(public.data.hosts)
+    hosts = await resolve_public_hosts(public.data.hosts, clubs_client=clubs_client)
     return build_event_out(event, public, hosts, roles)
 
 

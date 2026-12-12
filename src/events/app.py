@@ -5,12 +5,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
+from src.clients.clubs import ClientError
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
     generate_unique_operation_id,
     popule_openapi_tags,
+    register_client_errors,
     tune_fastapi,
 )
 from src.logging_ import logger
@@ -21,8 +23,9 @@ from .config import root_settings, settings
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from src.accounts_runtime import accounts_lifespan
+    from src.auth.service_to_service import service_client
+    from src.clients.clubs import ClubsClient
     from src.common_minio import setup_minio
-    from src.events.clubs_client import clubs_client
     from src.events.images_repo import images_repo
     from src.events.mongo import document_models
 
@@ -36,10 +39,10 @@ async def lifespan(app: FastAPI):
         images_repo.post_init(minio_store)
 
         try:
-            clubs_client.start(accounts)
-            yield
+            async with service_client(accounts, settings.clubs_integration, "clubs", ClubsClient) as clubs:
+                app.state.clubs = clubs
+                yield
         finally:
-            await clubs_client.aclose()
             await beanie_store.close()
 
 
@@ -70,6 +73,7 @@ publish them, and any authenticated user can view published events and enroll.
     swagger_ui_oauth2_redirect_url=None,
 )
 tune_fastapi(app, root_settings, logger=logger, metrics_namespace="events")
+register_client_errors(app, ClientError, "Clubs")
 
 # CORS settings
 app.add_middleware(

@@ -7,9 +7,12 @@ import pytest
 from pydantic import SecretStr
 
 from scripts.service_openapi import select_service_operations
+from src.auth.service_to_service import service_client
+from src.clients.clubs import ClubsClient
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, PendingClubUpdate, UserRole
 from src.common_config import ServiceToServiceSettings
+from src.events.clubs_client import get_clubs, list_all_clubs, list_owned_clubs
 
 ACTOR = "507f1f77bcf86cd799439011"
 OTHER = "507f1f77bcf86cd799439012"
@@ -177,18 +180,18 @@ def test_generated_club_does_not_expose_pending_updates(clubs_client):
 def test_actual_events_adapter_uses_process_scope_and_target_over_signed_clubs_http(
     clubs_client, seeded, make_internal_token, caplog, caller_accounts
 ):
-    from src.events.clubs_client import ClubsClient
 
     token = make_internal_token("clubs", scope="clubs/s2s", act_sub="all", sub="any-integration-caller")
 
     async def roundtrip() -> None:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=clubs_client.app)) as http:
-            adapter = ClubsClient(ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token)))
-            adapter.start(caller_accounts, http=http)
-            assert (await adapter.list_owned_clubs(ACTOR))[0].club_id == seeded
-            assert await adapter.list_owned_clubs(OTHER) == []
-            assert (await adapter.list_all_clubs())[0].club_id == seeded
-            club = (await adapter.get_clubs({seeded}))[seeded]
+        integration = ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token))
+        async with service_client(
+            caller_accounts, integration, "clubs", ClubsClient, transport=httpx.ASGITransport(app=clubs_client.app)
+        ) as adapter:
+            assert (await list_owned_clubs(adapter, ACTOR))[0].club_id == seeded
+            assert await list_owned_clubs(adapter, OTHER) == []
+            assert (await list_all_clubs(adapter))[0].club_id == seeded
+            club = (await get_clubs(adapter, {seeded}))[seeded]
             assert club.title == "Approved"
             assert club.slug == "approved"
 

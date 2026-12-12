@@ -9,7 +9,8 @@ from urllib.parse import quote_plus
 from beanie import PydanticObjectId
 from fastapi import HTTPException
 
-from src.events.clubs_client import ClubInfo, clubs_client
+from src.clients.clubs import ClubsClient
+from src.events.clubs_client import ClubInfo, get_clubs
 from src.events.config import settings
 from src.events.mongo import (
     Enrollment,
@@ -255,11 +256,11 @@ def to_public_hosts(hosts: list[Host], clubs: dict[str, ClubInfo]) -> list[Publi
     return [to_public_host(host, clubs) for host in hosts]
 
 
-async def load_clubs_for_hosts(hosts: list[Host]) -> dict[str, ClubInfo]:
+async def load_clubs_for_hosts(hosts: list[Host], *, clubs_client: ClubsClient) -> dict[str, ClubInfo]:
     club_ids = {host.club_id for host in hosts if host.type == HostType.CLUB and host.club_id}
-    return await clubs_client.get_clubs(club_ids)
+    return await get_clubs(clubs_client, club_ids)
 
 
-async def resolve_public_hosts(hosts: list[Host]) -> list[PublicHost]:
-    clubs = await load_clubs_for_hosts(hosts)
+async def resolve_public_hosts(hosts: list[Host], *, clubs_client: ClubsClient) -> list[PublicHost]:
+    clubs = await load_clubs_for_hosts(hosts, clubs_client=clubs_client)
     return to_public_hosts(hosts, clubs)

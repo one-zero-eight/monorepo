@@ -1,4 +1,5 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 
 import httpx
 
@@ -34,3 +35,18 @@ class ServiceToServiceAuth(httpx.Auth):
             token = local.get_secret_value() if local else await self.accounts.dev_internal_token(self.audience)
         request.headers["Authorization"] = f"Bearer {token}"
         yield request
+
+
+@asynccontextmanager
+async def service_client[T](
+    accounts: InNoHassleAccounts,
+    integration: ServiceToServiceSettings,
+    audience: str,
+    factory: Callable[[httpx.AsyncClient, str], T],
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> AsyncGenerator[T]:
+    """Keep the HTTP connection pool open for the lifetime of the generated client."""
+    auth = ServiceToServiceAuth(accounts, integration, audience=audience)
+    async with httpx.AsyncClient(auth=auth, transport=transport) as http:
+        yield factory(http, auth.api_url)

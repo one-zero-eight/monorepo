@@ -4,6 +4,7 @@ __all__ = [
     "configure_metrics",
     "generate_unique_operation_id",
     "popule_openapi_tags",
+    "register_client_errors",
     "tune_fastapi",
 ]
 
@@ -95,6 +96,19 @@ def tune_fastapi(
         namespace=metrics_namespace,
         api_key=metrics_settings.api_key,
     )
+
+
+def register_client_errors(app: FastAPI, error_type: type[Exception], service: str) -> None:
+    """Map unhandled upstream failures to 502 without exposing response bodies."""
+
+    @app.exception_handler(error_type)
+    async def upstream_error(request: Request, error: Exception):
+        status_code = getattr(error, "status_code", None)
+        detail = f"{service} request failed"
+        if status_code is not None:
+            detail += f" with status {status_code}"
+        request.app.state.logger.warning(detail)
+        return await http_exception_handler(request, HTTPException(502, detail))
 
 
 def register_exception_handlers(app: FastAPI) -> None:

@@ -3,7 +3,8 @@ from typing import Annotated
 from fastapi import Depends, HTTPException
 
 from src.auth import Accept, Auth, NoToken, ServiceJWT, UserClaims, UserDep, UserJWT
-from src.events.clubs_client import clubs_client
+from src.clients.clubs import ClubsClient
+from src.events.clubs_client import ClubsDep, list_all_clubs, list_owned_clubs
 from src.events.config import settings
 from src.events.schemas import EventViewer, UserRoles
 
@@ -30,12 +31,12 @@ def event_viewer(auth: PublicOrAiDep) -> EventViewer | None:
 EventViewerDep = Annotated[EventViewer | None, Depends(event_viewer)]
 
 
-async def resolve_user_roles(user: UserClaims, *, delegated: bool = False) -> UserRoles:
+async def resolve_user_roles(user: UserClaims, *, clubs_client: ClubsClient, delegated: bool = False) -> UserRoles:
     is_club_moderator = _email_in_list(user.email, settings.club_moderator_emails)
     if is_club_moderator:
-        clubs = await clubs_client.list_all_clubs()
+        clubs = await list_all_clubs(clubs_client)
     else:
-        clubs = await clubs_client.list_owned_clubs(user.uid)
+        clubs = await list_owned_clubs(clubs_client, user.uid)
     clubs.sort(key=lambda club: club.title.casefold())
     return UserRoles(
         innohassle_id=user.uid,
@@ -50,16 +51,20 @@ async def resolve_user_roles(user: UserClaims, *, delegated: bool = False) -> Us
     )
 
 
-async def get_user_roles(auth: UserDep) -> UserRoles:
-    return await resolve_user_roles(auth.user)
+async def get_user_roles(auth: UserDep, clubs_client: ClubsDep) -> UserRoles:
+    return await resolve_user_roles(auth.user, clubs_client=clubs_client)
 
 
-async def get_ai_roles(auth: UserOrAiDep) -> UserRoles:
-    return await resolve_user_roles(auth.user, delegated=auth.via_ai)
+async def get_ai_roles(auth: UserOrAiDep, clubs_client: ClubsDep) -> UserRoles:
+    return await resolve_user_roles(auth.user, delegated=auth.via_ai, clubs_client=clubs_client)
 
 
-async def get_optional_ai_roles(auth: PublicOrAiDep) -> UserRoles | None:
-    return await resolve_user_roles(auth.user, delegated=auth.via_ai) if auth is not None else None
+async def get_optional_ai_roles(auth: PublicOrAiDep, clubs_client: ClubsDep) -> UserRoles | None:
+    return (
+        await resolve_user_roles(auth.user, delegated=auth.via_ai, clubs_client=clubs_client)
+        if auth is not None
+        else None
+    )
 
 
 AiRolesDep = Annotated[UserRoles, Depends(get_ai_roles)]
