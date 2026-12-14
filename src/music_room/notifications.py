@@ -31,7 +31,7 @@ CHECK_ATTEMPTS = 3
 
 
 async def notify_user_about_booking(client: MusicRoomBotClient, telegram_id: int, booking: ViewBooking) -> None:
-    """Deliver the reminder to the bot, retrying until it is accepted."""
+    """Deliver the reminder to the bot, retrying a few times."""
     base_log_message = f"Notification webhook booking(id={booking.id}), user(id={telegram_id})"
     body = BookingInfo(
         telegram_id=telegram_id,
@@ -39,8 +39,8 @@ async def notify_user_about_booking(client: MusicRoomBotClient, telegram_id: int
         time_start=booking.time_start,
         time_end=booking.time_end,
     )
-    while True:
-        logger.info(f"{base_log_message} sent")
+    for attempt in range(1, CHECK_ATTEMPTS + 1):
+        logger.info(f"{base_log_message} sent (attempt {attempt})")
         try:
             await client.notifications_notify_user_about_booking(body)
         except ClientError as error:
@@ -49,6 +49,7 @@ async def notify_user_about_booking(client: MusicRoomBotClient, telegram_id: int
             logger.info(f"{base_log_message} completed successfully")
             return
         await asyncio.sleep(RETRY_DELAY_SECONDS)
+    logger.error(f"{base_log_message} gave up after {CHECK_ATTEMPTS} attempts")
 
 
 async def notify_users_about_upcoming_bookings(
