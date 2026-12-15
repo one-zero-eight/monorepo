@@ -58,6 +58,9 @@ MEETING_RESPONSE_ITEM_CLASS_TO_STATUS = {
 }
 
 INBOX_PULL_SUBSCRIPTION_TIMEOUT_MIN = 5
+CALENDAR_VIEW_FIELDS = ("required_attendees", "subject", "start", "end", "id")
+CALENDAR_VIEW_CHUNK_SIZE = 500
+MIN_CALENDAR_VIEW_SPAN = dtm.timedelta(minutes=1)
 
 
 @dataclass
@@ -435,6 +438,52 @@ class ExchangeBookingRepository:
         logger.info(f"_fetch_bookings_from_busy_info took {tm.monotonic() - t_start:.2f}s")
         return room_id_x_bookings
 
+    @staticmethod
+    def _deduplicate_calendar_items(items: Iterable[exchangelib.CalendarItem]) -> list[exchangelib.CalendarItem]:
+        items_by_id: dict[str, exchangelib.CalendarItem] = {}
+        for item in items:
+            items_by_id.setdefault(str(item.id), item)
+        return list(items_by_id.values())
+
+    async def _fetch_calendar_view(
+        self,
+        start: dtm.datetime,
+        end: dtm.datetime,
+        *,
+        use_dedup: bool = True,
+    ) -> list[exchangelib.CalendarItem]:
+        start, end = to_msk(start), to_msk(end)
+        span = end - start
+        args = AccountCalendarViewArgs(start=start, end=end)
+
+        async def calendar_view_task(args: AccountCalendarViewArgs) -> list[exchangelib.CalendarItem]:
+            return await asyncio.to_thread(self._calendar_view_query, args)
+
+        try:
+            return await self._calendar_view_single_flight.run(
+                args,
+                lambda: asyncio.create_task(calendar_view_task(args)),
+                use_dedup=use_dedup,
+            )
+        except exchangelib.errors.ErrorExceededFindCountLimit:
+            # CalendarView cannot page, and Exchange rejects views above its FindItem
+            # limit. Split sequentially so only one request is in flight at a time.
+            if span <= MIN_CALENDAR_VIEW_SPAN:
+                raise
+            middle = start + span / 2
+            first = await self._fetch_calendar_view(start, middle, use_dedup=use_dedup)
+            second = await self._fetch_calendar_view(middle, end, use_dedup=use_dedup)
+            return self._deduplicate_calendar_items([*first, *second])
+
+    def _calendar_view_query(self, args: AccountCalendarViewArgs) -> list[exchangelib.CalendarItem]:
+        query = self.selected_calendar.view(
+            exchangelib.EWSDateTime.from_datetime(args["start"]),
+            exchangelib.EWSDateTime.from_datetime(args["end"]),
+        ).only(*CALENDAR_VIEW_FIELDS)
+        query.page_size = CALENDAR_VIEW_CHUNK_SIZE
+        query.chunk_size = CALENDAR_VIEW_CHUNK_SIZE
+        return list(query)
+
     async def _fetch_bookings_from_account_calendar(
         self,
         rooms: list[Room],
@@ -460,23 +509,7 @@ class ExchangeBookingRepository:
         # ^^^^^
 
         # ---- Fetch account calendar view with only one request at a time ----
-        args = AccountCalendarViewArgs(start=to_msk(start), end=to_msk(end))
-
-        async def calendar_view_task(args: AccountCalendarViewArgs) -> list[exchangelib.CalendarItem]:
-            return await asyncio.to_thread(
-                lambda: list(
-                    self.selected_calendar.view(
-                        exchangelib.EWSDateTime.from_datetime(args["start"]),
-                        exchangelib.EWSDateTime.from_datetime(args["end"]),
-                    ).only("required_attendees", "subject", "start", "end", "id")
-                )
-            )
-
-        calendar_items = await self._calendar_view_single_flight.run(
-            args,
-            lambda: asyncio.create_task(calendar_view_task(args)),
-            use_dedup=use_dedup,
-        )
+        calendar_items = await self._fetch_calendar_view(start, end, use_dedup=use_dedup)
         # ^^^^^
 
         # ---- Convert EWS CalendarItems to ours Bookings ----

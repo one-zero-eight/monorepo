@@ -1,6 +1,7 @@
 """Exchange boundary contracts. All EWS reads/writes are local fakes."""
 
 import asyncio
+import datetime as dtm
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -14,6 +15,19 @@ from fastapi import HTTPException
 from src.room_booking.modules.bookings import exchange_repository as exchange_module
 from src.room_booking.modules.rooms.repository import room_repository
 from tests.room_booking.datetime_helpers import msk
+
+
+class FakeQuery:
+    def __init__(self, items=(), error=None):
+        self.items = list(items)
+        self.error = error
+        self.page_size = None
+        self.chunk_size = None
+
+    def __iter__(self):
+        if self.error is not None:
+            raise self.error
+        return iter(self.items)
 
 
 @pytest.fixture
@@ -31,7 +45,7 @@ def exchange_boundary(monkeypatch):
     repo.account.__dict__["inbox"] = inbox
     room_calendar = MagicMock()
     room_calendar.all.return_value.only.return_value = []
-    room_calendar.view.return_value.only.return_value = []
+    room_calendar.view.return_value.only.return_value = FakeQuery()
     # Keep real Account/Calendar construction; fake only the external folder lookup.
     monkeypatch.setattr(
         exchangelib.Account,
@@ -171,7 +185,7 @@ def test_bookings_list_matches_free_busy_by_room_and_window(
 
     b = exchange_boundary
     monkeypatch.setattr(routes, "exchange_booking_repository", b.repo)
-    b.calendar.view.return_value.only.return_value = [b.item]
+    b.calendar.view.return_value.only.return_value = FakeQuery([b.item])
     protocol = MagicMock()
     protocol.get_free_busy_info.return_value = [
         SimpleNamespace(
@@ -271,3 +285,29 @@ async def test_free_busy_retains_tentative_and_anonymous_distinct_entries(exchan
     assert len(bookings) == 2
     assert bookings[0].busy_type == "Tentative"
     assert bookings[0].id != bookings[1].id
+
+
+@pytest.mark.asyncio
+async def test_calendar_view_splits_on_find_count_limit_and_deduplicates(exchange_boundary):
+    b = exchange_boundary
+    start = msk(2026, 12, 6, 0)
+    end = msk(2026, 12, 8, 0)
+    shared = SimpleNamespace(id="shared")
+    calls = []
+
+    def view(view_start, view_end):
+        calls.append((view_start, view_end))
+        result = MagicMock()
+        if view_end - view_start > dtm.timedelta(days=1):
+            result.only.return_value = FakeQuery(error=exchangelib.errors.ErrorExceededFindCountLimit("too many items"))
+        else:
+            own = SimpleNamespace(id=f"{view_start.isoformat()}-{view_end.isoformat()}")
+            result.only.return_value = FakeQuery([own, shared])
+        return result
+
+    b.calendar.view.side_effect = view
+    items = await b.repo._fetch_calendar_view(start, end)
+
+    assert len(calls) == 3
+    assert [item.id for item in items if item.id == "shared"] == ["shared"]
+    assert len({item.id for item in items}) == 3
