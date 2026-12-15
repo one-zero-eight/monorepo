@@ -301,20 +301,6 @@ class Room(BaseModel):
     restrict_daytime: bool = False
 
 
-class Status(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    status: int
-    time: str
-    ping: int | None
-
-
-class UptimeSchema(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    uptime: list[Status]
-
-
 class BmpSpecialistListBookingsParams(BaseModel):
     start: datetime
     end: datetime

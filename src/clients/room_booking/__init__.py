@@ -33,8 +33,6 @@ from .models import (
     RecurrencePattern,
     Room,
     RoomResponse,
-    Status,
-    UptimeSchema,
     ValidationError,
     Weekday,
 )
@@ -75,10 +73,8 @@ __all__ = [
     "Room",
     "RoomBookingClient",
     "RoomResponse",
-    "Status",
     "TransportError",
     "UploadFile",
-    "UptimeSchema",
     "ValidationError",
     "Weekday",
 ]

@@ -46,7 +46,6 @@ from src.clients.room_booking.models import (
     RoomsRoomBookingsRouteParams,
     RoomsRoomCanBookRouteParams,
     RoomsRoomsParams,
-    UptimeSchema,
 )
 from src.clients.room_booking.serialization import (
     apply_security,
@@ -1347,47 +1346,6 @@ class RoomBookingClient:
         try:
             if response.status_code == 200:
                 return TypeAdapter(list[Room]).validate_python(response.json())
-
-            raise ApiError(response.status_code, response.text, response=response)
-        except ClientError:
-            raise
-        except Exception as error:
-            validation_error = ResponseValidationError(
-                response.status_code, response, error
-            )
-            raise validation_error from error
-
-    async def get_status(
-        self,
-        *,
-        timeout: float | None = None,
-    ) -> UptimeSchema:
-        try:
-            path = "/status"
-
-            headers = dict(self._headers)
-            set_header(headers, "Accept", "application/json", default=True)
-
-        except ClientError:
-            raise
-        except Exception as error:
-            raise RequestValidationError(error) from error
-
-        try:
-            response = await self._client.request(
-                method=HttpMethods.GET,
-                url=f"{self._base_url}{path}",
-                headers=headers,
-                timeout=self._timeout if timeout is None else timeout,
-            )
-        except ClientError:
-            raise
-        except Exception as error:
-            raise TransportError(error) from error
-
-        try:
-            if response.status_code == 200:
-                return UptimeSchema.model_validate(response.json())
 
             raise ApiError(response.status_code, response.text, response=response)
         except ClientError:
