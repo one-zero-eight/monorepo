@@ -16,6 +16,7 @@ pause. The windows only display: all facts are still established by the EWS chec
 import asyncio
 import datetime as dtm
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -145,8 +146,18 @@ class Viewer:
 
 
 class OwaViewer(Viewer):
-    def __init__(self, exchange: StandExchange, *, pause_ms: int, final_pause_ms: int) -> None:
+    def __init__(
+        self,
+        exchange: StandExchange,
+        *,
+        pause_ms: int,
+        final_pause_ms: int,
+        playwright_factory: Callable[[], Any],
+        playwright_timeout_error: type[Exception],
+    ) -> None:
         self.exchange = exchange
+        self._playwright_factory = playwright_factory
+        self._playwright_timeout_error = playwright_timeout_error
         self.pause = pause_ms / 1000
         self.final_pause = final_pause_ms / 1000
         self.step = 0
@@ -182,9 +193,7 @@ class OwaViewer(Viewer):
         self._screens.mkdir(mode=0o700, exist_ok=True)
 
     async def start(self) -> None:
-        from playwright.async_api import async_playwright
-
-        self._playwright = await async_playwright().start()
+        self._playwright = await self._playwright_factory().start()
         states: dict[str, Any] = {}
         for pane in self.panes:
             if pane.account not in states:
@@ -275,8 +284,6 @@ class OwaViewer(Viewer):
             await pane.page.evaluate(SCROLL_TO_HOUR_SCRIPT, start.hour)
 
     async def _open_item(self, pane: Pane, target: tuple[PlannedBooking, dtm.datetime] | None) -> None:
-        from playwright.async_api import TimeoutError as PlaywrightTimeoutError
-
         item_id = None
         booking: PlannedBooking | None = None
         if target is not None:
@@ -293,7 +300,7 @@ class OwaViewer(Viewer):
         subject = pane.page.get_by_text(booking.operation_id).first
         try:
             await subject.wait_for(timeout=20_000)
-        except PlaywrightTimeoutError:
+        except self._playwright_timeout_error:
             # After a cancellation the item is gone and OWA says so: that page is what we show.
             return
         await subject.evaluate(OUTLINE_SCRIPT)

@@ -31,10 +31,10 @@ There is no test Exchange: the stand writes to the **production** mailboxes and 
 ## In one minute
 
 ```bash
-uv run -m scripts.room_booking.stand run single --execute   # one scenario
-uv run -m scripts.room_booking.stand run all --execute      # all of them, one after another
-uv run -m scripts.room_booking.stand run recurring --show --execute   # the same in visible OWA windows
-uv run -m scripts.room_booking.stand traffic                # what was sent to Outlook
+uv run --script scripts/room_booking/stand/__main__.py run single --execute   # one scenario
+uv run --script scripts/room_booking/stand/__main__.py run all --execute      # all of them, one after another
+uv run --script scripts/room_booking/stand/__main__.py run recurring --show --execute   # the same in visible OWA windows
+uv run --script scripts/room_booking/stand/__main__.py traffic                # what was sent to Outlook
 ```
 
 1. The stand finds the earliest free window of the room (default `209`) on a 30-minute grid between 07:00 and 22:00 MSK, at least 30 minutes from now.
@@ -67,13 +67,13 @@ Related older tools: [`diagnose_outlook.py`](../../schedule_assistant/diagnose_o
 - `settings.yaml` with `room_booking_service.exchange` (the `bmp` account and the main `innohassle@` account). The stand reads credentials only from there.
 - Network access to `https://mail.innopolis.ru`.
 - No databases: the stand does not use Schedule Assistant's database or test infrastructure.
-- For `--show`: Google Chrome (`google-chrome`; Playwright drives it as `channel="chrome"`, nothing is downloaded) and a desktop session. The Python `playwright` package is in the `dev` dependency group, so it is not in the API image (`uv sync --no-dev`).
+- For `--show`: Google Chrome (`google-chrome`; Playwright drives it as `channel="chrome"`, nothing is downloaded) and a desktop session. The CLI declares its own PEP 723 script dependencies, including Playwright; `uv run --script` installs them in an isolated environment. Playwright is not a project or API-image dependency.
 - For manual browsing with `playwright-cli`: Node.js (`npx`).
 
 ## Running scenarios
 
 ```bash
-uv run -m scripts.room_booking.stand run <scenario|all> --execute [options]
+uv run --script scripts/room_booking/stand/__main__.py run <scenario|all> --execute [options]
 ```
 
 `--execute` is required: it confirms writing to the real Outlook.
@@ -128,8 +128,8 @@ Before each create, the stand checks again that the room has no other meeting in
 ## Watching a run: `--show`
 
 ```bash
-uv run -m scripts.room_booking.stand run all --show --execute
-uv run -m scripts.room_booking.stand run single --show --observer --pause-ms 2000 --execute
+uv run --script scripts/room_booking/stand/__main__.py run all --show --execute
+uv run --script scripts/room_booking/stand/__main__.py run single --show --observer --pause-ms 2000 --execute
 ```
 
 Chrome windows open before anything is written (a missing browser stops the run there) and stay open for all scenarios of the run:
@@ -208,10 +208,10 @@ Every subject of a run contains `TEST booking-stand <run id>`, every booking als
 Reading:
 
 ```bash
-uv run -m scripts.room_booking.stand traffic                         # every run
-uv run -m scripts.room_booking.stand traffic reports/booking-stand/<run> --operation CreateItem
-uv run -m scripts.room_booking.stand traffic <dir> --tag driver:     # only writes of the code under test
-uv run -m scripts.room_booking.stand traffic <dir> --polling         # including GetEvents
+uv run --script scripts/room_booking/stand/__main__.py traffic                         # every run
+uv run --script scripts/room_booking/stand/__main__.py traffic reports/booking-stand/<run> --operation CreateItem
+uv run --script scripts/room_booking/stand/__main__.py traffic <dir> --tag driver:     # only writes of the code under test
+uv run --script scripts/room_booking/stand/__main__.py traffic <dir> --polling         # including GetEvents
 xmllint --format reports/booking-stand/<run>/ews/<capture>/000017-CreateItem.request.xml
 jq -c 'select(.response_codes != ["NoError"])' reports/booking-stand/*/ews/*/index.jsonl   # every error
 ```
@@ -232,8 +232,8 @@ For watching a scenario, use `run --show` (above). For looking around by hand, `
 | `observer` | `innohassle@` (room-booking) | Invitations, updates and cancellations from `--observer` runs; the attendee's calendar copy.                                                |
 
 ```bash
-uv run -m scripts.room_booking.stand owa-state bmp        # → reports/booking-stand/owa-bmp.json
-uv run -m scripts.room_booking.stand owa-state observer   # → reports/booking-stand/owa-observer.json
+uv run --script scripts/room_booking/stand/__main__.py owa-state bmp        # → reports/booking-stand/owa-bmp.json
+uv run --script scripts/room_booking/stand/__main__.py owa-state observer   # → reports/booking-stand/owa-observer.json
 
 PW="npx -y @playwright/cli@latest"
 CONFIG=scripts/room_booking/stand/playwright-cli.json
@@ -263,7 +263,7 @@ $PW -s=owa-observer goto 'https://mail.innopolis.ru/owa/#path=/mail'
 - **If a run was interrupted** or its cleanup was blocked (`cleaned: false`):
 
   ```bash
-  uv run -m scripts.room_booking.stand cleanup reports/booking-stand/<run> --execute
+  uv run --script scripts/room_booking/stand/__main__.py cleanup reports/booking-stand/<run> --execute
   ```
 
   It never writes through the code under test. Anything that fails the safety check is left alone and reported: cancel it by hand in OWA.

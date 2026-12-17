@@ -538,6 +538,8 @@ def load_root_settings() -> Settings:
 ```toml
 [dependency-groups]
 my-service = [
+    { include-group = "mongodb-deps" },
+    { include-group = "minio-deps" },
     "some-package>=1.0.0",
 ]
 ```

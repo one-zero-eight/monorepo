@@ -97,18 +97,18 @@ def test_settings_from_yaml(tmp_path):
 def test_postgres_connection_settings(monkeypatch, in_docker, explicit_url):
     monkeypatch.setattr(common_config, "is_running_in_docker", lambda: in_docker)
     host = "postgres" if in_docker else "127.0.0.1"
-    schedule_url = f"postgresql+asyncpg://postgres:postgres@{host}:5432/schedule"
+    schedule_url = f"postgresql+psycopg://postgres:postgres@{host}:5432/schedule"
     assistant_url = f"postgresql+psycopg://postgres:postgres@{host}:5432/schedule_assistant"
-    timer_url = f"postgresql+asyncpg://postgres:postgres@{host}:5432/timer"
+    timer_url = f"postgresql+psycopg://postgres:postgres@{host}:5432/timer"
     schedule = {}
     assistant = {"booking": {"api_key": "test-booking-key"}}
     timer = {}
     if explicit_url:
-        schedule_url = "postgresql+asyncpg://custom:secret@db.example:5433/custom_schedule"
+        schedule_url = "postgresql+psycopg://custom:secret@db.example:5433/custom_schedule"
         assistant_url = "postgresql+psycopg://custom:secret@db.example:5433/custom_assistant"
         schedule["db_url"] = schedule_url
         assistant["db_url"] = assistant_url
-        timer_url = "postgresql+asyncpg://custom:secret@db.example:5433/custom_timer"
+        timer_url = "postgresql+psycopg://custom:secret@db.example:5433/custom_timer"
         timer["db_url"] = timer_url
 
     loaded = Settings.model_validate(

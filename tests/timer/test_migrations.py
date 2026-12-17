@@ -9,8 +9,10 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
-from sqlalchemy import Connection, inspect, text
+from sqlalchemy import Connection, inspect, select, text
 from sqlalchemy.dialects.postgresql.base import PGInspector
+
+from src.timer.db.models import TimerParticipant
 
 
 @pytest.mark.parametrize("populated", [False, True])
@@ -79,7 +81,8 @@ def test_upgrade_timer_storage(timer_client: TestClient, populated: bool):
             assert timer["end_time"] == timestamp + datetime.timedelta(days=1)
             assert timer["checkpoints"] == checkpoints
             assert empty_timer["checkpoints"] == []
-            participant = connection.execute(text("SELECT * FROM timer_participants")).mappings().one()
+            # Decode the enum array using its SQLAlchemy column type, not the driver's raw text representation.
+            participant = connection.execute(select(TimerParticipant.__table__)).mappings().one()
             assert participant["user_id"] == "creator"
             assert participant["timer_id"] == 1
             assert participant["joined_at"] == timestamp

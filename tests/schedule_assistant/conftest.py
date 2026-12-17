@@ -46,7 +46,7 @@ async def _ensure_postgres_database(admin_dsn: str, database_name: str) -> None:
 
 
 def _schedule_assistant_admin_dsn() -> str:
-    return f"postgresql+asyncpg://postgres:test@{SUITE_POSTGRES_NETLOC}/postgres"
+    return f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/postgres"
 
 
 def schedule_assistant_db_url() -> str:

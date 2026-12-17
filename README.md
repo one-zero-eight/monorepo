@@ -45,6 +45,7 @@ our [contribution guide](https://github.com/one-zero-eight/.github/blob/main/CON
    ```bash
    uv sync
    ```
+   FastAPI dependencies are installed for every service. Service groups include the shared `mongodb-deps`, `minio-deps`, `postgres-deps`, and `aiogram-deps` groups they need. To install just one service, use e.g. `uv sync --no-default-groups --group schedule`; use the same group options with `uv run` to avoid reinstalling all default groups.
 3. Install prek hooks:
    ```bash
    uv run prek install --overwrite --prepare-hooks -t pre-commit -t commit-msg
