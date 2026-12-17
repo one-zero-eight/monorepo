@@ -12,6 +12,10 @@ from src.events.config_schema import EventsSettings
 from src.forms.config_schema import FormsSettings
 from src.guard.config_schema import GuardSettings
 from src.maps.config_schema import MapsSettings
+from src.music_room.config_schema import MusicRoomServiceSettings
+from src.music_room_bot.config_schema import MusicRoomBotSettings
+from src.printers.config_schema import PrintersSettings
+from src.printers_bot.config_schema import PrintersBotSettings
 from src.room_booking.config_schema import RoomBookingSettings
 from src.schedule.config_schema import ScheduleSettings
 from src.schedule_assistant.config_schema import ScheduleAssistantSettings
@@ -62,6 +66,10 @@ class Settings(BaseSchema):
     room_booking_service: RoomBookingSettings | None = None
     schedule_service: ScheduleSettings | None = None
     schedule_assistant_service: ScheduleAssistantSettings | None = None
+    music_room_service: MusicRoomServiceSettings | None = None
+    music_room_bot_service: MusicRoomBotSettings | None = None
+    printers_service: PrintersSettings | None = None
+    printers_bot_service: PrintersBotSettings | None = None
 
     @model_validator(mode="after")
     def accounts_mock_requires_development(self) -> Settings:
@@ -92,6 +100,14 @@ class Settings(BaseSchema):
             contexts.append(("schedule_service", self.schedule_service.environment))
         if self.schedule_assistant_service is not None:
             contexts.append(("schedule_assistant_service", self.schedule_assistant_service.environment))
+        if self.music_room_service is not None:
+            contexts.append(("music_room_service", self.music_room_service.environment))
+        if self.music_room_bot_service is not None:
+            contexts.append(("music_room_bot_service", self.music_room_bot_service.environment))
+        if self.printers_service is not None:
+            contexts.append(("printers_service", self.printers_service.environment))
+        if self.printers_bot_service is not None:
+            contexts.append(("printers_bot_service", self.printers_bot_service.environment))
         bad = [(name, env.value) for name, env in contexts if env != Environment.DEVELOPMENT]
         if bad:
             names = ", ".join(f"{n}={e}" for n, e in bad)

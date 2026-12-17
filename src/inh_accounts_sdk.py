@@ -2,12 +2,16 @@
 # https://github.com/one-zero-eight/accounts/blob/main/inh_accounts_sdk.py
 # Keep inh_accounts_jwks.json in sync with accounts/.well-known/jwks.json (public keys only).
 
+import asyncio
 import base64
 import datetime as dtm
 import json
 import logging
+import time as tm
+from collections import OrderedDict
 from logging import Logger
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 import httpx
@@ -18,6 +22,8 @@ from joserfc.jwt import JWTClaimsRegistry
 from pydantic import BaseModel, SecretStr
 
 _TOKEN_EXPIRY_WARN_DAYS = 14
+_USER_CACHE_TTL_SECONDS = 300
+_USER_CACHE_MAXSIZE = 1024
 _FALLBACK_JWKS_PATH = Path(__file__).resolve().with_name("inh_accounts_jwks.json")
 
 
@@ -95,6 +101,9 @@ class InNoHassleAccounts:
         self.api_url = api_url
         self.api_jwt_token = api_jwt_token
         self.mock = mock
+        self._user_cache: OrderedDict[str, tuple[float, UserSchema]] = OrderedDict()
+        self._user_cache_lock = Lock()
+        self._pending_user_requests: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Task[UserSchema | None]] = {}
         if logger is None:
             logger = logging.getLogger(__name__)
         self.logger = logger
@@ -152,6 +161,13 @@ class InNoHassleAccounts:
         return self._http
 
     async def aclose(self) -> None:
+        loop = asyncio.get_running_loop()
+        pending = [task for (task_loop, _), task in list(self._pending_user_requests.items()) if task_loop is loop]
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        with self._user_cache_lock:
+            self._user_cache.clear()
         if self._http is not None:
             await self._http.aclose()
             self._http = None
@@ -199,8 +215,9 @@ class InNoHassleAccounts:
                 try:
                     return UserTokenData.model_validate_json(raw)
                 except Exception:
-                    self.logger.warning(f"Invalid mock Bearer JSON for UserTokenData: {raw}", exc_info=True)
+                    self.logger.warning("Invalid mock Bearer JSON for UserTokenData", exc_info=True)
                     return None
+            return None
         try:
             payload = self._get_jwt_claims(token)
             innohassle_id: str | None = payload.get("uid")
@@ -228,8 +245,9 @@ class InNoHassleAccounts:
                 try:
                     return RoomTvTokenData.model_validate_json(raw)
                 except Exception:
-                    self.logger.warning(f"Invalid mock Bearer JSON for RoomTvTokenData: {raw}", exc_info=True)
+                    self.logger.warning("Invalid mock Bearer JSON for RoomTvTokenData", exc_info=True)
                     return None
+            return None
         try:
             payload = self._get_jwt_claims(token)
             if payload.get("aud") != "room-booking":
@@ -255,6 +273,63 @@ class InNoHassleAccounts:
         JWTClaimsRegistry().validate(claims)
         return claims
 
+    def _user_cache_time(self) -> float:
+        return tm.monotonic()
+
+    def _get_cached_user(self, url: str) -> UserSchema | None:
+        with self._user_cache_lock:
+            cached = self._user_cache.get(url)
+            if cached is None:
+                return None
+            expires_at, user = cached
+            if expires_at <= self._user_cache_time():
+                del self._user_cache[url]
+                return None
+            self._user_cache.move_to_end(url)
+            return user
+
+    async def _fetch_user(self, client: httpx.AsyncClient, url: str) -> UserSchema | None:
+        response = await client.get(url)
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        user = UserSchema.model_validate(response.json())
+        now = self._user_cache_time()
+        with self._user_cache_lock:
+            # Discard expired entries before evicting any live least-recently-used entry.
+            if len(self._user_cache) >= _USER_CACHE_MAXSIZE:
+                expired = [key for key, (expires_at, _) in self._user_cache.items() if expires_at <= now]
+                for key in expired:
+                    del self._user_cache[key]
+            self._user_cache[url] = (now + _USER_CACHE_TTL_SECONDS, user)
+            self._user_cache.move_to_end(url)
+            while len(self._user_cache) > _USER_CACHE_MAXSIZE:
+                self._user_cache.popitem(last=False)
+        return user
+
+    async def _get_user_by_url(self, client: httpx.AsyncClient, url: str) -> UserSchema | None:
+        user = self._get_cached_user(url)
+        if user is not None:
+            return user.model_copy(deep=True)
+        # A shared SDK can be used by multiple application/test loops; never await a task from another loop.
+        key = (asyncio.get_running_loop(), url)
+        pending = self._pending_user_requests.get(key)
+        if pending is None:
+            pending = asyncio.create_task(self._fetch_user(client, url))
+            self._pending_user_requests[key] = pending
+
+            def finish_request(task: asyncio.Task[UserSchema | None]) -> None:
+                if self._pending_user_requests.get(key) is task:
+                    del self._pending_user_requests[key]
+                # Retrieve errors even if every waiter was cancelled; active waiters still receive the exception.
+                if not task.cancelled():
+                    task.exception()
+
+            pending.add_done_callback(finish_request)
+        # Cancelling one caller must not cancel the HTTP request shared by other callers.
+        user = await asyncio.shield(pending)
+        return user.model_copy(deep=True) if user is not None else None
+
     async def get_user(
         self,
         innohassle_id: str | None = None,
@@ -262,8 +337,12 @@ class InNoHassleAccounts:
         telegram_id: int | None = None,
     ) -> UserSchema | None:
         """
-        Get user by one of the provided identifiers.
-        If multiple identifiers are provided, the first one that exists will be returned.
+        Get user by one of the provided identifiers, in ID/email/Telegram priority order.
+
+        Successful lookups are cached for 300 seconds per SDK instance (up to 1024 lookup URLs).
+        All callers, including permission checks, use this cache: profile, role and Telegram-link changes
+        may take up to five minutes to become visible. Hits do not extend the TTL. Errors and 404s are not cached.
+        Concurrent lookups of the same URL share one request; callers receive independent model copies.
         """
         client = self.get_authorized_client()
         urls = []
@@ -274,14 +353,9 @@ class InNoHassleAccounts:
         if telegram_id:
             urls.append(f"/users/by-telegram-id/{telegram_id}")
         for url in urls:
-            response = await client.get(url)
-            try:
-                response.raise_for_status()
-                return UserSchema.model_validate(response.json())
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code == 404:
-                    continue
-                raise
+            user = await self._get_user_by_url(client, url)
+            if user is not None:
+                return user
         return None
 
     async def get_users(self, innohassle_ids: list[str]) -> dict[str, UserSchema | None]:

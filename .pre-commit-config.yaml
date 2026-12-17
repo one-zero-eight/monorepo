@@ -34,9 +34,9 @@ repos:
     rev: v6.0.0
     hooks:
       - id: trailing-whitespace
-        exclude: ^src/clients/(clubs|events|room_booking|schedule_assistant|music_room|sport_v3)/
+        exclude: ^src/clients/(clubs|events|room_booking|schedule_assistant|music_room|music_room_bot|printers|sport_v3)/
       - id: end-of-file-fixer
-        exclude: ^src/clients/(clubs|events|room_booking|schedule_assistant|music_room|sport_v3)/
+        exclude: ^src/clients/(clubs|events|room_booking|schedule_assistant|music_room|music_room_bot|printers|sport_v3)/
       - id: check-added-large-files
 
   - repo: https://github.com/compilerla/conventional-pre-commit

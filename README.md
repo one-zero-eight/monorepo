@@ -2,12 +2,14 @@
 
 ## About
 
-This is the monorepo for some of the backend services of InNoHassle ecosystem, all of them are FastAPI ASGI applications.
+This is the monorepo for backend services and Telegram bots of the InNoHassle ecosystem. APIs are FastAPI ASGI applications.
 
 - Clubs service - Innopolis University student clubs management system to view clubs, add new clubs, and edit their descriptions and logos.
 - Forms - managing Yandex Forms links and generating signed prefilled URLs for authenticated users.
 - Guard - gating access to Google Spreadsheets by requiring InNoHassle Accounts authentication before adding users.
 - Maps - hosting Innopolis University maps to view them on innohassle.ru.
+- Music Room - booking the music room, schedule calendars, and its separate Telegram bot.
+- Printers - PDF preparation, CUPS printing, eSCL scanning and auto-crop, with a separate Telegram bot.
 - Room booking - view and manage room bookings at innohassle.ru via integration with Microsoft Outlook.
 - Schedule - aggregate university schedules, personalize favorites, and export ICS calendars at [innohassle.ru/schedule](https://innohassle.ru/schedule).
 - Schedule Assistant - build and manage academic schedules, validate placement issues.
@@ -41,11 +43,11 @@ our [contribution guide](https://github.com/one-zero-eight/.github/blob/main/CON
 ### Set up for development
 
 1. Install [uv](https://docs.astral.sh/uv/), [Docker](https://docs.docker.com/engine/install/), and Docker Compose **5.3.1** (minimum **5.3.0**, required for `pre_start` hooks).
-2. Install dependencies:
+2. Install dependencies (on Linux, install the CUPS development headers first, e.g. `libcups2-dev` on Debian/Ubuntu, to build `pycups`):
    ```bash
    uv sync
    ```
-   FastAPI dependencies are installed for every service. Service groups include the shared `mongodb-deps`, `minio-deps`, `postgres-deps`, and `aiogram-deps` groups they need. To install just one service, use e.g. `uv sync --no-default-groups --group schedule`; use the same group options with `uv run` to avoid reinstalling all default groups.
+   FastAPI dependencies are installed for every service. Service groups include the shared `mongodb-deps`, `minio-deps`, `postgres-deps`, and `aiogram-deps` groups they need. To install just one service, use e.g. `uv sync --no-default-groups --group music-room`; use the same group options with `uv run` to avoid reinstalling all default groups.
 3. Install prek hooks:
    ```bash
    uv run prek install --overwrite --prepare-hooks -t pre-commit -t commit-msg

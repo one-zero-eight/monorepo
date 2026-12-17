@@ -356,7 +356,97 @@ services:
       postgres:
         condition: service_healthy
 
+  music-room-api:
+    build:
+      context: .
+      dockerfile: api.Dockerfile
+      args:
+        APP_MODULE: src.music_room.app:app
+    pre_start:
+      - command: ["python", "-m", "src.migrations", "music_room"]
+    restart: no
+    ports:
+      - "8026:8000"
+    volumes:
+      - "./settings.yaml:/app/settings.yaml:ro"
+    environment:
+      TZ: Europe/Moscow
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  music-room-bot:
+    build:
+      context: .
+      dockerfile: api.Dockerfile
+    command: ["python", "-m", "src.music_room_bot"]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import httpx; from src.music_room_bot.config import settings;
+          httpx.head(f"http://127.0.0.1:{settings.webserver_port}/openapi.json", timeout=5, trust_env=False).raise_for_status()
+    # Polling/notifications must only start explicitly, after the old bot has stopped.
+    profiles: [telegram-bots]
+    restart: no
+    volumes:
+      - "./settings.yaml:/app/settings.yaml:ro"
+    environment:
+      TZ: Europe/Moscow
+    depends_on:
+      music-room-api:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+
+  printers-api:
+    build:
+      context: .
+      dockerfile: printers.Dockerfile
+    restart: no
+    ports:
+      - "8028:8000"
+    volumes:
+      - "./settings.yaml:/app/settings.yaml:ro"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+
+  printers-bot:
+    build:
+      context: .
+      dockerfile: api.Dockerfile
+    command: ["python", "-m", "src.printers_bot"]
+    healthcheck:
+      disable: true
+    profiles: [telegram-bots]
+    restart: no
+    volumes:
+      - "./settings.yaml:/app/settings.yaml:ro"
+    environment:
+      TZ: Europe/Moscow
+    depends_on:
+      printers-api:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+
+  printers-unoserver:
+    image: ghcr.io/one-zero-eight/unoserver-image@sha256:e08f68d97cb6636bd5487ecd7418c8594edecedafb13e4540e35507634f0af39
+    profiles: [printers-equipment]
+    restart: no
+
+  printers-cups:
+    image: olbat/cupsd:2025-11-03
+    profiles: [printers-equipment]
+    restart: no
+    volumes:
+      - "printers_cups:/etc/cups"
+
 volumes:
+  printers_cups:
   mongodb:
   mongodb_config:
   minio:
