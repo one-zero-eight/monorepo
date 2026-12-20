@@ -204,7 +204,7 @@ async def ews_callback(request: Request):
                 email_index = get_emails_to_attendees_index(booking)
 
                 end = to_msk(cast(dtm.datetime | dtm.date, booking.end))
-                
+
                 for email, attendee in email_index.items():
                     if attendee.response_type == "Decline" and end > dtm.datetime.now(msk_timezone):
                         logger.warning(f"Attendee ({email}) declined the booking, so we will delete this booking")
