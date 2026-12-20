@@ -203,8 +203,10 @@ async def ews_callback(request: Request):
                     continue
                 email_index = get_emails_to_attendees_index(booking)
 
+                end = to_msk(cast(dtm.datetime | dtm.date, booking.end))
+                
                 for email, attendee in email_index.items():
-                    if attendee.response_type == "Decline" and to_msk(booking.end) > dtm.datetime.now(msk_timezone):
+                    if attendee.response_type == "Decline" and end > dtm.datetime.now(msk_timezone):
                         logger.warning(f"Attendee ({email}) declined the booking, so we will delete this booking")
                         await exchange_booking_repository.cancel_booking(booking, email)
                         logger.info(f"Booking deleted: {item_id}")
