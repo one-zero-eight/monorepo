@@ -1,6 +1,7 @@
 __all__ = ["app"]
 
 import asyncio
+import datetime as dtm
 import pprint
 import time as tm
 from contextlib import ExitStack, asynccontextmanager
@@ -22,6 +23,7 @@ from src.common_fastapi import (
 )
 from src.inh_accounts_sdk import inh_accounts
 from src.logging_ import logger
+from src.room_booking.modules.bookings.tz_utils import msk_timezone, to_msk
 
 from .config import settings
 
@@ -201,8 +203,10 @@ async def ews_callback(request: Request):
                     continue
                 email_index = get_emails_to_attendees_index(booking)
 
+                end = to_msk(cast(dtm.datetime | dtm.date, booking.end))
+
                 for email, attendee in email_index.items():
-                    if attendee.response_type == "Decline":
+                    if attendee.response_type == "Decline" and end > dtm.datetime.now(msk_timezone):
                         logger.warning(f"Attendee ({email}) declined the booking, so we will delete this booking")
                         await exchange_booking_repository.cancel_booking(booking, email)
                         logger.info(f"Booking deleted: {item_id}")
