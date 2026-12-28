@@ -111,7 +111,7 @@ async def book_slots(
     ],
 )
 @pytest.mark.asyncio
-async def test_creation_invites_only_scheduled_instructors_with_known_emails(
+async def test_creation_defers_known_instructors_to_invitation_review(
     authenticated_client: AsyncClient,
     bookings_repo: ScheduleConfigRepository,
     mock_booking_client: AsyncMock,
@@ -125,13 +125,23 @@ async def test_creation_invites_only_scheduled_instructors_with_known_emails(
     assert job["counts"]["booked"] == 1
     mock_booking_client.create_bookings.assert_awaited_once()
     [request] = mock_booking_client.create_bookings.await_args.args[0]
-    assert request["participant_emails"] == expected_emails
-    assert job["items"][0]["request"]["participant_emails"] == expected_emails
+    assert request["participant_emails"] == []
+    assert job["items"][0]["request"]["participant_emails"] == []
+    mock_booking_client.get_auto_bookings.return_value = [
+        _booking(
+            title="Auto: Algorithms (lec)", start=request["start"], end=request["end"], outlook_booking_id="created"
+        )
+    ]
+    review = (await authenticated_client.get(f"{TERM}/bookings/review")).json()
+    assert review["updates"] == []
+    assert len(review["invitations"]) == int(bool(expected_emails))
+    if expected_emails:
+        assert review["invitations"][0]["after"].endswith(", ".join(expected_emails))
     mock_booking_client.update_bookings.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_weekly_series_invites_replacement_instructors_only_for_the_edited_dates(
+async def test_weekly_series_defers_regular_and_replacement_invitations(
     authenticated_client: AsyncClient,
     bookings_repo: ScheduleConfigRepository,
     mock_booking_client: AsyncMock,
@@ -153,15 +163,15 @@ async def test_weekly_series_invites_replacement_instructors_only_for_the_edited
     mock_booking_client.create_bookings.assert_awaited_once()
     requests = mock_booking_client.create_bookings.await_args.args[0]
     edited = {request["start"][:10]: request for request in requests if not request.get("recurrence")}
-    assert edited["2026-06-15"]["participant_emails"] == ["bob@example.test", "carol@example.test"]
+    assert edited["2026-06-15"]["participant_emails"] == []
     assert edited["2026-06-22"]["participant_emails"] == []
     regular = [request for request in requests if request.get("recurrence")]
     assert len(regular) == 2
-    assert all(request["participant_emails"] == ["Teacher@EXAMPLE.test"] for request in regular)
+    assert all(request["participant_emails"] == [] for request in regular)
 
 
 @pytest.mark.asyncio
-async def test_splitting_a_series_around_conflicts_keeps_its_invitations(
+async def test_splitting_a_series_around_conflicts_defers_invitations(
     authenticated_client: AsyncClient,
     bookings_repo: ScheduleConfigRepository,
     mock_booking_client: AsyncMock,
@@ -177,7 +187,7 @@ async def test_splitting_a_series_around_conflicts_keeps_its_invitations(
     assert job["counts"]["booked"] == 2
     [requests] = mock_booking_client.create_bookings.await_args.args
     assert len(requests) == 2
-    assert all(request["participant_emails"] == ["Teacher@EXAMPLE.test"] for request in requests)
+    assert all(request["participant_emails"] == [] for request in requests)
     assert all(
         not (request["recurrence"]["start_date"] <= "2026-06-15" <= request["recurrence"]["until_date"])
         for request in requests
@@ -185,7 +195,7 @@ async def test_splitting_a_series_around_conflicts_keeps_its_invitations(
 
 
 @pytest.mark.asyncio
-async def test_retries_keep_original_invitees_and_operation_ids_after_roster_changes(
+async def test_retries_keep_empty_invitees_and_operation_ids_after_roster_changes(
     authenticated_client: AsyncClient,
     bookings_repo: ScheduleConfigRepository,
     mock_booking_client: AsyncMock,
@@ -211,9 +221,9 @@ async def test_retries_keep_original_invitees_and_operation_ids_after_roster_cha
     assert job["counts"]["booked"] == 1
     assert mock_booking_client.create_bookings.await_count == 2
     first, second = (call.args[0][0] for call in mock_booking_client.create_bookings.await_args_list)
-    assert first["participant_emails"] == second["participant_emails"] == ["Teacher@EXAMPLE.test"]
+    assert first["participant_emails"] == second["participant_emails"] == []
     assert first["operation_id"] == second["operation_id"]
-    assert job["items"][0]["request"]["participant_emails"] == ["Teacher@EXAMPLE.test"]
+    assert job["items"][0]["request"]["participant_emails"] == []
 
 
 @pytest.mark.asyncio
@@ -232,7 +242,7 @@ async def test_already_booked_meetings_do_not_trigger_new_invitations(
         )
     ]
     slots = await review_slots(authenticated_client)
-    assert slots[0]["review_kind"] == "update"
+    assert slots[0]["review_kind"] == "booked"
 
     response = await authenticated_client.post(f"{TERM}/bookings/jobs/book", json={"slot_ids": [slots[0]["slot_id"]]})
 
@@ -257,7 +267,7 @@ async def test_existing_booking_invitations_are_applied_through_the_update_job(
     mock_booking_client.get_auto_bookings.return_value = [actual]
     mock_booking_client.update_bookings.return_value = [BmpUpdated(booking_id="existing-booking", updated=True)]
     review = (await authenticated_client.get(f"{TERM}/bookings/review")).json()
-    [update] = review["updates"]
+    [update] = review["invitations"]
     assert "Приглашённые: нет" in update["before"] and "Teacher@EXAMPLE.test" in update["after"]
     mock_booking_client.update_bookings.assert_not_awaited()
 
@@ -279,7 +289,7 @@ async def test_existing_booking_invitations_are_applied_through_the_update_job(
 
     actual.participant_emails = ["Teacher@EXAMPLE.test"]
     refreshed = (await authenticated_client.get(f"{TERM}/bookings/review")).json()
-    assert refreshed["updates"] == []
+    assert refreshed["invitations"] == []
     repeated = await authenticated_client.post(
         f"{TERM}/bookings/jobs/update", json={"update_ids": [update["update_id"]]}
     )
@@ -302,7 +312,7 @@ async def test_changing_invitees_invalidates_a_previously_confirmed_update(
             outlook_booking_id="existing-booking",
         )
     ]
-    [update] = (await authenticated_client.get(f"{TERM}/bookings/review")).json()["updates"]
+    [update] = (await authenticated_client.get(f"{TERM}/bookings/review")).json()["invitations"]
     roster = bookings_repo.get_instructors()
     instructor = next(instructor for instructor in roster.instructors if instructor.id == "alice")
     instructor.email = "changed@example.test"

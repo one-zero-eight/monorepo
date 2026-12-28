@@ -110,7 +110,8 @@ actor headers. For bookings that require membership, use a session-issued token 
 appropriate student/staff role, not a roleless developer key.
 
 The SDK caches public keys until rotation and coalesces concurrent Accounts lookups. The checked-in
-dev JWKS allows offline verification; a local issuer is available only outside production.
+dev JWKS allows offline verification. Only `development` and `testing` allow local signing keys.
+Both `staging` and `production` require gateway calls and the `innohassle-internal` issuer with `internal-jwks.json`.
 
 For Swagger, call Accounts `POST /dev/internal-token?aud=clubs` with your session or developer key, then paste
 the JWT into the local service's Authorize dialog. See [Local Accounts](https://github.com/one-zero-eight/accounts#local-accounts)
@@ -119,7 +120,7 @@ for local login. Once Accounts publishes its public development keys, sync them 
 ### Offline/manual tokens
 
 Run `uv run -m scripts.generate_local_signing_key` and put the PEM in root `local_signing_key: |`.
-Production rejects this setting. Generate a user token for Swagger or a service token for `clubs_integration.local_token`:
+Generate a user token for Swagger or a service token for `clubs_integration.local_token`:
 
 ```bash
 uv run -m scripts.generate_local_internal_token clubs --uid 507f1f77bcf86cd799439011 \

@@ -141,7 +141,7 @@ async def configure_bot() -> None:
 
 async def run_polling(api_client: MusicRoomApi) -> None:
     await configure_bot()
-    await bot.delete_webhook(drop_pending_updates=True)
+    await bot.delete_webhook(drop_pending_updates=False)
     await dp.start_polling(
         bot, api_client=api_client, allowed_updates=dp.resolve_used_update_types(), handle_signals=False
     )

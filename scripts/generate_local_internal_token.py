@@ -51,7 +51,7 @@ def main() -> None:
     parser.add_argument("--ttl", type=int, default=86400, help="Lifetime in seconds (default: one day)")
     args = parser.parse_args()
     root = load_root_settings()
-    if root.environment == "production" or not root.local_signing_key:
+    if root.environment.is_deployed or not root.local_signing_key:
         parser.error("Set local_signing_key in development settings first")
     if args.ttl <= 0:
         parser.error("--ttl must be positive")

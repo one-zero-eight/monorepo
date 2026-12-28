@@ -1,7 +1,9 @@
+import datetime as dtm
 from collections.abc import Iterable
+from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response as FastAPIResponse
 
 from src.auth import UserDep
@@ -13,20 +15,40 @@ from src.schedule_assistant.dependencies import (
     VisibleScheduleConfigReposDep,
 )
 from src.schedule_assistant.modules.schedule import service
+from src.schedule_assistant.modules.schedule.placement import placement_status
 from src.schedule_assistant.modules.schedule.schemas import (
     BatchAliasesIcsRequest,
+    ComponentPlacement,
     ListVirtualEventGroupsResponse,
     PredefinedAliasesResponse,
     UserGroup,
     UserGroupsResponse,
 )
-from src.schedule_assistant.modules.schedule_config.schemas import CoursesConfig, StudentsGroups
+from src.schedule_assistant.modules.schedule_config.schemas import CoursesConfig, StudentsGroups, TermConfig
 
 router = APIRouter(prefix="/terms/{term_id}/schedule", tags=["Schedule"])
 s2s_router = APIRouter(prefix="/s2s", tags=["Schedule Integration"])
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 ICS_MEDIA_TYPE = "text/calendar; charset=utf-8"
+
+
+@router.get("/placement-status")
+def get_placement_status(
+    config_repo: ReadableScheduleConfigRepoDep,
+    start_date: Annotated[dtm.date | None, Query()] = None,
+    end_date: Annotated[dtm.date | None, Query()] = None,
+) -> dict[str, list[ComponentPlacement]]:
+    """Progress by course name and component index, optionally within an inclusive teaching window."""
+    selected = None
+    if start_date or end_date:
+        if not start_date or not end_date or start_date > end_date:
+            raise HTTPException(422, "Provide both dates with start_date <= end_date")
+        selected = TermConfig.DateRange(start_date=start_date, end_date=end_date)
+    term = config_repo.get_term()
+    if term is None:
+        raise HTTPException(404, "Term not found")
+    return placement_status(config_repo.get_courses(), config_repo.get_sections(), term, selected)
 
 
 @router.get("/my-groups")

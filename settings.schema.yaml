@@ -198,6 +198,7 @@ $defs:
     enum:
     - development
     - testing
+    - staging
     - production
     title: Environment
     type: string

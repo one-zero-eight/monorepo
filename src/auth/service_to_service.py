@@ -20,8 +20,8 @@ class ServiceToServiceAuth(httpx.Auth):
         if not self.origin.host or self.origin.scheme not in ("http", "https"):
             raise ValueError(f"{audience} integration requires an absolute HTTP(S) URL")
         self.uses_gateway = self.origin.host in OFFICIAL_ACCOUNTS_HOSTS
-        if accounts.environment == "production" and not self.uses_gateway:
-            raise ValueError("Service-to-service requests must use the gateway in production")
+        if accounts.environment.is_deployed and not self.uses_gateway:
+            raise ValueError(f"Service-to-service requests must use the gateway in {accounts.environment}")
 
     async def async_auth_flow(self, request: httpx.Request) -> AsyncGenerator[httpx.Request, httpx.Response]:
         if (request.url.scheme, request.url.netloc) != (self.origin.scheme, self.origin.netloc):

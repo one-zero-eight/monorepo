@@ -159,7 +159,6 @@ room_booking GET /rooms/all-access-lists UserJWT
 room_booking GET /rooms/my-access-list UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid)
 room_booking GET /s2s/bmp/bookings ServiceJWT(room-booking/s2s, act_sub=all)
 room_booking GET /s2s/user/{user_id}/bookings ServiceJWT(room-booking/s2s, act_sub=all)
-room_booking GET /status -
 room_booking PATCH /bookings/{outlook_booking_id:path} UserJWT, ServiceJWT(room-booking/book-for-user, act_sub=uid)
 room_booking POST /bookings/ UserJWT, ServiceJWT(room-booking/ai-tools, act_sub=uid), ServiceJWT(room-booking/book-for-user, act_sub=uid)
 room_booking POST /ews-callback -
@@ -254,6 +253,7 @@ schedule_assistant GET /terms/{term_id}/schedule/export.xlsx UserJWT
 schedule_assistant GET /terms/{term_id}/schedule/groups/{group_code} UserJWT
 schedule_assistant GET /terms/{term_id}/schedule/instructors/{instructor_id} UserJWT
 schedule_assistant GET /terms/{term_id}/schedule/my-groups UserJWT
+schedule_assistant GET /terms/{term_id}/schedule/placement-status UserJWT
 schedule_assistant GET /terms/{term_id}/timetable UserJWT, ServiceJWT(schedule-assistant/ai-tools, act_sub=uid), NoToken
 schedule_assistant PATCH /terms/{term_id} UserJWT
 schedule_assistant POST /bookings/jobs/{job_id}/check UserJWT

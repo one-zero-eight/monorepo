@@ -1,6 +1,7 @@
 __all__ = ["app"]
 
 import asyncio
+import datetime as dtm
 import pprint
 import time as tm
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
@@ -10,7 +11,6 @@ import exchangelib.errors
 from fastapi import FastAPI
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel
 from starlette.middleware.cors import CORSMiddleware
 
 from src.accounts_runtime import accounts_lifespan
@@ -22,6 +22,7 @@ from src.common_fastapi import (
     tune_fastapi,
 )
 from src.logging_ import logger
+from src.room_booking.modules.bookings.tz_utils import msk_timezone, to_msk
 
 from .config import root_settings, settings
 
@@ -204,9 +205,14 @@ async def ews_callback(request: Request):
                 if booking is None:
                     logger.warning("Booking not found")
                     continue
-                email_index = get_emails_to_attendees_index(booking)
+                end = to_msk(cast(dtm.datetime | dtm.date, booking.end))
+                if booking.is_all_day:
+                    # exchangelib returns the last included date for all-day events.
+                    end += dtm.timedelta(days=1)
+                if end <= dtm.datetime.now(msk_timezone):
+                    continue
 
-                for email, attendee in email_index.items():
+                for email, attendee in get_emails_to_attendees_index(booking).items():
                     if attendee.response_type == "Decline":
                         logger.warning(f"Attendee ({email}) declined the booking, so we will delete this booking")
                         await exchange_booking_repository.cancel_booking(booking, email)
@@ -214,26 +220,3 @@ async def ews_callback(request: Request):
                         break
 
     return Response(content=data, status_code=201, media_type="text/xml; charset=utf-8")
-
-
-# FIXME: came up with internal mechanism for checking status instead of uptime.dofi4ka.ru
-class UptimeSchema(BaseModel):
-    class Status(BaseModel):
-        status: int
-        time: str
-        ping: int | None
-
-    uptime: list[Status]
-
-
-@app.get("/status")
-async def get_status() -> UptimeSchema:
-    import httpx
-
-    async with httpx.AsyncClient() as client:
-        response = await client.get("https://uptime.dofi4ka.ru/api/status-page/heartbeat/innopolis")
-
-    payload = response.json()
-    uptime = payload["heartbeatList"]["20"]
-
-    return UptimeSchema.model_validate({"uptime": uptime})

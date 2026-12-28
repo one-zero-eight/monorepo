@@ -75,17 +75,17 @@ class UpdatePlan:
     "Occurrences of the booking after the update"
 
 
-def _as_plan(slot: BookableSlot, expected: set[Occurrence], source: _Source) -> UpdatePlan:
+def _as_plan(
+    slot: BookableSlot, expected: set[Occurrence], source: _Source, *, participants: list[str] | None = None
+) -> UpdatePlan:
     booking = source.booking
     start, end = min(source.times)
     old_room = str(booking.room_id)
     room = str(slot.payload["room_id"])
-    participants: list[str] | None = slot.payload.get("participant_emails", [])
     if source.anchor is None and _has_exceptions(booking):
         # Shorten first; invitation changes are offered on the surviving occurrences on the next review.
         expected = source.times & expected
         added: set[Occurrence] = set()
-        participants = None
     else:
         added = expected - source.times if room == old_room else expected
     request = BmpUpdateRequest.model_validate(
@@ -420,7 +420,7 @@ def _participant_plans(
                         "recurrence": recurrence if source.anchor is None else None,
                     },
                 )
-                plan = _as_plan(target, source.times, source)
+                plan = _as_plan(target, source.times, source, participants=wanted)
                 key = plan.request.booking_id, plan.request.occurrence_start
                 if key in conflicting:
                     ambiguous.add(slot.slot_id)

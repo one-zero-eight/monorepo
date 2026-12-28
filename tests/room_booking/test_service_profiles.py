@@ -16,6 +16,7 @@ from src.common_config import ServiceToServiceSettings
 from src.room_booking.modules.bookings import operations
 from src.room_booking.modules.bookings import routes as booking_routes
 from src.room_booking.modules.rooms import routes as room_routes
+from tests.room_booking.conftest import FakeQuery
 
 ACTOR = "507f1f77bcf86cd799439011"
 OTHER = "507f1f77bcf86cd799439012"
@@ -74,7 +75,7 @@ def ews(exchange_boundary, monkeypatch):
 
     boundary.calendar.get.side_effect = get
     boundary.repo.account.root.get.side_effect = get
-    boundary.calendar.view.return_value.only.side_effect = lambda *args: list(boundary.items.values())
+    boundary.calendar.view.return_value.only.side_effect = lambda *args: FakeQuery(boundary.items.values())
     boundary.repo.account.protocol = MagicMock()
     boundary.repo.account.protocol.get_free_busy_info.return_value = [
         SimpleNamespace(view_type="Detailed", calendar_events=[])

@@ -33,6 +33,19 @@ def room_booking_client(request: pytest.FixtureRequest) -> Iterator[TestClient]:
         yield client
 
 
+class FakeQuery:
+    def __init__(self, items=(), error=None):
+        self.items = list(items)
+        self.error = error
+        self.page_size = None
+        self.chunk_size = None
+
+    def __iter__(self):
+        if self.error is not None:
+            raise self.error
+        return iter(self.items)
+
+
 @pytest.fixture
 def exchange_boundary(monkeypatch):
     from src.room_booking.modules.bookings import exchange_repository as exchange_module
@@ -52,7 +65,7 @@ def exchange_boundary(monkeypatch):
     repo.account.__dict__["inbox"] = inbox
     room_calendar = MagicMock()
     room_calendar.all.return_value.only.return_value = []
-    room_calendar.view.return_value.only.return_value = []
+    room_calendar.view.return_value.only.return_value = FakeQuery()
     # Keep real Account/Calendar construction; fake only the external folder lookup.
     monkeypatch.setattr(
         exchangelib.Account,

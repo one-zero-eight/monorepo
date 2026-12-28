@@ -30,9 +30,10 @@ def test_service_cannot_silently_change_deployment_environment(service):
         Settings.model_validate({"environment": "production", service: {"environment": "development"}})
 
 
-def test_local_signing_key_is_forbidden_in_production():
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_local_signing_key_is_forbidden_in_deployed_services(environment):
     with pytest.raises(ValueError, match="local_signing_key"):
-        Settings.model_validate({"environment": "production", "local_signing_key": "private"})
+        Settings.model_validate({"environment": environment, "local_signing_key": "private"})
     assert (
         Settings.model_validate({"environment": "development", "local_signing_key": "private"}).local_signing_key
         is not None

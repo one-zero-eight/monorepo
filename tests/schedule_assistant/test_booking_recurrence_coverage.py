@@ -98,6 +98,65 @@ def test_same_course_conflict_requires_uid_not_title_or_time() -> None:
     assert conflicts == [room_copy]
 
 
+def free_busy(**changes) -> dict:
+    return {
+        "source": "free_busy",
+        "title": booking()["title"],
+        "room_id": "209",
+        "start": payload()["start"],
+        "end": payload()["end"],
+        "busy_type": "Tentative",
+        **changes,
+    }
+
+
+@pytest.mark.parametrize("response", ["Unknown", "Decline", "NoResponseReceived", None])
+def test_unconfirmed_organizer_cannot_hide_free_busy(response) -> None:
+    busy = free_busy()
+    matcher = BookingMatcher([booking(room_response=response)], [busy])
+    assert matcher.conflicts(payload(), matcher.coverage(payload()))[0][2] == [busy]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"source": "room"},
+        {"uid": "another-series"},
+        {"operation_id": "another-operation"},
+        {"organizer_mailbox": "another@example.org"},
+        {"outlook_booking_id": "another-item"},
+        {"title": "Auto: Algebra (lab, B26-MFAI-04)"},
+        {"title": "Algebra (lab, B26-MFAI-03)"},
+        {"end": "2026-09-11T14:00:00+03:00"},
+    ],
+)
+def test_free_busy_requires_an_exact_unidentified_auto_occurrence(changes) -> None:
+    other = free_busy(**changes)
+    matcher = BookingMatcher([booking()], [other])
+    assert matcher.conflicts(payload(), matcher.coverage(payload()))[0][2] == [other]
+
+
+def test_free_busy_does_not_cover_deleted_dates_or_hide_duplicates() -> None:
+    own = booking(deleted_occurrences=["2026-09-18"])
+    deleted = free_busy(start="2026-09-18T12:40:00+03:00", end="2026-09-18T14:10:00+03:00")
+    matcher = BookingMatcher([own], [free_busy(), deleted])
+    [(_, _, conflicts)] = matcher.conflicts(payload(), matcher.coverage(payload()))
+    assert conflicts == [deleted]
+    matcher = BookingMatcher([own], [free_busy(), free_busy()])
+    assert matcher.conflicts(payload(), matcher.coverage(payload()))
+
+
+def test_free_busy_requires_one_complete_organizer_and_keeps_other_overlaps() -> None:
+    busy = free_busy()
+    for organizers in ([], [booking(recurrence_complete=False)], [booking(), booking(uid="second")]):
+        matcher = BookingMatcher(organizers, [busy])
+        assert matcher.conflicts(payload(), matcher.coverage(payload()))[0][2] == [busy]
+
+    other = free_busy(title="Other event", start="2026-09-11T13:00:00+03:00")
+    matcher = BookingMatcher([booking()], [busy, other])
+    assert matcher.conflicts(payload(), matcher.coverage(payload()))[0][2] == [other]
+
+
 def test_excess_tail_is_reported_even_when_requested_dates_are_covered() -> None:
     own = booking(recurrence={**payload()["recurrence"], "until_date": "2026-12-25"}, can_cancel=True)
     matcher = BookingMatcher([own])
@@ -205,6 +264,23 @@ def as_dto(data: dict) -> BookingDTO:
             ),
         }
     )
+
+
+@pytest.mark.parametrize(
+    ("response", "busy_type", "kind"), [("Accept", "Busy", "booked"), ("Tentative", "Tentative", "pending_approval")]
+)
+def test_review_does_not_conflict_with_own_free_busy_series(response, busy_type, kind) -> None:
+    slot = zubkova_slots()[0]
+    own = as_dto({**booking(**slot.payload, room_response=response), "title": f"Auto: {slot.payload['title']}"})
+    busy = [
+        BookingDTO.model_validate(free_busy(title=own.title, start=start, end=end, busy_type=busy_type))
+        for start, end in iter_payload_occurrences(slot.payload)
+    ]
+    index = build_review_index([slot], auto_bookings=[own], existing_bookings=busy)
+    row = index.tree.programs[0].courses[0].components[0].slots[0]
+    assert row.review_kind == kind
+    assert not row.conflicts
+    assert not collect_booking_payloads(index, [slot.slot_id], {})
 
 
 def test_zubkova_209_four_slots_only_first_last_pending() -> None:

@@ -11,7 +11,12 @@ from src.logging_ import logger
 class Environment(StrEnum):
     DEVELOPMENT = "development"
     TESTING = "testing"
+    STAGING = "staging"
     PRODUCTION = "production"
+
+    @property
+    def is_deployed(self) -> bool:
+        return self in (Environment.STAGING, Environment.PRODUCTION)
 
 
 DEFAULT_GATEWAY = "https://api.innohassle.ru"

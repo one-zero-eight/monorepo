@@ -22,7 +22,7 @@ from pydantic import BaseModel, SecretStr
 from src.auth.claims import Claims, UserClaims, parse_claims
 from src.auth.errors import VerificationKeysUnavailableError
 from src.auth.scopes import ADMIN_ROLE
-from src.common_config import DEFAULT_ACCOUNTS_API_URL
+from src.common_config import DEFAULT_ACCOUNTS_API_URL, Environment
 
 _USER_CACHE_TTL_SECONDS = 300
 _USER_CACHE_MAXSIZE = 1024
@@ -110,12 +110,10 @@ class InNoHassleAccounts:
         local_signing_key: str | SecretStr | None = None,
         logger: logging.Logger | None = None,
     ):
-        if environment not in {"production", "development", "testing"}:
-            raise ValueError("Unknown environment")
-        if environment == "production" and local_signing_key is not None:
-            raise ValueError("Local signing keys are forbidden in production")
+        self.environment = Environment(environment)
+        if self.environment.is_deployed and local_signing_key is not None:
+            raise ValueError(f"Local signing keys are forbidden in {self.environment}")
         self.service_name = service_name
-        self.environment = environment
         self.api_url = api_url.rstrip("/")
         self.api_key = api_key
         self.logger = logger or logging.getLogger(__name__)
@@ -168,7 +166,7 @@ class InNoHassleAccounts:
         self._jwks = jwks
 
     async def get_key_set(self) -> KeySetSerialization:
-        filename = "internal-jwks.json" if self.environment == "production" else "dev-jwks.json"
+        filename = "internal-jwks.json" if self.environment.is_deployed else "dev-jwks.json"
         response = await self._ensure_http_client().get(f"/.well-known/{filename}")
         response.raise_for_status()
         return response.json()
@@ -217,7 +215,7 @@ class InNoHassleAccounts:
             if self.local_key and kid == "local":
                 issuer = "innohassle-internal-local"
             else:
-                issuer = "innohassle-internal" if self.environment == "production" else "innohassle-internal-dev"
+                issuer = "innohassle-internal" if self.environment.is_deployed else "innohassle-internal-dev"
             payload = decoded.claims
             JWTClaimsRegistry(
                 iss={"essential": True, "value": issuer},
@@ -238,8 +236,8 @@ class InNoHassleAccounts:
         return self._ensure_http_client()
 
     async def dev_internal_token(self, audience: str) -> str:
-        if self.environment == "production":
-            raise ValueError("Development tokens are disabled in production")
+        if self.environment.is_deployed:
+            raise ValueError(f"Development tokens are disabled in {self.environment}")
         key = self.api_key_value()
         if not key:
             raise ValueError("A development API key or an explicit local_token is required")

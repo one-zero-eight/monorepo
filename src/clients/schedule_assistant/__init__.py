@@ -10,6 +10,7 @@ from .transport import (AsyncHttpClient, BinaryContent, BinaryStream, HttpRespon
 from .models import (
     BatchAliasesIcsRequest,
     CalendarDate,
+    GroupLanguage,
     HTTPValidationError,
     ListVirtualEventGroupsResponse,
     PredefinedAliasesResponse,
@@ -49,6 +50,7 @@ __all__ = [
     "BinaryStream",
     "CalendarDate",
     "ClientError",
+    "GroupLanguage",
     "HTTPValidationError",
     "HttpMethods",
     "HttpResponse",

@@ -21,6 +21,11 @@ class BatchAliasesIcsRequest(BaseModel):
 CalendarDate = date
 
 
+class GroupLanguage(StrEnum):
+    EN = "en"
+    RU = "ru"
+
+
 class ValidationError(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -179,6 +184,7 @@ class PublicTrack(BaseModel):
 
     code: str
     name: str
+    language: GroupLanguage | None = None
     groups: list[str] = None
 
 
@@ -187,6 +193,7 @@ class PublicProgram(BaseModel):
 
     code: str
     name: str
+    language: GroupLanguage | None = None
     tracks: list[PublicTrack] = None
     groups: list[str] = None
     period: str | None = None

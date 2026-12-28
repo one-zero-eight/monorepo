@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.schedule_assistant.group_language import GroupLanguage
 from src.schedule_assistant.weekday import Weekday
 
 
@@ -39,12 +40,14 @@ class PublicTermTimeGrid(PublicTimetableModel):
 class PublicTrack(PublicTimetableModel):
     code: str
     name: str
+    language: GroupLanguage | None = None
     groups: list[str] = Field(default_factory=list)
 
 
 class PublicProgram(PublicTimetableModel):
     code: str
     name: str
+    language: GroupLanguage | None = None
     tracks: list[PublicTrack] = Field(default_factory=list)
     groups: list[str] = Field(default_factory=list)
     period: str | None = None
@@ -80,7 +83,9 @@ class PublicRoom(PublicTimetableModel):
 class PublicInstructor(PublicTimetableModel):
     id: str
     name_en: str | None = None
+    "Full English display name, usually given name then family name (e.g. Alex Kim). Preserve preferred order."
     name_ru: str | None = None
+    "Full Russian display name, usually family name, given name and optional patronymic (e.g. Ким Алексей Иванович)."
     email: str | None = None
     alias: str | None = None
     position: str | None = None

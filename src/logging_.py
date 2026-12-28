@@ -98,6 +98,8 @@ dict_config = {
     },
     "loggers": {
         "src": {"handlers": ["src"], "level": "INFO", "propagate": False},
+        "aiogram": {"handlers": ["default"], "level": "INFO", "propagate": False},
+        "aiogram.event": {"level": "WARNING"},
         "uvicorn.access": {"handlers": ["default"], "level": "INFO", "propagate": False},
         "uvicorn.error": {"handlers": ["default"], "level": "INFO", "propagate": False},
         "httpx": {"handlers": ["default"], "level": "WARNING", "propagate": False},

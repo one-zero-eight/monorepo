@@ -1,16 +1,3 @@
-# Example workflow for repos that build a Docker image and deploy via the deployer API.
-#
-# Copy to .github/workflows/build-and-deploy.yaml in your application repo and adjust:
-#   - file: ./api.Dockerfile          (path to your Dockerfile)
-#   - org secrets:
-#       DEPLOYER_STAGING_URL
-#       DEPLOYER_STAGING_WEBHOOK_SECRET
-#       DEPLOYER_PRODUCTION_URL
-#       DEPLOYER_PRODUCTION_WEBHOOK_SECRET
-#   - repository key                   (must match deployer settings.yaml repositories map)
-#   - service options                  (must match docker-compose service names)
-#
-
 name: Build and deploy
 
 on:
@@ -33,7 +20,10 @@ on:
           - events-api
           - student-affairs-api
           - when2meet-api
-          - guard-api
+          - music-room-api
+          - music-room-bot
+          - printers-api
+          - printers-bot
           - forms-api
           - room-booking-api
           - schedule-api
@@ -51,16 +41,15 @@ env:
 
 jobs:
   build-and-push-image:
-    name: Build and push image to GitHub Container Registry
+    name: Publish images on push or resolve published digests on dispatch
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-      pull-requests: write
-      security-events: write
 
     outputs:
-      imageid: ${{ steps.build.outputs.digest }}
+      imageid: ${{ steps.build.outputs.digest || steps.resolve.outputs.general }}
+      printers: ${{ steps.printers.outputs.digest || steps.resolve.outputs.printers }}
 
     steps:
       - name: Set up Docker Buildx
@@ -73,13 +62,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata for Docker
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+      - name: Promote existing images without rebuilding
+        if: github.event_name == 'workflow_dispatch'
+        id: resolve
+        run: |
+          set -euo pipefail
+          for name in general printers; do
+            repo="$REGISTRY/$IMAGE_NAME"
+            if [[ "$name" == printers ]]; then repo+="-printers"; fi
+            digest=$(docker buildx imagetools inspect "$repo:sha-$GITHUB_SHA" | awk '$1 == "Digest:" {print $2}')
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "$name=$digest" >> "$GITHUB_OUTPUT"
+          done
 
       - name: Build and push Docker image
+        if: github.event_name == 'push'
         id: build
         uses: docker/build-push-action@v7
         with:
@@ -87,18 +84,33 @@ jobs:
           file: ./api.Dockerfile
           push: ${{ github.repository_owner == 'one-zero-eight' }}
           tags: |
-            ${{ steps.meta.outputs.tags }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:main
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           provenance: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=general
+          cache-to: type=gha,scope=general,mode=max
+
+      - name: Build and push Printers API
+        if: github.event_name == 'push'
+        id: printers
+        uses: docker/build-push-action@v7
+        with:
+          file: ./printers.Dockerfile
+          push: ${{ github.repository_owner == 'one-zero-eight' }}
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-printers:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: false
+          cache-from: type=gha,scope=printers
+          cache-to: type=gha,scope=printers,mode=max
 
   deploy:
     needs: build-and-push-image
-    if: github.repository_owner == 'one-zero-eight'
+    if: github.repository_owner == 'one-zero-eight' && vars.PAUSE_DEPLOYMENTS != 'true'
     name: Deploy to ${{ github.event.inputs.environment || 'staging' }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -117,6 +129,7 @@ jobs:
           DEPLOYER_PROXY: ${{ secrets.DEPLOYER_PROXY }}
           REPOSITORY: ${{ github.repository }}
           IMAGE_ID: ${{ needs.build-and-push-image.outputs.imageid }}
+          PRINTERS_ID: ${{ needs.build-and-push-image.outputs.printers }}
           REF: ${{ github.ref_name }}
           SERVICE: ${{ github.event.inputs.service || 'all' }}
         run: |
@@ -138,17 +151,24 @@ jobs:
             curl_args+=(--proxy "${DEPLOYER_PROXY}")
           fi
 
-          jq -cn \
-            --arg image_id "$IMAGE_ID" \
-            --arg ref "$REF" \
-            --arg service "$SERVICE" \
-            '{image_id: $image_id, ref: $ref, services: (if $service == "" or $service == "all" then [] else [$service] end)}' |
-          curl "${curl_args[@]}" \
-            "${DEPLOYER_URL}/deploy?repository=${REPOSITORY}" \
-            -d @- |
-          tee "$deploy_log"
+          deploy() {
+            local digest=$1
+            shift
+            jq -cn --arg image_id "$digest" --arg ref "$REF" --args \
+              '{image_id: $image_id, ref: $ref, services: $ARGS.positional}' "$@" |
+              curl "${curl_args[@]}" "${DEPLOYER_URL}/deploy?repository=${REPOSITORY}" -d @- |
+              tee "$deploy_log"
+            grep -q 'Deployment completed successfully' "$deploy_log"
+          }
 
-          if ! grep -q 'Deployment completed successfully' "$deploy_log"; then
-            echo "Deployment did not complete successfully" >&2
-            exit 1
-          fi
+          case "$SERVICE" in
+            all)
+              deploy "$IMAGE_ID" maps-api board-games-api clubs-api events-api student-affairs-api \
+                when2meet-api forms-api room-booking-api schedule-api schedule-assistant-api \
+                tabletennis-api timer-api music-room-api
+              deploy "$PRINTERS_ID" printers-api
+              deploy "$IMAGE_ID" music-room-bot printers-bot
+              ;;
+            printers-api) deploy "$PRINTERS_ID" printers-api ;;
+            *) deploy "$IMAGE_ID" "$SERVICE" ;;
+          esac

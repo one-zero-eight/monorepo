@@ -1,9 +1,14 @@
 import datetime as dtm
+from collections import Counter
+from pathlib import Path
 
 import pytest
+import yaml
 from httpx import AsyncClient
 
 from src.schedule_assistant.models import TermRow
+from src.schedule_assistant.modules.issues.schemas import OccurrencePlacement
+from src.schedule_assistant.modules.schedule.domain import meetings_from_schedule_config
 from src.schedule_assistant.modules.schedule_config.repository import ScheduleConfigRepository
 from src.schedule_assistant.modules.schedule_config.schemas import (
     ComponentSessionSeries,
@@ -452,6 +457,61 @@ async def test_put_full_schedule_config_json(
     assert response.json()["term"]["name"] == "Spring 2026"
     assert response.json()["rooms"][0]["id"] == "108"
     assert _revision(response.headers["etag"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_exported_schedule_guide_example(
+    tmp_path: Path,
+    authenticated_client: AsyncClient,
+    schedule_config_repo: ScheduleConfigRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
+    path = tmp_path / "schedule-config.schema.yaml"
+    ScheduleConfig.save_schema(path)
+    text = path.read_text(encoding="utf-8")
+    published = Path(__file__).parents[2] / "src/schedule_assistant/schedule-config.schema.yaml"
+    assert text == published.read_text(encoding="utf-8"), "Run uv run -m scripts.generate_schedule_config_schema"
+    assert text.index("description: |") < text.index("$defs:")
+    schema = yaml.safe_load(text)
+    time_field = schema["$defs"]["TermTimeSlot"]["properties"]["start_time"]
+    assert time_field["type"] == "string"
+    assert "format" not in time_field and "pattern" not in time_field
+    guide = schema["description"]
+    assert guide == ScheduleConfig.openapi_schema()["components"]["schemas"]["ScheduleConfig"]["description"]
+    example = guide.split("```yaml\n", 1)[1].split("```", 1)[0]
+    assert "$schema" in schema["properties"]
+    assert yaml.safe_load(example)["$schema"] == example.splitlines()[0].split("$schema=")[1]
+    response = await authenticated_client.put(f"{TERM}/schedule-config/yaml", content=example, headers=_yaml_headers())
+    assert response.status_code == 200, response.text
+    partial = await authenticated_client.put(
+        f"{TERM}/schedule-config/yaml", content='$schema: "./schedule-config.schema.yaml"', headers=_yaml_headers()
+    )
+    assert partial.status_code == 200, partial.text
+    assert partial.headers["etag"] == response.headers["etag"]
+
+    meetings = meetings_from_schedule_config(
+        schedule_config_repo.get_courses(), schedule_config_repo.get_sections(), schedule_config_repo.get_term()
+    )
+    lectures = [m for m in meetings if m.component_tag == "lec"]
+    assert len(lectures) == 3
+    assert all(m.groups == ("B26-AI360-01", "B26-CSE-01", "B26-CSE-02") for m in lectures)
+    labs = [m for m in meetings if m.component_tag == "lab"]
+    assert Counter(m.groups for m in labs) == {("B26-CSE-01",): 4, ("B26-CSE-02",): 4, ("B26-AI360-01",): 6}
+    assert all(m.instructor == ["kim", "lee"] for m in labs)
+    assert sorted(
+        (m.placement.date, m.start_time)
+        for m in meetings
+        if m.groups == ("AWA-I-1",) and isinstance(m.placement, OccurrencePlacement)
+    ) == [
+        (dtm.date(2027, 1, 18), dtm.time(9)),
+        (dtm.date(2027, 1, 25), dtm.time(9)),
+        (dtm.date(2027, 2, 1), dtm.time(10, 40)),
+        (dtm.date(2027, 2, 8), dtm.time(10, 40)),
+    ]
+    assert sorted(
+        m.placement.date for m in meetings if m.groups == ("BDA",) and isinstance(m.placement, OccurrencePlacement)
+    ) == [dtm.date(2027, 1, 18), dtm.date(2027, 2, 8)]
 
 
 @pytest.mark.asyncio

@@ -62,8 +62,8 @@ class Settings(BaseSchema):
 
     @model_validator(mode="after")
     def validate_local_signing_key(self) -> Settings:
-        if self.environment == Environment.PRODUCTION and self.local_signing_key is not None:
-            raise ValueError("local_signing_key is forbidden in production")
+        if self.environment.is_deployed and self.local_signing_key is not None:
+            raise ValueError(f"local_signing_key is forbidden in {self.environment}")
         return self
 
     @classmethod

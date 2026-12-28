@@ -1,5 +1,6 @@
 import datetime as dtm
 
+import pytest
 from fastapi.testclient import TestClient
 
 from src.tabletennis.mongo import Player
@@ -29,6 +30,7 @@ def _set_rating(client: TestClient, headers: dict[str, str], uid: str, rating: i
     return client.post("/set-rating", params={"innohassle_id": uid, "rating": rating}, headers=headers)
 
 
+@pytest.mark.usefixtures("tabletennis_client")
 def test_new_player_starts_at_100():
     player = Player(innohassle_id="fresh", last_game=dtm.datetime(2025, 1, 1, tzinfo=dtm.UTC))
     assert player.rating == 100

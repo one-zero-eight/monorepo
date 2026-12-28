@@ -1,14 +1,21 @@
+import argparse
+import getpass
+import json
 import secrets
 import shutil
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from src.auth.scopes import ServiceScope
-
 BASE_DIR = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path.insert(0, str(BASE_DIR))
+
+from src.auth.scopes import ServiceScope  # noqa: E402
+
 SETTINGS_TEMPLATE = BASE_DIR / "settings.example.yaml"
 SETTINGS_FILE = BASE_DIR / "settings.yaml"
 PRE_COMMIT_CONFIG = BASE_DIR / ".pre-commit-config.yaml"
@@ -40,7 +47,7 @@ PLACEHOLDER = "change-me"
 def is_placeholder(value: object) -> bool:
     if value in ("", "...", PLACEHOLDER):
         return True
-    return isinstance(value, str) and value.startswith(PLACEHOLDER)
+    return isinstance(value, str) and (value.startswith(PLACEHOLDER) or value.endswith(":change-me"))
 
 
 def needs_user_secret(value: object) -> bool:
@@ -61,23 +68,27 @@ def get_settings() -> dict[str, Any]:
         raise RuntimeError("❌ No `settings.yaml` found.") from e
 
 
-def replace_settings_text(replacements: list[tuple[str, str]]) -> bool:
-    with open(SETTINGS_FILE, encoding="utf-8") as f:
-        text = f.read()
-
-    updated = False
-    for old, new in replacements:
-        if old not in text:
-            continue
-        text = text.replace(old, new, 1)
-        updated = True
-
-    if updated:
-        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-            # Local-dev settings.yaml is intentionally cleartext; not a production secret store.
-            f.write(text)  # codeql[py/clear-text-storage-sensitive-data]
-
-    return updated
+def update_secrets(values: dict[str, str]) -> None:
+    """Edit specific YAML scalars, preserving comments and unrelated placeholders."""
+    if not values:
+        return
+    text = SETTINGS_FILE.read_text(encoding="utf-8")
+    root = yaml.compose(text)
+    edits = []
+    for path, value in values.items():
+        node = root
+        for key in path.split("."):
+            if not isinstance(node, yaml.MappingNode):
+                raise TypeError(f"Expected a mapping for {path}")
+            node = next((v for k, v in node.value if k.value == key), None)
+        if not isinstance(node, yaml.ScalarNode) or node.start_mark is None or node.end_mark is None:
+            raise ValueError(f"Expected a scalar for {path}")
+        start, end = node.start_mark.index, node.end_mark.index
+        edits.append((start, end, (" " if start == end else "") + json.dumps(value)))
+    for start, end, replacement in sorted(edits, reverse=True):
+        text = text[:start] + replacement + text[end:]
+    yaml.safe_load(text)  # Reject invalid edits before writing local credentials.
+    SETTINGS_FILE.write_text(text, encoding="utf-8")  # codeql[py/clear-text-storage-sensitive-data]
 
 
 def iter_placeholder_paths(value: object, prefix: str = "") -> Iterator[str]:
@@ -114,22 +125,28 @@ def ensure_settings_file() -> None:
 
 def fill_auto_generated_secrets() -> None:
     settings = get_settings()
-    replacements: list[tuple[str, str]] = []
+    replacements: dict[str, str] = {}
 
     forms_service = settings.get("forms_service") or {}
     links = forms_service.get("links") or {}
     if is_placeholder(links.get("signature_secret")):
-        secret = secrets.token_urlsafe(32)
-        replacements.append(("signature_secret: change-me", f"signature_secret: {secret}"))
+        replacements["forms_service.links.signature_secret"] = secrets.token_urlsafe(32)
 
-    if not replacements:
+    update_secrets(replacements)
+    for path in replacements:
+        print(f"Generated {path}")
+
+
+def configure_bot(service: str) -> None:
+    from aiogram.utils.token import validate_token
+
+    section = f"{service}_bot_service"
+    if not needs_user_secret(get_settings()[section]["bot_token"]):
         return
-
-    if replace_settings_text(replacements):
-        print("✅ Generated local secrets in `settings.yaml`:")
-        for old, _ in replacements:
-            key = old.split(":", 1)[0].strip()
-            print(f"  - {key}")
+    token = getpass.getpass(f"{service} token from @BotFather (Enter to skip): ").strip()
+    if token:
+        validate_token(token)
+        update_secrets({f"{section}.bot_token": token})
 
 
 def print_accounts_key_requirements() -> None:
@@ -163,9 +180,17 @@ def warn_remaining_placeholders() -> None:
 
 
 def prepare() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--music-room", action="store_true", help="Configure the Music Room Telegram token")
+    parser.add_argument("--printers", action="store_true", help="Configure the Printers Telegram token")
+    args = parser.parse_args()
     ensure_settings_file()
     fill_auto_generated_secrets()
     print_accounts_key_requirements()
+    if args.music_room:
+        configure_bot("music_room")
+    if args.printers:
+        configure_bot("printers")
     warn_remaining_placeholders()
 
 

@@ -34,9 +34,6 @@ from src.logging_ import logger
 
 _SUPPORTED_SCHEMES = {"http", "https"}
 
-# Every processed update is already logged by the bots' middlewares.
-logging.getLogger("aiogram.event").setLevel(logging.WARNING)
-
 
 class AiohttpProxySession(AiohttpSession):
     """AiohttpSession that routes requests through an HTTP(S) proxy.

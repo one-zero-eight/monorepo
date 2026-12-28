@@ -88,7 +88,7 @@ def tune_fastapi(
 
     app.exception_handler(ClientError)(upstream_error)
 
-    configure_service_openapi(app, production=root_settings.environment == "production")
+    configure_service_openapi(app, production=root_settings.environment.is_deployed)
     metrics_settings = root_settings.metrics
     if metrics_settings is None:
         return
@@ -101,8 +101,10 @@ def tune_fastapi(
 
 
 class IntegrationDisabled(HTTPException):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
     def __init__(self, service: str):
-        super().__init__(503, f"{service} integration is disabled")
+        super().__init__(self.status_code, f"{service} integration is disabled")
 
 
 async def upstream_error(request: Request, error: ClientError):

@@ -64,11 +64,12 @@ async def test_development_cannot_accept_production_or_unconfigured_local_issuer
     assert await accounts.verify(make_internal_token("clubs", uid=UID, issuer=issuer)) is None
 
 
+@pytest.mark.parametrize("environment", ["staging", "production"])
 @pytest.mark.asyncio
-async def test_production_cannot_accept_development_even_with_same_verification_key(
-    internal_signing_key, make_internal_token
+async def test_deployed_service_cannot_accept_development_even_with_same_verification_key(
+    internal_signing_key, make_internal_token, environment
 ):
-    sdk = InNoHassleAccounts(service_name="clubs", environment="production", logger=logger)
+    sdk = InNoHassleAccounts(service_name="clubs", environment=environment, logger=logger)
     sdk.key_set = {"keys": [internal_signing_key.as_dict(private=False)]}
     assert await sdk.verify(make_internal_token("clubs", uid=UID)) is None
     assert await sdk.verify(make_internal_token("clubs", uid=UID, issuer="innohassle-internal")) is not None
@@ -284,9 +285,10 @@ async def test_internal_user_subject_cannot_disagree_with_uid(accounts, internal
     assert await accounts.verify(token) is None
 
 
+@pytest.mark.parametrize("environment", ["staging", "production"])
 @pytest.mark.asyncio
-async def test_production_cannot_send_api_keys_directly_to_a_service():
-    sdk = InNoHassleAccounts(service_name="clubs", environment="production", api_key="fixture-key")
+async def test_deployed_service_cannot_send_api_keys_directly_to_a_service(environment):
+    sdk = InNoHassleAccounts(service_name="clubs", environment=environment, api_key="fixture-key")
     with pytest.raises(ValueError, match="gateway"):
         ServiceToServiceAuth(sdk, ServiceToServiceSettings(api_url="http://events-api:8000"), audience="events")
 
