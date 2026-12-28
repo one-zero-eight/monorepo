@@ -2,7 +2,7 @@
 
 ## About
 
-This is the monorepo for backend services and Telegram bots of the InNoHassle ecosystem. APIs are FastAPI ASGI applications.
+This monorepo contains the backend services and Telegram bots for the InNoHassle ecosystem. The APIs are FastAPI ASGI applications, and the bots use [aiogram](https://docs.aiogram.dev/).
 
 - Clubs service - Innopolis University student clubs management system to view clubs, add new clubs, and edit their descriptions and logos.
 - Forms - managing Yandex Forms links and generating signed prefilled URLs for authenticated users.
@@ -147,7 +147,7 @@ Select a [run configuration](.idea/runConfigurations/) in the top-right toolbar 
 Testing guidelines, infrastructure details, and common pytest commands are documented in [TESTING.md](./TESTING.md).
 
 ```bash
-# Start the test infrastructure
+# Start the test infrastructure. It stops automatically after one hour of inactivity.
 docker compose -f docker-compose.test.yaml up --wait
 
 # Run all tests
