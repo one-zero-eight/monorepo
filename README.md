@@ -60,34 +60,31 @@ our [contribution guide](https://github.com/one-zero-eight/.github/blob/main/CON
    ```bash
    uv run scripts/prepare.py
    ```
-   Add `--music-room` or `--printers` to set the Telegram token for both the API and bot. Press Enter to skip. See [settings.schema.yaml](settings.schema.yaml) for all settings.
-6. If your service needs a database, [create it and apply migrations](#database-migrations) before starting the API.
+   See [settings.schema.yaml](settings.schema.yaml) for all settings.
 
 ### Run a service
 
-Run the command from the repository root. Open the **Swagger UI** link to try the API. For protected endpoints, select **Authorize** first.
+Run the commands in each row from top to bottom at the repository root. Skip **Once** steps after setup. See [DATABASE.md](DATABASE.md#migrations) for custom databases and migrations. In Swagger UI, select **Authorize** for protected endpoints.
 
-| Service | Terminal command | Swagger UI |
+| Service | How to Start | Swagger UI |
 | --- | --- | --- |
-| **[Board Games](src/board_games/)** | `uv run -m src.board_games --reload` | [localhost:8016](http://localhost:8016/docs) |
-| **[Clubs](src/clubs/)** | `uv run -m src.clubs --reload` | [localhost:8014](http://localhost:8014/docs) |
-| **[Events](src/events/)** | `uv run -m src.events --reload` | [localhost:8021](http://localhost:8021/docs) |
-| **[Forms](src/forms/)** | `uv run -m src.forms --reload` | [localhost:8017](http://localhost:8017/docs) |
-| **[Guard](src/guard/)** | `uv run -m src.guard --reload` | [localhost:8013](http://localhost:8013/docs) |
+| **[Board Games](src/board_games/)** | `uv run -m src.migrations board_games`<br>`uv run -m src.board_games --reload` | [localhost:8016](http://localhost:8016/docs) |
+| **[Clubs](src/clubs/)** | `uv run -m src.migrations clubs`<br>`uv run -m src.clubs --reload` | [localhost:8014](http://localhost:8014/docs) |
+| **[Events](src/events/)** | **Once:** For Clubs integration, match `events_service.clubs.api_key` to `clubs_service.api_key`.<br>`uv run -m src.migrations events`<br>`uv run -m src.events --reload` | [localhost:8021](http://localhost:8021/docs) |
+| **[Forms](src/forms/)** | `uv run -m src.migrations forms`<br>`uv run -m src.forms --reload` | [localhost:8017](http://localhost:8017/docs) |
+| **[Guard](src/guard/)** | **Once:** Save Google credentials as `service_account.json`.<br>`uv run -m src.migrations guard`<br>`uv run -m src.guard --reload` | [localhost:8013](http://localhost:8013/docs) |
 | **[Maps](src/maps/)** | `uv run -m src.maps --reload` | [localhost:8009](http://localhost:8009/docs) |
-| **[Music Room](src/music_room/)** | `uv run -m src.music_room --reload` | [localhost:8026](http://localhost:8026/docs) |
+| **[Music Room](src/music_room/)** | **Once:** `uv run scripts/prepare.py --music-room`<br>**Once:** `docker compose exec postgres createdb -U postgres music_room`<br>`uv run -m src.migrations music_room`<br>`uv run -m src.music_room --reload` | [localhost:8026](http://localhost:8026/docs) |
 | **[Music Room bot](src/music_room_bot/)** | `uv run -m src.music_room_bot` | — |
-| **[Printers](src/printers/)** | `uv run -m src.printers --reload` | [localhost:8028](http://localhost:8028/docs) |
+| **[Printers](src/printers/)** | **Once:** `uv run scripts/prepare.py --printers`<br>**Once:** `uv run scripts/printers/download_auto_crop_model.py`<br>`uv run -m src.printers --reload` | [localhost:8028](http://localhost:8028/docs) |
 | **[Printers bot](src/printers_bot/)** | `uv run -m src.printers_bot` | — |
-| **[Room Booking](src/room_booking/)** | `uv run -m src.room_booking --reload` | [localhost:8008](http://localhost:8008/docs) |
-| **[Schedule](src/schedule/)** | `uv run -m src.schedule --reload` | [localhost:8024](http://localhost:8024/docs) |
-| **[Schedule Assistant](src/schedule_assistant/)** | `uv run -m src.schedule_assistant --reload` | [localhost:8012](http://localhost:8012/docs) |
-| **[Student Affairs](src/student_affairs/)** | `uv run -m src.student_affairs --reload` | [localhost:8015](http://localhost:8015/docs) |
-| **[Table Tennis](src/tabletennis/)** | `uv run -m src.tabletennis --reload` | [localhost:8023](http://localhost:8023/docs) |
-| **[Timer](src/timer/)** | `uv run -m src.timer --reload` | [localhost:8025](http://localhost:8025/docs) |
-| **[When2Meet](src/when2meet/)** | `uv run -m src.when2meet --reload` | [localhost:8020](http://localhost:8020/docs) |
-
-Before starting Printers for the first time, download the auto-crop model with `uv run scripts/printers/download_auto_crop_model.py`.
+| **[Room Booking](src/room_booking/)** | **Once:** Configure Exchange credentials in `room_booking_service.exchange`.<br>`uv run -m src.room_booking --reload` | [localhost:8008](http://localhost:8008/docs) |
+| **[Schedule](src/schedule/)** | `uv run -m src.migrations schedule`<br>`uv run -m src.schedule --reload` | [localhost:8024](http://localhost:8024/docs) |
+| **[Schedule Assistant](src/schedule_assistant/)** | **Once:** `docker compose exec postgres createdb -U postgres schedule_assistant`<br>`uv run -m src.migrations schedule_assistant`<br>`uv run -m src.schedule_assistant --reload` | [localhost:8012](http://localhost:8012/docs) |
+| **[Student Affairs](src/student_affairs/)** | **Once:** Set `student_affairs_service.omnidesk.jwt_marker` in `settings.yaml`.<br>`uv run -m src.student_affairs --reload` | [localhost:8015](http://localhost:8015/docs) |
+| **[Table Tennis](src/tabletennis/)** | `uv run -m src.migrations tabletennis`<br>`uv run -m src.tabletennis --reload` | [localhost:8023](http://localhost:8023/docs) |
+| **[Timer](src/timer/)** | **Once:** `docker compose exec postgres createdb -U postgres timer`<br>`uv run -m src.migrations timer`<br>`uv run -m src.timer --reload` | [localhost:8025](http://localhost:8025/docs) |
+| **[When2Meet](src/when2meet/)** | `uv run -m src.migrations when2meet`<br>`uv run -m src.when2meet --reload` | [localhost:8020](http://localhost:8020/docs) |
 
 ### IDE setup
 
@@ -140,15 +137,6 @@ After that, open the URL from console in your browser to view Swagger.
    to write [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
 </details>
-
-### Database migrations
-
-For services listed in [DATABASE.md](DATABASE.md#migrations), run `uv run -m src.migrations <service>` before starting the API. Use the module name without `src.`. For example, to set up Timer with its default PostgreSQL database:
-
-```bash
-docker compose exec postgres createdb -U postgres timer  # first time only
-uv run -m src.migrations timer
-```
 
 ### Testing
 
