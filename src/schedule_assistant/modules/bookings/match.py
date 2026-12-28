@@ -297,10 +297,54 @@ def _by_room(bookings: Iterable[dict[str, Any]]) -> dict[str, list[_CalendarBook
     return rooms
 
 
+def _free_busy_copies(
+    organizers: list[_CalendarBooking], room: list[_CalendarBooking]
+) -> dict[_CalendarBooking, _CalendarBooking]:
+    """Pair a single FreeBusy hold with a single BMP occurrence in this room.
+
+    Exchange omits the UID from FreeBusy. This pairing only discounts a conflict;
+    it never establishes coverage or grants permission to change a booking.
+    """
+    by_time: dict[Occurrence, list[_CalendarBooking]] = defaultdict(list)
+    for own in organizers:
+        for occurrence in own.occurrences:
+            by_time[occurrence].append(own)
+
+    holds: dict[Occurrence, list[_CalendarBooking]] = defaultdict(list)
+    for entry in room:
+        if str(entry.data.get("busy_type") or "").casefold() == "free":
+            continue
+        for occurrence in entry.occurrences & by_time.keys():
+            holds[occurrence].append(entry)
+
+    copies = {}
+    for occurrence, entries in holds.items():
+        if len(entries) != 1 or len(by_time[occurrence]) != 1:
+            continue
+        entry = entries[0]
+        data = entry.data
+        if data.get("source") != "free_busy" or data.get("recurrence"):
+            continue
+        if any(data.get(key) for key in ("uid", "operation_id", "outlook_booking_id", "organizer_mailbox")):
+            continue
+        own = by_time[occurrence][0]
+        if not own.complete or own.data.get("room_response") not in {"Accept", "Tentative"}:
+            continue
+        title = str(data.get("title") or "").strip()
+        if title.startswith(_AUTO_TITLE_PREFIXES) and title == own.data.get("title"):
+            copies[entry] = own
+    return copies
+
+
 class BookingMatcher:
     def __init__(self, auto_bookings: Iterable[dict[str, Any]], room_bookings: Iterable[dict[str, Any]] = ()) -> None:
         self._auto = _by_room(auto_bookings)
         self._room = _by_room(room_bookings)
+        self._free_busy_copies = {
+            entry: own
+            for room_id, entries in self._room.items()
+            for entry, own in _free_busy_copies(self._auto.get(room_id, []), entries).items()
+        }
 
     def coverage(self, payload: dict[str, Any]) -> BookingCoverage:
         result = BookingCoverage(expected=set(iter_payload_occurrences(payload)))
@@ -330,7 +374,7 @@ class BookingMatcher:
             own_occurrences = {
                 occurrence
                 for own in coverage.matches
-                if same_booking_identity(booking.data, own.data)
+                if same_booking_identity(booking.data, own.data) or self._free_busy_copies.get(booking) is own
                 for occurrence in coverage.expected & own.occurrences
             }
             if same_booking_identity(booking.data, payload):
