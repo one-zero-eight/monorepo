@@ -60,11 +60,10 @@ our [contribution guide](https://github.com/one-zero-eight/.github/blob/main/CON
    ```bash
    uv run scripts/prepare.py
    ```
-   See [settings.schema.yaml](settings.schema.yaml) for all settings.
 
 ### Run a service
 
-Run the commands in each row from top to bottom at the repository root. Skip **Once** steps after setup. See [DATABASE.md](DATABASE.md#migrations) for custom databases and migrations. In Swagger UI, select **Authorize** for protected endpoints.
+Run the commands in each row from top to bottom at the repository root. Skip **Once** steps after setup. See [DATABASE.md](DATABASE.md#migrations) for custom databases and migrations.
 
 | Service | How to Start | Swagger UI |
 | --- | --- | --- |
@@ -135,6 +134,13 @@ Select a [run configuration](.idea/runConfigurations/) in the top-right toolbar 
    to write [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
 </details>
+
+> [!IMPORTANT]
+> For endpoints requiring authorization click "Authorize" button in Swagger UI
+
+> [!TIP]
+> Edit `settings.yaml` according to your needs, you can view schema in
+> [settings.schema.yaml](settings.schema.yaml)
 
 ### Testing
 
