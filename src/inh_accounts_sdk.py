@@ -2,7 +2,7 @@
 
 import asyncio
 import datetime as dtm
-import hashlib
+import hmac
 import json
 import logging
 import tempfile
@@ -241,7 +241,9 @@ class InNoHassleAccounts:
         key = self.api_key_value()
         if not key:
             raise ValueError("A development API key or an explicit local_token is required")
-        fingerprint = hashlib.sha256(f"{self.api_url}|{key}|{audience}".encode()).hexdigest()[:32]
+        # Scope the disk cache to this credential, Accounts endpoint and target service.
+        context = json.dumps([self.api_url, audience]).encode()
+        fingerprint = hmac.digest(key.encode(), context, "sha256").hex()
         path = Path.home() / ".cache" / "innohassle" / f"{fingerprint}.jwt"
         async with self._token_locks[audience]:
             cached = await asyncio.to_thread(_cached_token, path)

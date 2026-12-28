@@ -218,6 +218,14 @@ async def test_local_service_dev_token_is_cached_on_disk(accounts, make_internal
         assert route.call_count == 1
         files = list((tmp_path / ".cache/innohassle").glob("*.jwt"))
         assert len(files) == 1 and files[0].stat().st_mode & 0o777 == 0o600
+
+        other = make_internal_token("clubs", scope="clubs/s2s", act_sub="507f1f77bcf86cd799439012")
+        route.respond(200, json={"access_token": other})
+        accounts.api_key = "inh_svc_dev_other"
+        assert await accounts.dev_internal_token("clubs") == other
+        accounts.api_key = "inh_svc_dev_example"
+        assert await accounts.dev_internal_token("clubs") == token
+        assert route.call_count == 2
     await accounts.aclose()
 
 
