@@ -137,7 +137,7 @@ def load_root_settings() -> Settings:
         timer_service=TimerSettings(
             environment=Environment.TESTING,
             db_url=SecretStr(
-                f"postgresql+asyncpg://postgres:test@{SUITE_POSTGRES_NETLOC}/{timer_test_database_name()}"
+                f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/{timer_test_database_name()}"
             ),
         ),
         when2meet_service=When2MeetSettings(
@@ -185,7 +185,7 @@ def load_root_settings() -> Settings:
             environment=Environment.TESTING,
             app_root_path="/schedule/v0",
             db_url=SecretStr(
-                f"postgresql+asyncpg://postgres:test@{SUITE_POSTGRES_NETLOC}/{schedule_test_database_name()}"
+                f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/{schedule_test_database_name()}"
             ),
             predefined_dir=schedule_test_predefined_dir(),
         ),
@@ -280,7 +280,7 @@ def pytest_configure(config: pytest.Config) -> None:
         from sqlalchemy.exc import SQLAlchemyError
 
         try:
-            _wait_postgres_ready(f"postgresql+asyncpg://postgres:test@{SUITE_POSTGRES_NETLOC}/postgres")
+            _wait_postgres_ready(f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/postgres")
         except (OSError, SQLAlchemyError) as exc:
             pytest.exit(
                 f"PostgreSQL not ready, run it with `docker compose -f docker-compose.test.yaml up --wait` and try again:\n{exc}",

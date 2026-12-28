@@ -62,7 +62,7 @@ def schedule_client(request: pytest.FixtureRequest) -> Iterator[TestClient]:
     from src.schedule.storage import SQLAlchemyStorage
 
     database_name = conftest_runtime_settings.schedule_test_database_name()
-    admin_dsn = f"postgresql+asyncpg://postgres:test@{SUITE_POSTGRES_NETLOC}/postgres"
+    admin_dsn = f"postgresql+psycopg://postgres:test@{SUITE_POSTGRES_NETLOC}/postgres"
 
     async def prepare_schema() -> None:
         settings.predefined_dir.mkdir(parents=True, exist_ok=True)

@@ -1,13 +1,31 @@
+# /// script
+# requires-python = ">=3.14"
+# dependencies = [
+#     "colorlog>=6.12.0",
+#     "exchangelib>=5.6.0",
+#     "fastapi>=0.141.1",
+#     "httpx>=0.28.1",
+#     "playwright>=1.65.3",
+#     "pydantic>=2.13.5",
+#     "pytz>=2026.3.post1",
+#     "pyyaml>=6.0.3",
+#     "tzdata>=2026.2",
+# ]
+# ///
+
 """Live test stand for Schedule Assistant bookings in Outlook. See README.md next to this file.
 
-Run from the repository root: `uv run -m scripts.room_booking.stand --help`.
+Run from the repository root: `uv run --script scripts/room_booking/stand/__main__.py --help`.
 """
 
 import argparse
 import asyncio
 import datetime as dtm
+import sys
 import traceback
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from scripts.room_booking.stand.browser import OwaViewer, Viewer
 from scripts.room_booking.stand.driver import Driver
@@ -43,7 +61,19 @@ async def run_scenarios(args: argparse.Namespace) -> int:
     names = list(SCENARIOS) if args.scenario == "all" else [args.scenario]
     room = load_room(args.room)
     exchange = StandExchange(room, observer=args.observer)
-    viewer = OwaViewer(exchange, pause_ms=args.pause_ms, final_pause_ms=args.final_pause_ms) if args.show else Viewer()
+    if args.show:
+        from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+        from playwright.async_api import async_playwright
+
+        viewer = OwaViewer(
+            exchange,
+            pause_ms=args.pause_ms,
+            final_pause_ms=args.final_pause_ms,
+            playwright_factory=async_playwright,
+            playwright_timeout_error=PlaywrightTimeoutError,
+        )
+    else:
+        viewer = Viewer()
     # Windows open before anything is written: a missing browser stops the run here.
     await viewer.start()
     results = []

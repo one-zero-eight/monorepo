@@ -2,6 +2,8 @@
 
 Run commands from the repository root. Connection settings come from `settings.yaml` or the service's defaults. When omitted, the MongoDB URI and MinIO endpoint use `mongodb:27017` and `minio:9000` inside Docker, or `127.0.0.1:27017` and `127.0.0.1:9000` outside Docker. PostgreSQL defaults to `postgres:5432` inside Docker or `127.0.0.1:5432` outside Docker, with user/password `postgres` and separate databases named `schedule`, `schedule_assistant`, and `timer`. Explicit connection settings override these local-development defaults; databases must still be created before running migrations.
 
+All PostgreSQL services use Psycopg 3 for both synchronous and asynchronous SQLAlchemy engines. Use `postgresql+psycopg://` in `db_url`; update existing `postgresql+asyncpg://` settings before starting the services. This changes the client driver, not the database schema or stored timestamps.
+
 ## Migrations
 
 Apply pending migrations before starting a database-backed service:
