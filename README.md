@@ -85,6 +85,13 @@ Run the commands in each row from top to bottom at the repository root. Skip **O
 | **[Timer](src/timer/)** | **Once:** `docker compose exec postgres createdb -U postgres timer`<br><br>`uv run -m src.migrations timer`<br>`uv run -m src.timer --reload` | [localhost:8025](http://localhost:8025/docs) |
 | **[When2Meet](src/when2meet/)** | `uv run -m src.migrations when2meet`<br>`uv run -m src.when2meet --reload` | [localhost:8020](http://localhost:8020/docs) |
 
+> [!IMPORTANT]
+> For endpoints requiring authorization click "Authorize" button in Swagger UI
+
+> [!TIP]
+> Edit `settings.yaml` according to your needs, you can view schema in
+> [settings.schema.yaml](settings.schema.yaml)
+
 ### IDE setup
 
 <details>
@@ -134,13 +141,6 @@ Select a [run configuration](.idea/runConfigurations/) in the top-right toolbar 
    to write [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
 </details>
-
-> [!IMPORTANT]
-> For endpoints requiring authorization click "Authorize" button in Swagger UI
-
-> [!TIP]
-> Edit `settings.yaml` according to your needs, you can view schema in
-> [settings.schema.yaml](settings.schema.yaml)
 
 ### Testing
 
