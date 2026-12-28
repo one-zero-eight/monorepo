@@ -92,37 +92,52 @@ Before starting Printers for the first time, download the auto-crop model with `
 ### IDE setup
 
 <details>
-<summary>VS Code</summary>
+<summary>For VSCode</summary>
 
-Install **Python**, **Ruff**, and **ty** from the [recommended extensions](.vscode/extensions.json). Open **Run and Debug**, select a service from the [launch configurations](.vscode/launch.json), and press **F5**.
+In the left menu of the IDE go to "Run and Debug" tab, choose the service name and click play button to start the API.
+After that, open the URL from console in your browser to view Swagger.
 
-If you use **ty**, disable other Python type checkers in `settings.json` to avoid duplicate diagnostics. Keep only the entries for extensions you use.
+**Set up VSCode plugins**
+
+Go to Extensions and install the following plugins (recommendations in [.vscode/extensions.json](.vscode/extensions.json)):
+- Python (by Microsoft)
+- Ruff (by Charlie Marsh)
+- ty (by astral-sh)
+
+Also, if you will use **ty** typechecker, you should disable others in VSCode settings:
 
 ```json
 {
-  "python.languageServer": "None",
-  "python.analysis.typeCheckingMode": "off",
-  "cursorpyright.disableLanguageServices": true,
-  "cursorpyright.analysis.typeCheckingMode": "off",
-  "basedpyright.disableLanguageServices": true,
-  "basedpyright.analysis.typeCheckingMode": "off",
-  "pyright.disableLanguageServices": true,
-  "pyright.analysis.typeCheckingMode": "off"
+   "python.languageServer": "None",
+   "python.analysis.typeCheckingMode": "off",
+
+   "cursorpyright.disableLanguageServices": true,
+   "cursorpyright.analysis.typeCheckingMode": "off",
+
+   "basedpyright.disableLanguageServices": true,
+   "basedpyright.analysis.typeCheckingMode": "off",
+
+   "pyright.disableLanguageServices": true,
+   "pyright.analysis.typeCheckingMode": "off"
 }
 ```
 
 </details>
 
 <details>
-<summary>PyCharm</summary>
+<summary>For PyCharm</summary>
 
-Select a service in the toolbar and click **Run**. To [create a run configuration](https://www.jetbrains.com/help/pycharm/run-debug-configuration.html#createExplicitly), use the module name from the table (for example, `src.clubs`), set `--reload` as the API parameter, and use the repository root as the working directory.
+In the top-right corner of the IDE choose the service name and click green play button to start the API ([see docs](https://www.jetbrains.com/help/pycharm/run-debug-configuration.html#createExplicitly)).
+After that, open the URL from console in your browser to view Swagger.
 
-Recommended plugins:
+**Set up PyCharm plugins**
 
-- [Ruff](https://plugins.jetbrains.com/plugin/20574-ruff) for linting and formatting. Enable **Use ruff format** in the plugin settings.
-- [Pydantic](https://plugins.jetbrains.com/plugin/12861-pydantic) for type hints.
-- [Conventional Commit](https://plugins.jetbrains.com/plugin/13389-conventional-commit) for writing [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/).
+1. Ruff ([plugin](https://plugins.jetbrains.com/plugin/20574-ruff)).
+   It will lint and format your code. Make sure to enable `Use ruff format` option in plugin settings.
+2. Pydantic ([plugin](https://plugins.jetbrains.com/plugin/12861-pydantic)). It will fix PyCharm issues with
+   type-hinting.
+3. Conventional commits ([plugin](https://plugins.jetbrains.com/plugin/13389-conventional-commit)). It will help you
+   to write [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
 </details>
 
