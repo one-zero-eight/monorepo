@@ -146,30 +146,20 @@ Select a [run configuration](.idea/runConfigurations/) in the top-right toolbar 
 
 Testing guidelines, infrastructure details, and common pytest commands are documented in [TESTING.md](./TESTING.md).
 
-Start the shared MongoDB, MinIO, and PostgreSQL test infrastructure:
-
 ```bash
+# Start the test infrastructure
 docker compose -f docker-compose.test.yaml up --wait
-```
 
-The local lazytainer stack stops after one hour of inactivity. Tests and fixtures never launch Docker internally. CI uses native GitHub Actions `services` with the same images, test credentials, and host ports, without Compose/lazytainer setup or teardown steps.
-
-Run all tests from the repository root in one invocation:
-
-```bash
+# Run all tests
 uv run -m pytest
-```
 
-You can also select multiple suites or enable parallel workers:
-
-```bash
+# Run selected suites
 uv run -m pytest tests/clubs/ tests/when2meet/
+
+# Run all tests in parallel
 uv run -m pytest -n auto --dist=loadscope
-```
 
-For another service, replace the suite path. To rerun only failed tests within a suite:
-
-```bash
+# Rerun the last failed tests in the Clubs suite
 uv run -m pytest tests/clubs/ --lf
 ```
 
