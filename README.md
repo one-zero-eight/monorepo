@@ -60,6 +60,7 @@ our [contribution guide](https://github.com/one-zero-eight/.github/blob/main/CON
    ```bash
    uv run scripts/prepare.py
    ```
+   Add `--music-room` or `--printers` to set the corresponding Telegram token for both the API and bot. Press Enter to skip. The Music Room API key is generated locally when its placeholder is present.
 6. For a database-backed service, provision its database and apply pending migrations from the repository root before starting its API:
    ```bash
    uv run -m src.migrations clubs
@@ -204,6 +205,22 @@ our [contribution guide](https://github.com/one-zero-eight/.github/blob/main/CON
 > [!TIP]
 > Edit `settings.yaml` according to your needs, you can view schema in
 > [settings.schema.yaml](settings.schema.yaml)
+
+### One-off Telegram messages
+
+Run from the repository root with `settings.yaml` or `SETTINGS_PATH`. Music Room needs both its API and bot sections; Printers uses its bot section. These commands preview by default. **Add `--execute` to send.**
+
+```bash
+uv run -m scripts.music_room.notify_english_named_users --months 6
+uv run -m scripts.music_room.notify_still_using_music_room
+uv run -m scripts.printers.send_one_message --chat-id 12345 --message-text 'Printer maintenance today'
+uv run -m scripts.printers.mailing_list --chat-id @one_zero_eight --message-id 42 \
+  --mailing-list-path /private/recipients.txt --already-sent-path /private/post-42.txt
+```
+
+The first command reminds users with Latin-only names and a booking since the cutoff to enter their names in Russian. The second skips banned users and sends a poll to users without active or upcoming bookings. A successful poll delivery excludes the user from the receptionist export until they answer Yes or make a booking. Users with an active or upcoming booking receive only the name reminder if applicable.
+
+For forwarding, use one numeric Telegram ID per line. Keep recipient files outside Git. Reuse the same checkpoint to resume a campaign and start a new file for each new post.
 
 ### Database migrations
 
