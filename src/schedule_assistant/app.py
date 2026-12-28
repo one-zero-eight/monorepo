@@ -1,7 +1,6 @@
 __all__ = ["app"]
 
 from contextlib import AsyncExitStack, asynccontextmanager
-from functools import partial
 
 from fastapi import FastAPI
 from fastapi.exception_handlers import http_exception_handler
@@ -14,7 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
 from src.accounts_runtime import accounts_lifespan
-from src.auth.service_to_service import optional_service_client
+from src.auth.service_to_service import service_http
 from src.clients.room_booking import RoomBookingClient
 from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, tune_fastapi
 from src.logging_ import logger
@@ -38,12 +37,6 @@ async def lifespan(app: FastAPI):
             local_signing_key=root_settings.local_signing_key,
             logger=logger,
         ) as accounts,
-        optional_service_client(
-            accounts,
-            settings.room_booking_integration,
-            "room-booking",
-            partial(RoomBookingClient, timeout=HTTP_TIMEOUT_SECONDS),
-        ) as client,
         AsyncExitStack() as stack,
     ):
         engine = get_engine()
@@ -51,8 +44,13 @@ async def lifespan(app: FastAPI):
         stack.callback(engine.dispose)
         app.state.engine = engine
         app.state.sessionmaker = get_session_factory()
-        app.state.booking_client = BookingClient(client)
-        if client is not None:
+        integration = settings.room_booking_integration
+        api = None
+        if integration.enabled:
+            http = await stack.enter_async_context(service_http(accounts, integration, audience="room-booking"))
+            api = RoomBookingClient(http, str(http.base_url), timeout=HTTP_TIMEOUT_SECONDS)
+        app.state.booking_client = BookingClient(api)
+        if api is not None:
             stack.push_async_callback(stop_background_jobs)
             resume_jobs(app.state.booking_client)
         yield

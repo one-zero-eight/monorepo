@@ -96,6 +96,10 @@ Omitting the block entirely leaves the integration enabled at its default URL.
 Events requires Clubs for permissions and host details. The Music Room and Printers bots require their own APIs.
 Music Room can run without bot reminders; Schedule Assistant can run without booking jobs or Outlook checks.
 
+Use `async with service_http(accounts, settings.clubs_integration, audience="clubs") as http` in the lifespan.
+Build the SDK directly, e.g. `ClubsClient(http, str(http.base_url))`. Keep actor headers on the request's SDK
+instance, never on the shared HTTP client. Skip disabled integrations before opening a pool.
+
 [ServiceToServiceAuth](src/auth/service_to_service.py) sends the process key only to a gateway. For local services
 it uses the integration's `local_token` or obtains a one-day JWT cached privately in `~/.cache/innohassle/`.
 

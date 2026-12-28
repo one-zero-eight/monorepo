@@ -12,7 +12,7 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import BaseModel
 
 from src.accounts_runtime import accounts_lifespan
-from src.auth.service_to_service import service_client
+from src.auth.service_to_service import service_http
 from src.common_datetime import MOSCOW_TZ, moscow_now
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
@@ -67,9 +67,9 @@ async def lifespan(app: FastAPI):
             local_signing_key=root_settings.local_signing_key,
             logger=logger,
         ) as accounts,
-        service_client(accounts, settings.music_room_integration, "music-room", MusicRoomApi) as api_client,
+        service_http(accounts, settings.music_room_integration, audience="music-room") as http,
     ):
-        app.state.api_client = api_client
+        app.state.api_client = MusicRoomApi(http, str(http.base_url))
         yield
 
 

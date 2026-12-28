@@ -7,7 +7,7 @@ from src.auth import Accept, Auth, NoToken, ServiceJWT, UserDep, UserJWT
 from src.clients.events import EventsClient
 from src.clients.music_room import MusicRoomClient
 from src.clients.room_booking import RoomBookingClient
-from src.common_fastapi import require_integration
+from src.common_fastapi import IntegrationDisabled
 from src.common_sqlalchemy import AsyncSessionDep
 from src.schedule.exceptions import ObjectNotFound
 from src.schedule.modules.event_groups.repository import SqlEventGroupRepository
@@ -25,19 +25,31 @@ ScheduleAssistantDep = Annotated[ScheduleAssistantClient, Depends(get_schedule_a
 
 
 async def get_events(request: Request) -> EventsClient:
-    return require_integration(request.app.state.events, "Events")
+    client = request.app.state.events
+    if client is None:
+        raise IntegrationDisabled("Events")
+    return client
 
 
 async def get_music_room(request: Request) -> MusicRoomClient:
-    return require_integration(request.app.state.music_room, "Music Room")
+    client = request.app.state.music_room
+    if client is None:
+        raise IntegrationDisabled("Music Room")
+    return client
 
 
 async def get_room_booking(request: Request) -> RoomBookingClient:
-    return require_integration(request.app.state.room_booking, "Room Booking")
+    client = request.app.state.room_booking
+    if client is None:
+        raise IntegrationDisabled("Room Booking")
+    return client
 
 
 async def get_sport_http(request: Request) -> httpx.AsyncClient:
-    return require_integration(request.app.state.sport_http, "Sport")
+    client = request.app.state.sport_http
+    if client is None:
+        raise IntegrationDisabled("Sport")
+    return client
 
 
 EventsDep = Annotated[EventsClient, Depends(get_events)]

@@ -1,6 +1,8 @@
 import datetime as dtm
 import re
 import secrets
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
 from beanie import PydanticObjectId
 from beanie.odm.queries.update import UpdateResponse
@@ -9,10 +11,12 @@ from fastapi import HTTPException
 from src.when2meet.mongo import Event, Participant
 
 from .archive import calculate_archive_after
-from .schemas import EventCreate, EventUpdate, MeetingStatus, ParticipantUpdate
+from .schemas import BookedRoom, EventCreate, EventUpdate, MeetingStatus, ParticipantUpdate
 
 OBJECT_ID_RE = re.compile(r"^[0-9a-f]{24}$")
 SLUG_BYTES = 6
+# Covers availability, reservation, cancellation and rollback, including upstream timeouts.
+BOOKING_LOCK_TTL = dtm.timedelta(minutes=5)
 
 
 async def generate_unique_slug() -> str:
@@ -122,38 +126,93 @@ async def get_participating_events(
     )
 
 
-def booking_unlocked(now: dtm.datetime) -> dict:
+def _booking_unlocked(now: dtm.datetime) -> dict:
     return {"$or": [{"room_booking_lock_until": None}, {"room_booking_lock_until": {"$lte": now}}]}
 
 
-def booking_lock_owned(event: Event) -> dict:
+def _booking_lock_owned(event: Event) -> dict:
     return {"room_booking_lock_until": {"$eq": event.room_booking_lock_until, "$gt": dtm.datetime.now(dtm.UTC)}}
 
 
-async def update_event(event: Event, data: EventUpdate) -> Event:
-    """Update event details."""
-    for field_name in data.model_fields_set:
-        setattr(event, field_name, getattr(data, field_name))
-    event.archive_after = calculate_archive_after(event.slots, event.selected_time)
-    updated = await Event.find_one(Event.id == event.id, booking_unlocked(dtm.datetime.now(dtm.UTC))).update(
-        {"$set": {**data.model_dump(exclude_unset=True), "archive_after": event.archive_after}},
+@asynccontextmanager
+async def booking_lock(event: Event, *, creating: bool = False) -> AsyncGenerator[Event]:
+    """Use the fresh document returned by the atomic lock acquisition, not the caller's snapshot."""
+    now = dtm.datetime.now(dtm.UTC)
+    filters: list[object] = [Event.id == event.id, _booking_unlocked(now)]
+    if event.booked_room is None:
+        # Never cancel a booking created between an unbooked meeting read and deletion.
+        filters.append({"booked_room": None})
+    locked = await Event.find_one(*filters).update(
+        {"$set": {"room_booking_lock_until": now + BOOKING_LOCK_TTL}},
         response_type=UpdateResponse.NEW_DOCUMENT,
+    )
+    if locked is None:
+        if not await Event.find_one(Event.id == event.id).exists():
+            raise HTTPException(404, "Meeting not found")
+        if creating:
+            raise HTTPException(409, "Room booking is already in progress for this meeting")
+        raise HTTPException(409, "Room booking is already being changed for this meeting")
+
+    try:
+        yield locked
+    finally:
+        # Successful writes release the lock atomically. On failure or cancellation, only release our own lease.
+        if locked.room_booking_lock_until is not None:
+            await Event.find_one(
+                Event.id == locked.id, Event.room_booking_lock_until == locked.room_booking_lock_until
+            ).update({"$unset": {"room_booking_lock_until": ""}})
+            locked.room_booking_lock_until = None
+
+
+def _event_changes(event: Event, data: EventUpdate) -> dict:
+    changes = data.model_dump(exclude_unset=True)
+    if "slots" in changes or "selected_time" in changes:
+        slots = data.slots if data.slots is not None else event.slots
+        selected_time = data.selected_time if "selected_time" in changes else event.selected_time
+        changes["archive_after"] = calculate_archive_after(slots, selected_time)
+    return changes
+
+
+async def update_event(event: Event, data: EventUpdate) -> Event:
+    filters: list[object] = [Event.id == event.id, _booking_unlocked(dtm.datetime.now(dtm.UTC))]
+    if "selected_time" in data.model_fields_set and event.booked_room is None:
+        # A booking made after our read must not be left at the old time.
+        filters.append({"booked_room": None})
+    updated = await Event.find_one(*filters).update(
+        {"$set": _event_changes(event, data)}, response_type=UpdateResponse.NEW_DOCUMENT
     )
     if updated is None:
         raise HTTPException(409, "Room booking is already being changed for this meeting")
     return updated
 
 
+async def save_booking(event: Event, room: BookedRoom | None, *, update: EventUpdate | None = None) -> Event:
+    changes = _event_changes(event, update) if update is not None else {}
+    changes["booked_room"] = room
+    saved = await Event.find_one(Event.id == event.id, _booking_lock_owned(event)).update(
+        {"$set": changes, "$unset": {"room_booking_lock_until": ""}},
+        response_type=UpdateResponse.NEW_DOCUMENT,
+    )
+    if saved is None:
+        raise HTTPException(409, "Room booking lock expired")
+    event.room_booking_lock_until = None
+    return saved
+
+
 async def archive_event(event: Event, archived_at: dtm.datetime) -> Event:
-    """Manually archive an active event."""
     return await event.set({Event.manually_archived_at: archived_at})
 
 
+async def clear_cancelled_booking(event: Event) -> None:
+    """Persist the cancellation even if deleting the meeting fails later."""
+    await Event.find_one(Event.id == event.id, _booking_lock_owned(event)).update({"$unset": {"booked_room": ""}})
+
+
 async def delete_event(event: Event) -> None:
-    """Delete an event."""
-    result = await Event.find_one(Event.id == event.id, booking_lock_owned(event)).delete()
+    result = await Event.find_one(Event.id == event.id, _booking_lock_owned(event)).delete()
     if not result or not result.deleted_count:
         raise HTTPException(409, "Room booking lock expired")
+    event.room_booking_lock_until = None
 
 
 async def delete_participant(event: Event, user_id: str) -> Event:

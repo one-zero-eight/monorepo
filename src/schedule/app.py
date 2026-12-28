@@ -1,15 +1,14 @@
 __all__ = ["app"]
 
 import json
-from contextlib import asynccontextmanager, nullcontext
-from functools import partial
+from contextlib import AsyncExitStack, asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
 from src.accounts_runtime import accounts_lifespan
-from src.auth.service_to_service import optional_service_client
+from src.auth.service_to_service import service_http
 from src.clients import events, music_room, room_booking, schedule_assistant
 from src.common_config import Environment
 from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, tune_fastapi
@@ -49,42 +48,48 @@ async def lifespan(app: FastAPI):
             local_signing_key=root_settings.local_signing_key,
             logger=logger,
         ) as accounts,
-        optional_service_client(
-            accounts, settings.events_integration, "events", partial(events.EventsClient, timeout=60)
-        ) as events_api,
-        optional_service_client(
-            accounts, settings.music_room_integration, "music-room", partial(music_room.MusicRoomClient, timeout=60)
-        ) as music_api,
-        optional_service_client(
-            accounts,
-            settings.room_booking_integration,
-            "room-booking",
-            partial(room_booking.RoomBookingClient, timeout=60),
-        ) as rooms_api,
-        optional_service_client(
-            accounts,
-            settings.schedule_assistant_integration,
-            "schedule-assistant",
-            partial(schedule_assistant.ScheduleAssistantClient, timeout=60),
-        ) as assistant_api,
-        (
-            httpx.AsyncClient(base_url=settings.sport_integration.api_url)
-            if settings.sport_integration.enabled
-            else nullcontext()
-        ) as sport_http,
+        AsyncExitStack() as stack,
     ):
-        app.state.events = events_api
-        app.state.music_room = music_api
-        app.state.room_booking = rooms_api
+        app.state.events = None
+        if settings.events_integration.enabled:
+            http = await stack.enter_async_context(
+                service_http(accounts, settings.events_integration, audience="events")
+            )
+            app.state.events = events.EventsClient(http, str(http.base_url), timeout=60)
+
+        app.state.music_room = None
+        if settings.music_room_integration.enabled:
+            http = await stack.enter_async_context(
+                service_http(accounts, settings.music_room_integration, audience="music-room")
+            )
+            app.state.music_room = music_room.MusicRoomClient(http, str(http.base_url), timeout=60)
+
+        app.state.room_booking = None
+        if settings.room_booking_integration.enabled:
+            http = await stack.enter_async_context(
+                service_http(accounts, settings.room_booking_integration, audience="room-booking")
+            )
+            app.state.room_booking = room_booking.RoomBookingClient(http, str(http.base_url), timeout=60)
+
+        assistant_api = None
+        if settings.schedule_assistant_integration.enabled:
+            http = await stack.enter_async_context(
+                service_http(accounts, settings.schedule_assistant_integration, audience="schedule-assistant")
+            )
+            assistant_api = schedule_assistant.ScheduleAssistantClient(http, str(http.base_url), timeout=60)
         app.state.schedule_assistant = ScheduleAssistantClient(assistant_api)
-        app.state.sport_http = sport_http
+
+        app.state.sport_http = None
+        if settings.sport_integration.enabled:
+            app.state.sport_http = await stack.enter_async_context(
+                httpx.AsyncClient(base_url=settings.sport_integration.api_url)
+            )
+
         storage = SQLAlchemyStorage.from_url(settings.db_url.get_secret_value())
+        stack.push_async_callback(storage.close_connection)
         app.state.sql_storage = storage
-        try:
-            setup_predefined_data_from_file()
-            yield
-        finally:
-            await storage.close_connection()
+        setup_predefined_data_from_file()
+        yield
 
 
 app = FastAPI(

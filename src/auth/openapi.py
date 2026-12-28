@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
 
 from src.auth.accept import Alternatives, NoToken, ServiceJWT, UserJWT
-from src.auth.scopes import ACCOUNTS_ID_HEADER, ACCOUNTS_ID_PATTERN, TELEGRAM_ID_HEADER, ServiceProfile, profile
+from src.auth.scopes import ACCOUNTS_ID_PATTERN, INNOHASSLE_USER_ID_HEADER, TELEGRAM_ID_HEADER, ServiceProfile, profile
 
 
 def route_auth(route: RouteContext) -> Alternatives | None:
@@ -47,7 +47,7 @@ def apply_service_openapi(
         services = [o for o in policy.options if isinstance(o, ServiceJWT)]
         headers = []
         if any(o.act_sub == "uid" and profile(o.scope) != ServiceProfile.S2S for o in services):
-            headers.append((ACCOUNTS_ID_HEADER, {"type": "string", "pattern": f"^{ACCOUNTS_ID_PATTERN}$"}))
+            headers.append((INNOHASSLE_USER_ID_HEADER, {"type": "string", "pattern": f"^{ACCOUNTS_ID_PATTERN}$"}))
         if any(profile(o.scope) == ServiceProfile.BOT for o in services):
             headers.append((TELEGRAM_ID_HEADER, {"type": "integer", "minimum": 1, "maximum": 2**63 - 1}))
         for method in route.methods or ():

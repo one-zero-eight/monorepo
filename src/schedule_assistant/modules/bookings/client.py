@@ -18,7 +18,7 @@ from src.clients.room_booking import (
     BmpUpdateRequest,
     RoomBookingClient,
 )
-from src.common_fastapi import require_integration
+from src.common_fastapi import IntegrationDisabled
 from src.schedule_assistant.schema_base import ScheduleAssistantSchema
 
 MSK = ZoneInfo("Europe/Moscow")
@@ -146,7 +146,9 @@ class BookingClient:
 
     @property
     def api(self) -> RoomBookingClient:
-        return require_integration(self._api, "Room Booking")
+        if self._api is None:
+            raise IntegrationDisabled("Room Booking")
+        return self._api
 
     async def get_all_bookings(
         self, start: dtm.datetime, end: dtm.datetime, *, room_ids: list[str] | None = None

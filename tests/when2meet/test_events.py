@@ -1,8 +1,8 @@
 import asyncio
 import datetime as dtm
 import json
-from functools import partial
-from typing import Any
+from contextlib import AsyncExitStack
+from unittest.mock import AsyncMock
 from urllib.parse import quote
 
 import httpx
@@ -12,18 +12,13 @@ from beanie import PydanticObjectId
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from src.clients.room_booking import CreateBookingRequest, PatchBookingRequest, TransportError
-from src.when2meet.modules.events import events_repo, service
+from src.when2meet.modules.events import events_repo
 from src.when2meet.modules.events.schemas import BookedRoom
 from src.when2meet.mongo import Event
 from src.when2meet.room_booking import RoomBookings
 
 ROOM_BOOKING_API_URL = "https://api.innohassle.ru/room-booking/v0"
 ACTOR = "507f1f77bcf86cd799439011"
-
-
-def rooms_for(client: TestClient, uid: str = ACTOR) -> RoomBookings:
-    return RoomBookings(client.app.state.room_booking, uid)
 
 
 def _booking(room_id: str, start: str, end: str) -> dict:
@@ -52,28 +47,11 @@ def _created_booking(room_id: str, outlook_booking_id: str = "booking-1") -> dic
     }
 
 
-def _create_booking_request(room_id: str) -> CreateBookingRequest:
-    return CreateBookingRequest(
-        room_id=room_id,
-        title="Meeting",
-        start=dtm.datetime(2027, 6, 15, 10, tzinfo=dtm.UTC),
-        end=dtm.datetime(2027, 6, 15, 11, tzinfo=dtm.UTC),
-        participant_emails=None,
-    )
-
-
 def _booking_url(outlook_booking_id: str) -> str:
     return f"{ROOM_BOOKING_API_URL}/bookings/{quote(outlook_booking_id, safe='')}"
 
 
-def _book_meeting_room(
-    when2meet_client: TestClient,
-    user_headers: dict[str, str],
-    *,
-    name: str = "Booked Meeting",
-    room_id: str = "3.2",
-    outlook_booking_id: str = "booking/1",
-) -> str:
+def _meeting_with_time(when2meet_client: TestClient, user_headers: dict[str, str], name: str = "Meeting") -> str:
     create_resp = when2meet_client.post(
         "/api/v0/meetings",
         json={"name": name, "slots": ["2027-06-15T10:00:00Z", "2027-06-15T12:00:00Z"]},
@@ -85,6 +63,18 @@ def _book_meeting_room(
         json={"selected_time": {"start": "2027-06-15T10:00:00Z", "end": "2027-06-15T11:00:00Z"}},
         headers=user_headers,
     )
+    return event_id
+
+
+def _book_meeting_room(
+    when2meet_client: TestClient,
+    user_headers: dict[str, str],
+    *,
+    name: str = "Booked Meeting",
+    room_id: str = "3.2",
+    outlook_booking_id: str = "booking/1",
+) -> str:
+    event_id = _meeting_with_time(when2meet_client, user_headers, name)
     with respx.mock(assert_all_called=True) as respx_mock:
         respx_mock.get(f"{ROOM_BOOKING_API_URL}/room/{room_id}/can-book").mock(
             return_value=httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
@@ -101,33 +91,15 @@ def _book_meeting_room(
     return event_id
 
 
-def _event_without_booked_room(event: Any) -> Any:
-    event.booked_room = None
-    return event
-
-
-def _patch_second_event_get(monkeypatch, first_event: Any, second_event: Any | None) -> None:
-    calls = 0
-
-    async def fake_get(_event_id: PydanticObjectId):
-        nonlocal calls
-        calls += 1
-        return first_event if calls == 1 else second_event
-
-    monkeypatch.setattr(Event, "get", fake_get)
-
-
-def test_room_booking_get_requires_config(when2meet_client: TestClient, monkeypatch):
-    """Verify room-booking HTTP helper validates integration config."""
-    monkeypatch.setattr(when2meet_client.app.state, "room_booking", None)
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with pytest.raises(HTTPException) as exc_info:
-        portal.call(rooms_for(when2meet_client).list_rooms)
-
-    assert exc_info.value.status_code == 503
-    assert exc_info.value.detail == "Room Booking integration is disabled"
+def test_disabled_room_booking_does_not_block_local_edits(when2meet_client, user_headers, monkeypatch):
+    monkeypatch.setattr(when2meet_client.app.state, "room_bookings", RoomBookings(None))
+    event_id = _meeting_with_time(when2meet_client, user_headers)
+    path = f"/api/v0/meetings/{event_id}"
+    response = when2meet_client.get(path + "/available-rooms", headers=user_headers)
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Room Booking integration is disabled"
+    assert when2meet_client.patch(path, json={"name": "Renamed"}, headers=user_headers).status_code == 200
+    assert when2meet_client.delete(path, headers=user_headers).status_code == 204
 
 
 def test_room_booking_requests_isolate_signed_in_users_with_one_service_key(when2meet_client: TestClient):
@@ -144,11 +116,12 @@ def test_room_booking_requests_isolate_signed_in_users_with_one_service_key(when
         return httpx.Response(200, json={"can_book": True, "reason_why_cannot": ""})
 
     async def check_for_actors() -> None:
+        bookings: RoomBookings = when2meet_client.app.state.room_bookings
         start = dtm.datetime(2027, 6, 15, 10, tzinfo=dtm.UTC)
         end = start + dtm.timedelta(hours=1)
         await asyncio.gather(
             *[
-                rooms_for(when2meet_client, actor).can_book("3.1", start, end)
+                bookings.bound_to_actor(actor).rooms_room_can_book_route("3.1", start, end)
                 for actor in ("507f1f77bcf86cd799439011", "507f1f77bcf86cd799439012")
             ]
         )
@@ -161,113 +134,68 @@ def test_room_booking_requests_isolate_signed_in_users_with_one_service_key(when
     assert sorted(calls) == [(expected, "507f1f77bcf86cd799439011"), (expected, "507f1f77bcf86cd799439012")]
 
 
-def test_room_booking_post_forwards_client_errors(when2meet_client: TestClient):
-    """Verify book-room preserves room-booking client error details."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
-            return_value=httpx.Response(403, json={"detail": "No access"})
-        )
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(
-                rooms_for(when2meet_client).create,
-                _create_booking_request("3.2"),
-            )
-
-    assert exc_info.value.status_code == 403
-    assert exc_info.value.detail == "No access"
-
-
-def test_room_booking_post_forwards_json_client_error_without_detail(when2meet_client: TestClient):
-    """Verify JSON room-booking errors without detail are still forwarded."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(
-            return_value=httpx.Response(400, json=["bad request"])
-        )
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(
-                rooms_for(when2meet_client).create,
-                _create_booking_request("3.2"),
-            )
-
-    assert exc_info.value.status_code == 400
-    assert exc_info.value.detail == ["bad request"]
-
-
-def test_room_booking_post_forwards_non_json_client_error(when2meet_client: TestClient):
-    """Verify non-JSON room-booking client errors keep a stable detail."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(return_value=httpx.Response(404, content=b"not json"))
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(
-                rooms_for(when2meet_client).create,
-                _create_booking_request("missing"),
-            )
-
-    assert exc_info.value.status_code == 404
-    assert exc_info.value.detail == "Room Booking API returned an error"
-
-
-def test_room_booking_mutation_timeout_is_not_retried(when2meet_client: TestClient):
-    portal = when2meet_client.portal
-    assert portal is not None
+@pytest.mark.parametrize(
+    "upstream,expected",
+    [
+        (httpx.Response(403, json={"detail": "No access"}), "No access"),
+        (httpx.Response(400, json=["bad request"]), ["bad request"]),
+        (httpx.Response(404, content=b"not json"), "Room Booking API returned an error"),
+    ],
+)
+def test_room_booking_rejections_reach_meeting_owner(when2meet_client, user_headers, upstream, expected):
+    event_id = _meeting_with_time(when2meet_client, user_headers)
     with respx.mock(assert_all_called=True) as mock:
+        mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").respond(
+            200, json={"can_book": True, "reason_why_cannot": ""}
+        )
+        mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(return_value=upstream)
+        response = when2meet_client.post(
+            f"/api/v0/meetings/{event_id}/book-room", headers=user_headers, json={"room_id": "3.2"}
+        )
+    assert response.status_code == upstream.status_code
+    assert response.json()["detail"] == expected
+
+
+@pytest.mark.parametrize("method", ["PATCH", "DELETE"])
+def test_room_booking_rejected_change_preserves_booking(when2meet_client, user_headers, method):
+    event_id = _book_meeting_room(when2meet_client, user_headers)
+    path = f"/api/v0/meetings/{event_id}"
+    with respx.mock(assert_all_called=True) as mock:
+        mock.request(method, _booking_url("booking/1")).respond(403, json={"detail": "No access"})
+        response = when2meet_client.request(
+            method,
+            path + "/book-room",
+            headers=user_headers,
+            json={"room_id": "3.2", "title": "Changed"} if method == "PATCH" else None,
+        )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "No access"
+    assert when2meet_client.get(path, headers=user_headers).json()["booked_room"]["outlook_booking_id"] == "booking/1"
+
+
+def test_failed_availability_read_during_booking_is_not_a_user_rejection(when2meet_client, user_headers):
+    event_id = _meeting_with_time(when2meet_client, user_headers)
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").respond(403, json={"detail": "private"})
+        response = when2meet_client.post(
+            f"/api/v0/meetings/{event_id}/book-room", headers=user_headers, json={"room_id": "3.2"}
+        )
+    assert response.status_code == 502
+    assert "private" not in response.text
+
+
+def test_room_booking_mutation_timeout_is_not_retried(when2meet_client, user_headers):
+    event_id = _meeting_with_time(when2meet_client, user_headers)
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get(f"{ROOM_BOOKING_API_URL}/room/3.2/can-book").respond(
+            200, json={"can_book": True, "reason_why_cannot": ""}
+        )
         route = mock.post(f"{ROOM_BOOKING_API_URL}/bookings/").mock(side_effect=httpx.ReadTimeout("outcome unknown"))
-        with pytest.raises(TransportError):
-            portal.call(
-                rooms_for(when2meet_client).create,
-                _create_booking_request("3.1"),
-            )
-        assert route.call_count == 1
-
-
-def test_room_booking_patch_forwards_client_errors(when2meet_client: TestClient):
-    """Verify room-booking PATCH preserves client error details."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.patch(f"{ROOM_BOOKING_API_URL}/bookings/booking-1").mock(
-            return_value=httpx.Response(403, json={"detail": "No access"})
+        response = when2meet_client.post(
+            f"/api/v0/meetings/{event_id}/book-room", headers=user_headers, json={"room_id": "3.2"}
         )
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(
-                rooms_for(when2meet_client).update,
-                "booking-1",
-                PatchBookingRequest(title="New", start=None, end=None),
-            )
-
-    assert exc_info.value.status_code == 403
-    assert exc_info.value.detail == "No access"
-
-
-def test_room_booking_delete_forwards_client_errors(when2meet_client: TestClient):
-    """Verify room-booking DELETE preserves client error details."""
-    portal = when2meet_client.portal
-    assert portal is not None
-
-    with respx.mock(assert_all_called=True) as respx_mock:
-        respx_mock.delete(f"{ROOM_BOOKING_API_URL}/bookings/booking-1").mock(
-            return_value=httpx.Response(404, json={"detail": "Missing"})
-        )
-
-        with pytest.raises(HTTPException) as exc_info:
-            portal.call(rooms_for(when2meet_client).cancel, "booking-1")
-
-    assert exc_info.value.status_code == 404
-    assert exc_info.value.detail == "Missing"
+    assert response.status_code == 502
+    assert route.call_count == 1
 
 
 def test_create_event_with_auth(when2meet_client: TestClient, user_headers):
@@ -1386,134 +1314,61 @@ def test_book_room_requires_selected_meeting_time(when2meet_client: TestClient, 
     assert response.json()["detail"] == "Selected meeting time is not set"
 
 
-def test_book_room_helper_requires_selected_meeting_time(when2meet_client: TestClient, user_headers):
-    """Verify direct room-booking helper rejects meetings without selected time."""
-    create_resp = when2meet_client.post(
-        "/api/v0/meetings",
-        json={"name": "No Time Helper", "slots": ["2027-06-15T10:00:00Z"]},
-        headers=user_headers,
-    )
-    event_id = PydanticObjectId(create_resp.json()["id"])
-    portal = when2meet_client.portal
-    assert portal is not None
-    event = portal.call(events_repo.read, event_id)
-    assert event is not None
-
-    with pytest.raises(HTTPException) as exc_info:
-        portal.call(
-            partial(service._book_room, rooms_api=rooms_for(when2meet_client)),
-            event,
-            "3.2",
-            None,
-        )
-
-    assert exc_info.value.status_code == 400
-    assert exc_info.value.detail == "Selected meeting time is not set"
-
-
-def test_save_booked_room_requires_booking_lock(when2meet_client: TestClient, user_headers):
-    """Verify booked room persistence requires the booking lock."""
-    create_resp = when2meet_client.post(
-        "/api/v0/meetings",
-        json={"name": "Lost Lock", "slots": ["2027-06-15T10:00:00Z"]},
-        headers=user_headers,
-    )
-    event_id = PydanticObjectId(create_resp.json()["id"])
-    portal = when2meet_client.portal
-    assert portal is not None
-    event = portal.call(events_repo.read, event_id)
-    assert event is not None
-
-    with pytest.raises(HTTPException) as exc_info:
-        portal.call(service._save_booked_room, event, BookedRoom(room_id="3.2"))
-
-    assert exc_info.value.status_code == 409
-
-
-def test_expired_booking_lock_can_be_reclaimed_without_stale_writes(when2meet_client, user_headers):
-    response = when2meet_client.post(
-        "/api/v0/meetings", json={"name": "Recovery", "slots": ["2027-06-15T10:00:00Z"]}, headers=user_headers
-    )
-    event_id = PydanticObjectId(response.json()["id"])
+def test_save_booked_room_requires_booking_lock(when2meet_client, user_headers):
+    event_id = _meeting_with_time(when2meet_client, user_headers)
     call = when2meet_client.portal.call
-    stale = call(events_repo.read, event_id)
-    stale.room_booking_lock_until = dtm.datetime.now(dtm.UTC) - dtm.timedelta(seconds=1)
-    call(stale.save)
-    current = call(events_repo.read, event_id)
-    call(service._require_room_booking_lock, current, True, "busy")
-    call(service._release_room_booking_lock, stale)
+    event = call(events_repo.read, PydanticObjectId(event_id))
     with pytest.raises(HTTPException) as conflict:
-        call(service._save_booked_room, stale, BookedRoom(room_id="3.2"))
+        call(events_repo.save_booking, event, BookedRoom(room_id="3.2"))
     assert conflict.value.status_code == 409
-    saved = call(service._save_booked_room, current, BookedRoom(room_id="3.1"))
-    assert saved.booked_room.room_id == "3.1"
-    assert saved.room_booking_lock_until is None
 
 
-def test_booked_room_management_requires_outlook_booking_id():
-    """Verify unmanaged room bookings cannot be edited through Room Booking."""
-    with pytest.raises(HTTPException) as exc_info:
-        service._manageable_booking_id(BookedRoom(room_id="3.2"))
+def test_expired_worker_cannot_write_or_release_another_workers_lock(when2meet_client, user_headers, monkeypatch):
+    event_id = _meeting_with_time(when2meet_client, user_headers)
 
-    assert exc_info.value.status_code == 400
-    assert exc_info.value.detail == "Stored room booking cannot be managed"
+    async def scenario():
+        event = await events_repo.read(PydanticObjectId(event_id))
+        assert event is not None
+        async with AsyncExitStack() as first:
+            with monkeypatch.context() as patch:
+                patch.setattr(events_repo, "BOOKING_LOCK_TTL", dtm.timedelta(seconds=-1))
+                stale = await first.enter_async_context(events_repo.booking_lock(event))
+            async with events_repo.booking_lock(event) as current:
+                with pytest.raises(HTTPException) as conflict:
+                    await events_repo.save_booking(stale, BookedRoom(room_id="3.2"))
+                assert conflict.value.status_code == 409
+                await first.aclose()
+                saved = await events_repo.save_booking(current, BookedRoom(room_id="3.1"))
+                assert saved.booked_room == BookedRoom(room_id="3.1")
+                assert saved.room_booking_lock_until is None
 
-
-def test_update_room_booking_requires_booked_room(when2meet_client: TestClient, user_headers):
-    """Verify direct booking update helper requires a stored room booking."""
-    create_resp = when2meet_client.post(
-        "/api/v0/meetings",
-        json={"name": "No Stored Booking", "slots": ["2027-06-15T10:00:00Z"]},
-        headers=user_headers,
-    )
-    event_id = PydanticObjectId(create_resp.json()["id"])
-    portal = when2meet_client.portal
-    assert portal is not None
-    event = portal.call(events_repo.read, event_id)
-    assert event is not None
-
-    with pytest.raises(HTTPException) as exc_info:
-        portal.call(
-            partial(
-                service._update_room_booking,
-                event,
-                rooms_api=rooms_for(when2meet_client),
-                selected_time=True,
-                booking_title=None,
-            )
-        )
-
-    assert exc_info.value.status_code == 400
-    assert exc_info.value.detail == "Room is not booked for this meeting"
+    when2meet_client.portal.call(scenario)
 
 
-def test_update_room_booking_requires_selected_time(when2meet_client: TestClient, user_headers):
-    """Verify direct booking update helper requires selected meeting time."""
-    create_resp = when2meet_client.post(
-        "/api/v0/meetings",
-        json={"name": "No Selected Time", "slots": ["2027-06-15T10:00:00Z"]},
-        headers=user_headers,
-    )
-    event_id = PydanticObjectId(create_resp.json()["id"])
-    portal = when2meet_client.portal
-    assert portal is not None
-    event = portal.call(events_repo.read, event_id)
-    assert event is not None
-    event.booked_room = BookedRoom(room_id="3.2", outlook_booking_id="booking-1")
+def test_booking_lock_is_released_on_task_cancellation(when2meet_client, user_headers):
+    event_id = _meeting_with_time(when2meet_client, user_headers)
 
-    with pytest.raises(HTTPException) as exc_info:
-        portal.call(
-            partial(
-                service._update_room_booking,
-                event,
-                rooms_api=rooms_for(when2meet_client),
-                selected_time=True,
-                booking_title=None,
-            )
-        )
+    async def scenario():
+        event = await events_repo.read(PydanticObjectId(event_id))
+        assert event is not None
+        with pytest.raises(asyncio.CancelledError):
+            async with events_repo.booking_lock(event):
+                raise asyncio.CancelledError
+        current = await events_repo.read(PydanticObjectId(event_id))
+        assert current is not None and current.room_booking_lock_until is None
 
-    assert exc_info.value.status_code == 400
-    assert exc_info.value.detail == "Selected meeting time is not set"
+    when2meet_client.portal.call(scenario)
+
+
+def test_booked_room_management_requires_outlook_booking_id(when2meet_client, user_headers):
+    event_id = _meeting_with_time(when2meet_client, user_headers)
+    call = when2meet_client.portal.call
+    event = call(events_repo.read, PydanticObjectId(event_id))
+    event.booked_room = BookedRoom(room_id="3.2")
+    call(event.save)
+    response = when2meet_client.delete(f"/api/v0/meetings/{event_id}/book-room", headers=user_headers)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Stored room booking cannot be managed"
 
 
 def test_book_room_rejects_unavailable_room(when2meet_client: TestClient, user_headers):
@@ -1862,27 +1717,60 @@ def test_update_booked_room_releases_lock_when_upstream_update_fails(
     assert event.room_booking_lock_until is None
 
 
-def test_update_booked_room_returns_bad_request_if_locked_booking_disappears(
-    when2meet_client: TestClient,
-    user_headers,
-    monkeypatch,
+@pytest.mark.parametrize("missing_meeting", [True, False])
+@pytest.mark.parametrize(
+    "method, suffix, body",
+    [
+        ("PATCH", "", {"selected_time": {"start": "2027-06-15T12:00:00Z", "end": "2027-06-15T13:00:00Z"}}),
+        ("PATCH", "/book-room", {"room_id": "3.3"}),
+        ("DELETE", "/book-room", None),
+    ],
+)
+def test_booking_operations_use_current_state_when_taking_the_lock(
+    when2meet_client, user_headers, monkeypatch, missing_meeting, method, suffix, body
 ):
-    """Verify meeting update reloads room booking state after acquiring the lock."""
-    event_id = _book_meeting_room(when2meet_client, user_headers, name="Lost Room Update")
-    portal = when2meet_client.portal
-    assert portal is not None
-    event = portal.call(events_repo.read, PydanticObjectId(event_id))
-    assert event is not None
-    _patch_second_event_get(monkeypatch, event, _event_without_booked_room(event.model_copy(deep=True)))
+    event_id = _book_meeting_room(when2meet_client, user_headers)
+    call = when2meet_client.portal.call
+    event = call(events_repo.read, PydanticObjectId(event_id))
+    # The owner read the meeting just before a concurrent delete or cancellation completed.
+    monkeypatch.setattr(events_repo, "read_by_ref", AsyncMock(return_value=event.model_copy(deep=True)))
+    if missing_meeting:
+        call(event.delete)
+    else:
+        event.booked_room = None
+        call(event.save)
 
-    response = when2meet_client.patch(
-        f"/api/v0/meetings/{event_id}",
-        json={"selected_time": {"start": "2027-06-15T12:00:00Z", "end": "2027-06-15T13:00:00Z"}},
-        headers=user_headers,
+    with respx.mock as upstream:
+        response = when2meet_client.request(
+            method, f"/api/v0/meetings/{event_id}{suffix}", json=body, headers=user_headers
+        )
+        assert not upstream.calls
+    assert response.status_code == (404 if missing_meeting else 400)
+    assert response.json()["detail"] == (
+        "Meeting not found" if missing_meeting else "Room is not booked for this meeting"
     )
 
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Room is not booked for this meeting"
+
+@pytest.mark.parametrize("method", ["PATCH", "DELETE"])
+def test_stale_unbooked_meeting_cannot_move_or_delete_a_new_reservation(
+    when2meet_client, user_headers, monkeypatch, method
+):
+    event_id = _book_meeting_room(when2meet_client, user_headers)
+    call = when2meet_client.portal.call
+    stale = call(events_repo.read, PydanticObjectId(event_id))
+    stale.booked_room = None
+    monkeypatch.setattr(events_repo, "read_by_ref", AsyncMock(return_value=stale))
+    body = {"selected_time": {"start": "2027-06-15T12:00:00Z", "end": "2027-06-15T13:00:00Z"}}
+    with respx.mock as upstream:
+        response = when2meet_client.request(
+            method, f"/api/v0/meetings/{event_id}", json=body if method == "PATCH" else None, headers=user_headers
+        )
+        assert not upstream.calls
+    assert response.status_code == 409
+    current = call(events_repo.read, PydanticObjectId(event_id))
+    assert current.booked_room.outlook_booking_id == "booking/1"
+    assert current.selected_time == stale.selected_time
+    assert current.room_booking_lock_until is None
 
 
 def test_owner_changes_booked_room(when2meet_client: TestClient, user_headers):
@@ -2025,52 +1913,6 @@ def test_change_booked_room_lock_conflict_returns_conflict(when2meet_client: Tes
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Room booking is already being changed for this meeting"
-
-
-def test_change_booked_room_returns_not_found_if_locked_meeting_disappears(
-    when2meet_client: TestClient,
-    user_headers,
-    monkeypatch,
-):
-    """Verify room change handles a meeting removed after lock acquisition."""
-    event_id = _book_meeting_room(when2meet_client, user_headers, name="Lost Change")
-    portal = when2meet_client.portal
-    assert portal is not None
-    event = portal.call(events_repo.read, PydanticObjectId(event_id))
-    assert event is not None
-    _patch_second_event_get(monkeypatch, event, None)
-
-    response = when2meet_client.patch(
-        f"/api/v0/meetings/{event_id}/book-room",
-        json={"room_id": "3.3"},
-        headers=user_headers,
-    )
-
-    assert response.status_code == 404
-    assert response.json()["detail"] == "Meeting not found"
-
-
-def test_change_booked_room_returns_bad_request_if_locked_booking_disappears(
-    when2meet_client: TestClient,
-    user_headers,
-    monkeypatch,
-):
-    """Verify room change handles a room booking cleared after lock acquisition."""
-    event_id = _book_meeting_room(when2meet_client, user_headers, name="Lost Room Change")
-    portal = when2meet_client.portal
-    assert portal is not None
-    event = portal.call(events_repo.read, PydanticObjectId(event_id))
-    assert event is not None
-    _patch_second_event_get(monkeypatch, event, _event_without_booked_room(event.model_copy(deep=True)))
-
-    response = when2meet_client.patch(
-        f"/api/v0/meetings/{event_id}/book-room",
-        json={"room_id": "3.3"},
-        headers=user_headers,
-    )
-
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Room is not booked for this meeting"
 
 
 def test_change_booked_room_rolls_back_new_booking_when_old_cancel_fails(
@@ -2281,44 +2123,6 @@ def test_cancel_booked_room_lock_conflict_returns_conflict(when2meet_client: Tes
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Room booking is already being changed for this meeting"
-
-
-def test_cancel_booked_room_returns_not_found_if_locked_meeting_disappears(
-    when2meet_client: TestClient,
-    user_headers,
-    monkeypatch,
-):
-    """Verify room cancellation handles a meeting removed after lock acquisition."""
-    event_id = _book_meeting_room(when2meet_client, user_headers, name="Lost Cancel")
-    portal = when2meet_client.portal
-    assert portal is not None
-    event = portal.call(events_repo.read, PydanticObjectId(event_id))
-    assert event is not None
-    _patch_second_event_get(monkeypatch, event, None)
-
-    response = when2meet_client.delete(f"/api/v0/meetings/{event_id}/book-room", headers=user_headers)
-
-    assert response.status_code == 404
-    assert response.json()["detail"] == "Meeting not found"
-
-
-def test_cancel_booked_room_returns_bad_request_if_locked_booking_disappears(
-    when2meet_client: TestClient,
-    user_headers,
-    monkeypatch,
-):
-    """Verify room cancellation handles a booking cleared after lock acquisition."""
-    event_id = _book_meeting_room(when2meet_client, user_headers, name="Lost Room Cancel")
-    portal = when2meet_client.portal
-    assert portal is not None
-    event = portal.call(events_repo.read, PydanticObjectId(event_id))
-    assert event is not None
-    _patch_second_event_get(monkeypatch, event, _event_without_booked_room(event.model_copy(deep=True)))
-
-    response = when2meet_client.delete(f"/api/v0/meetings/{event_id}/book-room", headers=user_headers)
-
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Room is not booked for this meeting"
 
 
 def test_cancel_booked_room_releases_lock_when_upstream_cancel_fails(when2meet_client: TestClient, user_headers):

@@ -24,7 +24,7 @@ from sqlalchemy import delete, insert
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from src.auth.service_to_service import service_client
+from src.auth.service_to_service import service_http
 from src.clients.printers import PrintingOptions, ScanningOptions
 from src.common_config import ServiceToServiceSettings
 from src.common_datetime import moscow_now, moscow_today
@@ -262,11 +262,11 @@ def test_separate_process_workflows_and_single_notification_owner(
                     service_name="printers-bot", environment="testing", api_key="inh_svc_printers-bot-test-only"
                 )
                 async with (
-                    service_client(music_accounts, ServiceToServiceSettings(), "music-room", MusicRoomApi) as music_api,
-                    service_client(
-                        printer_accounts, ServiceToServiceSettings(), "printers", PrintersApi
-                    ) as printers_api,
+                    service_http(music_accounts, ServiceToServiceSettings(), audience="music-room") as music_http,
+                    service_http(printer_accounts, ServiceToServiceSettings(), audience="printers") as printers_http,
                 ):
+                    music_api = MusicRoomApi(music_http, str(music_http.base_url))
+                    printers_api = PrintersApi(printers_http, str(printers_http.base_url))
                     music = music_api.for_user(1001)
                     printers = printers_api.for_user(1001)
                     musician = await music.get_me()

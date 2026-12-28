@@ -125,20 +125,6 @@ async def test_default_gateway_is_the_same_in_every_environment(environment):
         assert auth.api_url == "https://api.innohassle.ru/music-room/v0"
 
 
-@pytest.mark.asyncio
-async def test_disabled_local_target_is_not_initialized_in_production():
-    from src.accounts_runtime import accounts_client
-    from src.auth.service_to_service import optional_service_client
-    from src.clients.events import EventsClient
-
-    target = common_config.OptionalServiceToServiceSettings(enabled=False, api_url="http://127.0.0.1:8021")
-    async with (
-        accounts_client(service_name="schedule", environment=common_config.Environment.PRODUCTION) as accounts,
-        optional_service_client(accounts, target, "events", EventsClient) as client,
-    ):
-        assert client is None
-
-
 def test_example_uses_local_urls_and_disables_optional_integrations():
     path = Path(__file__).parents[1] / "settings.example.yaml"
     root = Settings.from_yaml(path)

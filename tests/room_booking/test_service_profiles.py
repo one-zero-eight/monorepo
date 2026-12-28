@@ -11,7 +11,7 @@ import httpx
 import pytest
 from joserfc import jwt
 
-from src.auth.scopes import ACCOUNTS_ID_HEADER
+from src.auth.scopes import INNOHASSLE_USER_ID_HEADER
 from src.common_config import ServiceToServiceSettings
 from src.room_booking.modules.bookings import operations
 from src.room_booking.modules.bookings import routes as booking_routes
@@ -143,7 +143,7 @@ def test_delegated_creation_uses_signed_identity_and_normal_room_rules(receiver,
     assert allowed.status_code == 200
     assert allowed.json()["can_book"] is True
     response = receiver.post(
-        "/bookings/", params={"actor_user_id": OTHER}, headers={**auth, ACCOUNTS_ID_HEADER: OTHER}, json=body
+        "/bookings/", params={"actor_user_id": OTHER}, headers={**auth, INNOHASSLE_USER_ID_HEADER: OTHER}, json=body
     )
     assert response.status_code == 200
     assert response.json()["related_to_me"] is True
@@ -274,7 +274,9 @@ def test_signed_room_tv_read_is_preserved_and_actor_headers_are_ignored(receiver
     assert response.status_code == 200
     assert response.json()[0]["related_to_me"] is None
     assert (
-        receiver.get("/room/3.1/bookings", headers={**auth, ACCOUNTS_ID_HEADER: ACTOR}, params=params).status_code
+        receiver.get(
+            "/room/3.1/bookings", headers={**auth, INNOHASSLE_USER_ID_HEADER: ACTOR}, params=params
+        ).status_code
         == 200
     )
     assert receiver.get("/rooms/", headers=auth).status_code == 403
@@ -312,29 +314,28 @@ def test_generated_client_uses_signed_actor(receiver, make_service_token):
 def test_when2meet_uses_gateway_actor_for_booking_changes(
     receiver, ews, make_internal_token, caller_accounts, inh_accounts_mock_users
 ):
-    from fastapi import HTTPException
-
-    from src.auth.service_to_service import service_client
-    from src.clients.room_booking import CreateBookingRequest
-    from src.when2meet.room_booking import RoomBookings, room_booking_clients
+    from src.auth.service_to_service import service_http
+    from src.clients.room_booking import ApiError, CreateBookingRequest
+    from src.when2meet.room_booking import RoomBookings
     from tests.gateway_boundary import gateway_transport
 
     async def roundtrip():
         transport = gateway_transport(
             receiver.app, "room-booking", {"test-token": BOOK_FOR_USER}, inh_accounts_mock_users, make_internal_token
         )
-        async with service_client(
-            caller_accounts, ServiceToServiceSettings(), "room-booking", room_booking_clients, transport=transport
+        async with service_http(
+            caller_accounts, ServiceToServiceSettings(), audience="room-booking", transport=transport
         ) as client:
-            rooms = RoomBookings(client, ACTOR)
+            bookings = RoomBookings(client)
+            rooms = bookings.bound_to_actor(ACTOR)
             start, end = slot()
-            assert (await rooms.can_book("3.1", start, end)).can_book
-            created = await rooms.create(CreateBookingRequest.model_validate(create_body()))
+            assert (await rooms.rooms_room_can_book_route("3.1", start, end)).can_book
+            created = await rooms.bookings_create_booking(CreateBookingRequest.model_validate(create_body()))
             assert created.outlook_booking_id is not None
-            with pytest.raises(HTTPException) as error:
-                await RoomBookings(client, OTHER).cancel(created.outlook_booking_id)
+            with pytest.raises(ApiError) as error:
+                await bookings.bound_to_actor(OTHER).bookings_delete_booking(created.outlook_booking_id)
             assert error.value.status_code == 403
-            await rooms.cancel(created.outlook_booking_id)
+            await rooms.bookings_delete_booking(created.outlook_booking_id)
 
     receiver.portal.call(roundtrip)
     assert len(ews.writes) == 2
@@ -345,27 +346,24 @@ def test_local_meeting_booking_requires_the_signed_owner(
 ):
     from pydantic import SecretStr
 
-    from src.auth.service_to_service import service_client
+    from src.auth.service_to_service import service_http
     from src.clients.room_booking import CreateBookingRequest, TransportError
-    from src.when2meet.room_booking import RoomBookings, room_booking_clients
+    from src.when2meet.room_booking import RoomBookings
 
     caller_accounts.key_set = {"keys": [internal_signing_key.as_dict(private=False)]}
     token = make_internal_token("room-booking", uid=ACTOR, email=EMAIL, roles=["student"])
     target = ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token))
 
     async def roundtrip():
-        async with service_client(
-            caller_accounts,
-            target,
-            "room-booking",
-            room_booking_clients,
-            transport=httpx.ASGITransport(app=receiver.app),
+        async with service_http(
+            caller_accounts, target, audience="room-booking", transport=httpx.ASGITransport(app=receiver.app)
         ) as client:
+            bookings = RoomBookings(client)
             request = CreateBookingRequest.model_validate(create_body())
             with pytest.raises(TransportError, match="does not match"):
-                await RoomBookings(client, OTHER).create(request)
+                await bookings.bound_to_actor(OTHER).bookings_create_booking(request)
             assert not ews.writes
-            await RoomBookings(client, ACTOR).create(request)
+            await bookings.bound_to_actor(ACTOR).bookings_create_booking(request)
 
     receiver.portal.call(roundtrip)
     assert len(ews.writes) == 1

@@ -9,8 +9,8 @@ from fastapi.openapi.utils import get_openapi
 from src.auth import ServiceJWT
 from src.auth.openapi import apply_service_openapi, protected_routes, validate_routes
 from src.auth.scopes import (
-    ACCOUNTS_ID_HEADER,
     ACCOUNTS_ID_PATTERN,
+    INNOHASSLE_USER_ID_HEADER,
     TELEGRAM_ID_HEADER,
     ServiceProfile,
     ServiceScope,
@@ -81,7 +81,7 @@ def verify_operation(service: str, path: str, operation: dict[str, Any], spec: d
         raise ValueError(f"Missing HTTP Bearer security scheme: {path}")
     parameters = operation.get("parameters", [])
     headers = {parameter["name"].lower(): parameter for parameter in parameters if parameter["in"] == "header"}
-    actor = headers.get(ACCOUNTS_ID_HEADER.lower())
+    actor = headers.get(INNOHASSLE_USER_ID_HEADER.lower())
     telegram = headers.get(TELEGRAM_ID_HEADER.lower())
     if kinds == {ServiceProfile.S2S}:
         if actor is not None or telegram is not None:

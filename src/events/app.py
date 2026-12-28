@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
 from src.accounts_runtime import accounts_lifespan
-from src.auth.service_to_service import service_client
+from src.auth.service_to_service import service_http
 from src.clients.clubs import ClubsClient
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
@@ -37,14 +37,14 @@ async def lifespan(app: FastAPI):
             local_signing_key=root_settings.local_signing_key,
             logger=logger,
         ) as accounts,
-        service_client(accounts, settings.clubs_integration, "clubs", ClubsClient) as clubs,
+        service_http(accounts, settings.clubs_integration, audience="clubs") as http,
     ):
         beanie_store = await setup_beanie(settings.mongo.uri, "events", document_models)
         try:
             app.state.beanie_store = beanie_store
             app.state.minio_store = setup_minio(settings.minio)
             images_repo.post_init(app.state.minio_store)
-            app.state.clubs = clubs
+            app.state.clubs = ClubsClient(http, str(http.base_url))
             yield
         finally:
             await beanie_store.close()

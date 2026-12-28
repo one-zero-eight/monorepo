@@ -6,7 +6,7 @@ import pytest_asyncio
 import respx
 from pydantic import SecretStr
 
-from src.auth.service_to_service import service_client
+from src.auth.service_to_service import service_http
 from src.clients.clubs import ApiError, ClubsClient, ResponseValidationError, TransportError
 from src.common_config import ServiceToServiceSettings
 from src.events.clubs_client import list_all_clubs
@@ -17,9 +17,8 @@ API_URL = "https://api.innohassle.ru/clubs/v0"
 
 @pytest_asyncio.fixture
 async def adapter(caller_accounts) -> AsyncIterator[ClubsClient]:
-    async with service_client(
-        caller_accounts, ServiceToServiceSettings(api_url=f"{API_URL}/"), "clubs", ClubsClient
-    ) as client:
+    async with service_http(caller_accounts, ServiceToServiceSettings(api_url=f"{API_URL}/"), audience="clubs") as http:
+        client = ClubsClient(http, str(http.base_url))
         yield client
 
 
@@ -83,12 +82,9 @@ async def test_list_all_clubs_propagates_transport_failure(adapter: ClubsClient,
 
 
 @pytest.mark.asyncio
-async def test_service_client_closes_its_http_pool(caller_accounts):
-    def capture(http: httpx.AsyncClient, url: str) -> httpx.AsyncClient:
-        assert url == API_URL
-        return http
-
-    async with service_client(caller_accounts, ServiceToServiceSettings(api_url=API_URL), "clubs", capture) as http:
+async def test_service_http_closes_its_pool(caller_accounts):
+    async with service_http(caller_accounts, ServiceToServiceSettings(api_url=API_URL), audience="clubs") as http:
+        assert str(http.base_url).rstrip("/") == API_URL
         assert not http.is_closed
     assert http.is_closed
 
@@ -99,12 +95,12 @@ async def test_missing_credential_fails_at_startup(caller_accounts, url):
     caller_accounts.api_key = None
     target = ServiceToServiceSettings(api_url=url)
     with pytest.raises(ValueError, match="clubs"):
-        async with service_client(caller_accounts, target, "clubs", ClubsClient):
+        async with service_http(caller_accounts, target, audience="clubs"):
             pytest.fail("initialized an unusable client")
 
 
 @pytest.mark.asyncio
-async def test_direct_service_client_accepts_local_token_without_key(caller_accounts):
+async def test_direct_service_http_accepts_local_token_without_key(caller_accounts):
     caller_accounts.api_key = None
     target = ServiceToServiceSettings(api_url="http://localhost:8014", local_token=SecretStr("local-token"))
 
@@ -112,9 +108,8 @@ async def test_direct_service_client_accepts_local_token_without_key(caller_acco
         assert request.headers["Authorization"] == "Bearer local-token"
         return httpx.Response(200, json=[])
 
-    async with service_client(
-        caller_accounts, target, "clubs", ClubsClient, transport=httpx.MockTransport(respond)
-    ) as clubs:
+    async with service_http(caller_accounts, target, audience="clubs", transport=httpx.MockTransport(respond)) as http:
+        clubs = ClubsClient(http, str(http.base_url))
         assert await list_all_clubs(clubs) == {}
 
 
@@ -134,7 +129,8 @@ async def test_dev_token_exchange_failure_becomes_safe_502(caller_accounts, resp
     app = FastAPI()
     tune_fastapi(app, Settings(environment=Environment.TESTING), logging.getLogger(__name__), "test")
     target = ServiceToServiceSettings(api_url="http://localhost:8014")
-    async with service_client(caller_accounts, target, "clubs", ClubsClient) as clubs:
+    async with service_http(caller_accounts, target, audience="clubs") as http:
+        clubs = ClubsClient(http, str(http.base_url))
 
         @app.get("/clubs")
         async def list_clubs():

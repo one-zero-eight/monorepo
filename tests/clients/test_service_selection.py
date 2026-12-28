@@ -18,7 +18,7 @@ from scripts.export_openapi import SERVICES
 from scripts.generate_clients import client_schema
 from scripts.service_openapi import select_service_operations
 from src.auth import Accept, Auth, ServiceJWT, UserDep
-from src.auth.scopes import ACCOUNTS_ID_HEADER, ACCOUNTS_ID_PATTERN
+from src.auth.scopes import ACCOUNTS_ID_PATTERN, INNOHASSLE_USER_ID_HEADER
 
 
 class Nested(BaseModel):
@@ -76,7 +76,7 @@ def test_selects_methods_and_their_models(contract):
     parameters = contract["paths"]["/s2s/feed/{user_id}"]["get"]["parameters"]
     assert {(p["in"], p["name"]) for p in parameters} == {("path", "user_id"), ("query", "target_id")}
     profile = contract["paths"]["/profile"]["get"]
-    actor = next(p for p in profile["parameters"] if p["name"] == ACCOUNTS_ID_HEADER)
+    actor = next(p for p in profile["parameters"] if p["name"] == INNOHASSLE_USER_ID_HEADER)
     assert not actor["required"] and actor["schema"]["pattern"] == f"^{ACCOUNTS_ID_PATTERN}$"
 
 
@@ -111,7 +111,7 @@ def test_s2s_requires_an_explicit_service_policy(contract, change):
         case "anonymous":
             op["security"].append({})
         case "actor-header":
-            op["parameters"].append({"name": ACCOUNTS_ID_HEADER, "in": "header"})
+            op["parameters"].append({"name": INNOHASSLE_USER_ID_HEADER, "in": "header"})
     with pytest.raises(ValueError):
         client_schema("music_room", contract)
 

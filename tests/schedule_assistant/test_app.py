@@ -51,6 +51,7 @@ async def test_disabled_room_booking_does_not_resume_jobs(monkeypatch, tmp_path)
     resume = Mock()
     monkeypatch.setattr(app.settings, "db_url", SecretStr(f"sqlite:///{tmp_path}/assistant.db"))
     monkeypatch.setattr(app.settings.room_booking_integration, "enabled", False)
+    monkeypatch.setattr(app, "service_http", Mock(side_effect=AssertionError("disabled client opened")))
     monkeypatch.setattr(jobs, "resume_jobs", resume)
     api = FastAPI()
     async with app.lifespan(api):

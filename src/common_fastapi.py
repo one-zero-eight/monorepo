@@ -1,11 +1,12 @@
 __all__ = [
     "MIT_LICENSE_INFO",
     "ONE_ZERO_EIGHT_CONTACT_INFO",
+    "IntegrationDisabled",
     "configure_metrics",
     "generate_unique_operation_id",
     "popule_openapi_tags",
-    "require_integration",
     "tune_fastapi",
+    "upstream_error",
 ]
 
 
@@ -99,10 +100,9 @@ def tune_fastapi(
     )
 
 
-def require_integration[T](client: T | None, name: str) -> T:
-    if client is None:
-        raise HTTPException(503, f"{name} integration is disabled")
-    return client
+class IntegrationDisabled(HTTPException):
+    def __init__(self, service: str):
+        super().__init__(503, f"{service} integration is disabled")
 
 
 async def upstream_error(request: Request, error: ClientError):

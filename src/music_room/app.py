@@ -4,14 +4,13 @@ import asyncio
 import contextlib
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from functools import partial
 
 from fastapi import FastAPI
 from sqlalchemy import select
 from starlette.middleware.cors import CORSMiddleware
 
 from src.accounts_runtime import accounts_lifespan
-from src.auth.service_to_service import optional_service_client
+from src.auth.service_to_service import service_http
 from src.clients.music_room_bot import MusicRoomBotClient
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
@@ -38,27 +37,30 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             local_signing_key=root_settings.local_signing_key,
             logger=logger,
         ) as accounts,
-        optional_service_client(
-            accounts, settings.music_room_bot_integration, "music-room-bot", partial(MusicRoomBotClient, timeout=5)
-        ) as bot_client,
+        contextlib.AsyncExitStack() as stack,
     ):
         storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
-        notifications: asyncio.Task[None] | None = None
+        stack.push_async_callback(storage.close_connection)
+        async with storage.engine.connect() as connection:
+            await connection.execute(select(1))
+        app.state.sql_storage = storage
+
+        integration = settings.music_room_bot_integration
+        if not integration.enabled:
+            yield
+            return
+
+        http = await stack.enter_async_context(service_http(accounts, integration, audience="music-room-bot"))
+        bot_client = MusicRoomBotClient(http, str(http.base_url), timeout=5)
+        notifications = asyncio.create_task(
+            run_booking_notifications(storage, bot_client), name="booking-notifications"
+        )
         try:
-            async with storage.engine.connect() as connection:
-                await connection.execute(select(1))
-            app.state.sql_storage = storage
-            if bot_client is not None:
-                notifications = asyncio.create_task(
-                    run_booking_notifications(storage, bot_client), name="booking-notifications"
-                )
             yield
         finally:
-            if notifications is not None:
-                notifications.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await notifications
-            await storage.close_connection()
+            notifications.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await notifications
 
 
 app = FastAPI(

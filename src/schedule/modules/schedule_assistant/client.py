@@ -3,7 +3,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.clients.schedule_assistant import ScheduleAssistantClient as GeneratedScheduleAssistantClient
 from src.clients.schedule_assistant.exceptions import ApiError
 from src.clients.schedule_assistant.models import BatchAliasesIcsRequest
-from src.common_fastapi import require_integration
+from src.common_fastapi import IntegrationDisabled
 from src.schedule.exceptions import EventGroupNotFoundException
 
 
@@ -33,9 +33,10 @@ class ScheduleAssistantClient:
         return response.event_groups
 
     async def get_event_group_ics(self, alias: str) -> bytes:
-        api = require_integration(self.api, "Schedule Assistant")
+        if self.api is None:
+            raise IntegrationDisabled("Schedule Assistant")
         try:
-            response = await api.schedule_integration_get_event_group_ics(alias)
+            response = await self.api.schedule_integration_get_event_group_ics(alias)
         except ApiError as error:
             if error.status_code == 404:
                 raise EventGroupNotFoundException() from error
@@ -43,6 +44,7 @@ class ScheduleAssistantClient:
         return response.encode("utf-8")
 
     async def get_event_groups_ics(self, aliases: list[str]) -> bytes:
-        api = require_integration(self.api, "Schedule Assistant")
-        response = await api.schedule_integration_get_event_groups_ics(BatchAliasesIcsRequest(aliases=aliases))
+        if self.api is None:
+            raise IntegrationDisabled("Schedule Assistant")
+        response = await self.api.schedule_integration_get_event_groups_ics(BatchAliasesIcsRequest(aliases=aliases))
         return response.encode("utf-8")

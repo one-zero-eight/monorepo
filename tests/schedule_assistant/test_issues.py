@@ -472,11 +472,15 @@ def test_missing_assignment_issues_from_meetings() -> None:
 
 
 @pytest.mark.asyncio
-async def test_issues_check_endpoint_missing_room_and_instructor(
+async def test_local_issues_check_without_room_booking(
     authenticated_client: AsyncClient,
+    fastapi_app,
     issues_repo: ScheduleConfigRepository,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from src.schedule_assistant.modules.bookings.client import BookingClient
+
+    monkeypatch.setattr(fastapi_app.state, "booking_client", BookingClient(None))
     monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
     issues_repo.set_term(
         make_term(

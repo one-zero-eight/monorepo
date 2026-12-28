@@ -3,7 +3,7 @@ from enum import StrEnum
 from typing import Annotated
 
 from beanie import PydanticObjectId
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from src.common_pydantic import BaseSchema
 
@@ -243,27 +243,3 @@ class BookRoomRequest(BaseSchema):
         if not value:
             raise ValueError("Booking title must not be empty")
         return value
-
-
-class RoomBookingRoom(BaseModel):
-    id: str
-    title: str
-    short_name: str
-    capacity: int | None = None
-
-
-class RoomBookingBooking(BaseModel):
-    room_id: str
-    start: dtm.datetime
-    end: dtm.datetime
-
-
-class RoomBookingCanBook(BaseModel):
-    can_book: bool
-    reason_why_cannot: str = ""
-
-
-class RoomBookingCreatedBooking(BaseModel):
-    room_id: str
-    outlook_booking_id: str | None
-    outlook_entry_id: str | None

@@ -9,7 +9,7 @@ from icalendar import Calendar
 from PIL import Image
 from pydantic import SecretStr
 
-from src.auth.service_to_service import ServiceToServiceAuth, service_client
+from src.auth.service_to_service import ServiceToServiceAuth, service_http
 from src.clients.music_room import ApiError, TransportError, UserStatus
 from src.common_config import ServiceToServiceSettings
 from src.music_room_bot.api_client import MusicRoomApi
@@ -33,9 +33,8 @@ def test_actual_bot_adapter_registration_self_booking_png_usage_alias_and_backgr
             inh_accounts_mock_users,
             make_internal_token,
         )
-        async with service_client(
-            caller_accounts, integration, "music-room", MusicRoomApi, transport=transport
-        ) as bot_api:
+        async with service_http(caller_accounts, integration, audience="music-room", transport=transport) as http:
+            bot_api = MusicRoomApi(http, str(http.base_url))
             api = bot_api.for_user(REGISTERED_TELEGRAM_ID)
             assert (await api.start_registration())[0] is True
             assert (await api.start_registration())[0] is False
@@ -94,9 +93,8 @@ def test_actual_admin_adapter_checks_requester_role_not_target_or_accounts_privi
             inh_accounts_mock_users,
             make_internal_token,
         )
-        async with service_client(
-            caller_accounts, integration, "music-room", MusicRoomApi, transport=transport
-        ) as bot_api:
+        async with service_http(caller_accounts, integration, audience="music-room", transport=transport) as http:
+            bot_api = MusicRoomApi(http, str(http.base_url))
             api = bot_api.for_user(REGISTERED_TELEGRAM_ID)
             other = bot_api.for_user(2002)
             assert await api.set_user_status(2002, UserStatus.SENIOR)
@@ -133,13 +131,13 @@ def test_schedule_adapter_actual_process_s2s_general_and_explicit_email_calendar
     integration = ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token))
 
     async def workflow():
-        async with service_client(
+        async with service_http(
             caller_accounts,
             integration,
-            "music-room",
-            MusicRoomClient,
+            audience="music-room",
             transport=httpx.ASGITransport(app=music_room_client.app),
-        ) as music:
+        ) as http:
+            music = MusicRoomClient(http, str(http.base_url))
             user = ViewUser(
                 id=998,
                 email=registered_user["email"],

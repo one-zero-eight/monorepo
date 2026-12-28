@@ -217,16 +217,17 @@ def test_generated_ai_client_performs_real_draft_and_enrollment_flow(
 def test_schedule_adapter_reaches_signed_feed_receiver_with_process_credential(
     events_client, published, make_internal_token, caller_accounts
 ):
-    from src.auth.service_to_service import service_client
+    from src.auth.service_to_service import service_http
     from src.clients.events import EventsClient
 
     token = make_internal_token("events", scope="events/s2s", act_sub="all", sub="schedule-process")
     integration = ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token))
 
     async def roundtrip():
-        async with service_client(
-            caller_accounts, integration, "events", EventsClient, transport=httpx.ASGITransport(app=events_client.app)
-        ) as events:
+        async with service_http(
+            caller_accounts, integration, audience="events", transport=httpx.ASGITransport(app=events_client.app)
+        ) as http:
+            events = EventsClient(http, str(http.base_url))
             content = await events.events_get_events_ics()
             assert published in content
             personal = await events.events_s2s_get_user_events_ics(EMAIL)

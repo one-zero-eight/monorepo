@@ -7,7 +7,7 @@ import pytest
 from pydantic import SecretStr
 
 from scripts.service_openapi import select_service_operations
-from src.auth.service_to_service import service_client
+from src.auth.service_to_service import service_http
 from src.clients.clubs import ClubsClient
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, PendingClubUpdate, UserRole
@@ -129,9 +129,10 @@ def test_actual_events_adapter_uses_process_scope_and_target_over_signed_clubs_h
 
     async def roundtrip() -> None:
         integration = ServiceToServiceSettings(api_url="http://receiver", local_token=SecretStr(token))
-        async with service_client(
-            caller_accounts, integration, "clubs", ClubsClient, transport=httpx.ASGITransport(app=clubs_client.app)
-        ) as adapter:
+        async with service_http(
+            caller_accounts, integration, audience="clubs", transport=httpx.ASGITransport(app=clubs_client.app)
+        ) as http:
+            adapter = ClubsClient(http, str(http.base_url))
             club = (await list_all_clubs(adapter))[seeded]
             assert club.title == "Approved"
             assert club.slug == "approved"

@@ -8,7 +8,7 @@ import pytest
 import respx
 from fastapi.testclient import TestClient
 
-from src.auth.service_to_service import service_client
+from src.auth.service_to_service import service_http
 from src.clients.printers import ApiError, PrintingOptions, Scanner, ScanningOptions
 from src.common_config import ServiceToServiceSettings
 from src.printers_bot.api_client import PrintersApi
@@ -34,9 +34,8 @@ def test_prepare_print_cancel_and_user_isolation(
             inh_accounts_mock_users,
             make_internal_token,
         )
-        async with service_client(
-            printers_bot_accounts, integration, "printers", PrintersApi, transport=transport
-        ) as bot_api:
+        async with service_http(printers_bot_accounts, integration, audience="printers", transport=transport) as http:
+            bot_api = PrintersApi(http, str(http.base_url))
             api = bot_api.for_user(3001)
             prepared = await api.prepare_document("scan.pdf", io.BytesIO(SCANS.read_bytes()))
             assert prepared.pages == 5
@@ -96,9 +95,8 @@ def test_manual_and_adf_scan_merge_remove_and_crop(
         scan_bytes = SCANS.read_bytes()
         with pymupdf.open(stream=scan_bytes, filetype="pdf") as original:
             expected_pages = page_digests(original)
-        async with service_client(
-            printers_bot_accounts, integration, "printers", PrintersApi, transport=transport
-        ) as bot_api:
+        async with service_http(printers_bot_accounts, integration, audience="printers", transport=transport) as http:
+            bot_api = PrintersApi(http, str(http.base_url))
             api = bot_api.for_user(3001)
             with respx.mock(assert_all_called=True, assert_all_mocked=False) as equipment:
                 start = equipment.post("https://scanner.test/eSCL/ScanJobs").respond(

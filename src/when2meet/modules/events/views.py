@@ -1,4 +1,4 @@
-"""Build meeting summaries, participant details and available room views."""
+"""Build meeting summaries and participant details."""
 
 import datetime as dtm
 
@@ -9,7 +9,7 @@ from src.logging_ import logger
 from src.when2meet.mongo import Event, Participant
 
 from .archive import archive_state
-from .schemas import AvailableRoom, EventSummary, EventView, ParticipantView, RoomBookingRoom
+from .schemas import EventSummary, EventView, ParticipantView
 
 
 def event_view(event: Event, participants: list[ParticipantView]) -> EventView:
@@ -73,13 +73,4 @@ def event_summary(event: Event) -> EventSummary:
         participants_count=len(event.participants),
         is_archived=is_archived,
         archived_at=archived_at,
-    )
-
-
-def room_view(room: RoomBookingRoom) -> AvailableRoom:
-    return AvailableRoom(
-        id=room.id,
-        name=room.title,
-        capacity=room.capacity,
-        location=room.short_name,
     )
