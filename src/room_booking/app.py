@@ -201,12 +201,15 @@ async def ews_callback(request: Request):
                 if booking is None:
                     logger.warning("Booking not found")
                     continue
-                email_index = get_emails_to_attendees_index(booking)
-
                 end = to_msk(cast(dtm.datetime | dtm.date, booking.end))
+                if booking.is_all_day:
+                    # exchangelib returns the last included date for all-day events.
+                    end += dtm.timedelta(days=1)
+                if end <= dtm.datetime.now(msk_timezone):
+                    continue
 
-                for email, attendee in email_index.items():
-                    if attendee.response_type == "Decline" and end > dtm.datetime.now(msk_timezone):
+                for email, attendee in get_emails_to_attendees_index(booking).items():
+                    if attendee.response_type == "Decline":
                         logger.warning(f"Attendee ({email}) declined the booking, so we will delete this booking")
                         await exchange_booking_repository.cancel_booking(booking, email)
                         logger.info(f"Booking deleted: {item_id}")
