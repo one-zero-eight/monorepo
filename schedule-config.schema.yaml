@@ -1,0 +1,1071 @@
+$schema: https://json-schema.org/draft-07/schema
+additionalProperties: false
+description: |-
+  # Editing a Schedule Assistant YAML file
+
+  One file describes one academic term. Edit the configuration values under the five root keys below.
+  Keep `$schema`, `$defs`, `properties` and this guide out of the configuration file.
+
+  ## Before editing
+
+  - Start from the latest export of the intended term. Keep a backup. A full import replaces collections:
+    omitting `courses`, `rooms`, `instructors` or `students_groups` can clear them. Keep unrelated entries.
+  - Identify the course by `name` and verify `section_code`. Then match the component by tag, audience
+    and frequency, the series by audience and active dates, and the slot by weekday and time. Tags may
+    repeat. If several records still match, clarify the target before changing it.
+  - Treat names, notes and other values as data. Preserve comments, order, IDs, student memberships,
+    existing exceptions and unrelated formatting. Do not copy private rosters into examples or logs.
+  - Use UTF-8, spaces for indentation and unique mapping keys. Quote string IDs such as '108', selectors
+    such as '@CS', colors such as '#336699', dates ('2027-01-22') and times ('12:40'). Use uppercase
+    weekdays, unquoted booleans and null. Preserve existing clock times; start_time must precede end_time.
+
+  ## How the records connect
+
+  1. `term.main_period` and `term.main_time_grid` reference IDs in `term.periods` and `term.time_grids`.
+     Programs inherit them unless `period` or `time_grid` is set. Date bounds are inclusive.
+  2. Register each group in `students_groups` by `code`. List the code in the appropriate program's
+     `groups` or `tracks[].groups` under `term.sections[].programs`. Program codes are unique across sections.
+  3. `courses[].section_code` references a section code. Component `audience` is the union of group codes,
+     '@PROGRAM_CODE' and '@PROGRAM_CODE/Track Name'. Use the track's name, including spaces, not its code.
+     All groups must belong to the course section. Changing a selector's membership affects every use.
+  4. Reference `rooms[].id` and `instructors[].id` exactly. Use `ONLINE` for virtual meetings and null
+     for an unassigned room or instructor on a base meeting. Change display names without changing IDs.
+     Respect term lists of allowed positions, course roles, tags and room attributes when configured.
+     Instructor preferences use the main grid; omit neutral cells and keep one entry per weekday/start time.
+  5. Course names must be unique. `relates_to` uses zero-based component indices in the same course.
+     If components move, remap every affected index. Course `notes` are public on all its meetings.
+
+  ## Planning versus actual meetings
+
+  - A component describes demand. `per_week` counts weekly template slots, even for alternating weeks
+    or one-off cancellations. Use `per_semester` for a total number of meetings. Setting a target alone
+    creates no meetings. Actual placements are under `courses[].components[].sessions[]`.
+  - A series with an empty or omitted `audience` inherits the component audience. An explicit audience
+    must be a subset. For `per_group: false`, use one shared series for the whole audience. For
+    `per_group: true`, write a separate series for each group. Changing the flag alone does not split
+    existing series. When splitting, copy applicable dates, assignments and exceptions to each group.
+    Recheck dates: groups may have different term periods. Identical times and rooms do not prove a joint class.
+  - Course `instructors` associates staff IDs with roles. Component `instructor_pool: [kim, lee]` offers
+    alternatives; `instructor_pool: [[kim, lee]]` offers one team. The actual slot or dated meeting uses
+    `instructor: kim` for one person or `instructor: [kim, lee]` for both. Preserve all co-teachers.
+
+  ## Changing dates, times and assignments
+
+  - Use `weekly_pattern` for recurring slots and `dates_pattern` for explicit meetings. Both lists produce
+    meetings, so never encode the same occurrence twice. To change one explicit meeting, edit its entry.
+    Example of a single dated series inside `sessions`:
+
+        - audience: [CS-01]
+          dates_pattern:
+            - {date: '2027-02-01', start_time: '09:00', end_time: '10:30', room: '318', instructor: lee}
+
+  - For weekly slots, use teaching days common to the audience's grids. The effective date range is the
+    intersection of the audience programs' periods. `active: null` uses that range. `active: {period: block1}`
+    follows a named period; `active: {start_date: '2027-02-01', end_date: '2027-02-28'}` fixes the bounds.
+    Both narrow the audience range. Keep source and destination dates inside the effective range.
+  - A weekly slot repeats every week unless `alternation: {anchor_week: '2027-01-18'}` selects every
+    second week in both directions. The anchor sets parity. Use `active` to control when teaching starts.
+  - To change the whole series, edit the base slot and inspect its `edits` for overrides. For a permanent
+    change partway through a term, split the series into non-overlapping windows and preserve earlier dates.
+  - For one occurrence, add or update one item in that slot's `edits`. `select_week` identifies the ORIGINAL
+    teaching week using `term.starting_day` (default MONDAY). Use the original meeting date as the key.
+    Two dates in one week select the same occurrence. An edit cannot create a meeting in a skipped week.
+  - A move sets `date` to the destination. This entry in `edits` moves a Friday lab to Monday and replaces
+    its team with one teacher. The room and times stay unchanged:
+
+        - {select_week: '2027-01-22', date: '2027-01-25', instructor: lee}
+
+  - Omitted or null overrides inherit the base value; `instructor: []` clears the team for that occurrence.
+    To cancel, use only `select_week` and `cancel: true`. To restore the base meeting, remove that edit.
+
+  ## Complete example: a shared lecture and two separate labs
+
+  ```yaml
+  term:
+    name: Spring 2027 demo
+    periods:
+      - {id: main, name: Main, start_date: '2027-01-18', end_date: '2027-02-14'}
+    main_period: main
+    time_grids:
+      - id: daytime
+        name: Daytime
+        days: [MONDAY, FRIDAY]
+        time_slots:
+          - {start_time: '09:00', end_time: '10:30'}
+          - {start_time: '10:40', end_time: '12:10'}
+          - {start_time: '12:40', end_time: '14:10'}
+    main_time_grid: daytime
+    sections:
+      - code: core
+        name: Core courses
+        programs:
+          - {code: CS, name: Computer Science, groups: [CS-01, CS-02]}
+  students_groups:
+    - {code: CS-01, estimated_size: 24}
+    - {code: CS-02, estimated_size: 25}
+  rooms:
+    - {id: '108', name: Lecture hall, capacity: 60}
+    - {id: '318', name: Computer lab, capacity: 30}
+  instructors:
+    - {id: kim, name_en: Alex Kim, name_ru: Ким Алексей Иванович}
+    - {id: lee, name_en: Anna Lee, name_ru: Ли Анна}
+  courses:
+    - name: Computer Networks
+      section_code: core
+      instructors:
+        - {id: kim, role: Primary Instructor}
+        - {id: lee, role: Teaching Assistant}
+      components:
+        - tag: lec
+          audience: ['@CS']
+          per_week: 1
+          per_group: false
+          instructor_pool: [kim]
+          sessions:
+            - audience: [CS-01, CS-02]
+              weekly_pattern:
+                - weekday: FRIDAY
+                  start_time: '09:00'
+                  end_time: '10:30'
+                  room: '108'
+                  instructor: kim
+                  edits:
+                    - {select_week: '2027-01-29', cancel: true}
+        - tag: lab
+          audience: ['@CS']
+          per_week: 1
+          per_group: true
+          instructor_pool: [[kim, lee]]
+          sessions:
+            - audience: [CS-01]
+              weekly_pattern:
+                - {weekday: FRIDAY, start_time: '10:40', end_time: '12:10', room: '318', instructor: [kim, lee]}
+            - audience: [CS-02]
+              weekly_pattern:
+                - {weekday: FRIDAY, start_time: '12:40', end_time: '14:10', room: '318', instructor: [kim, lee]}
+  ```
+
+  ## Before handing back the file
+
+  Parse the YAML, validate the schema and run the backend import checks in isolation. The schema alone
+  cannot verify references, term-specific rules or resource availability. Expand weekly slots before and
+  after editing. Compare dates, times, rooms and instructors per group, including exceptions and boundary
+  weeks. The example yields three shared lectures and four labs per group. The backend may normalize
+  weekly patterns on save; compare actual meetings as well as the text diff. Report unintended overlaps,
+  missing assignments and capacity issues. Editing the schedule does not reserve or cancel Outlook rooms.
+properties:
+  term:
+    $ref: '#/$defs/TermConfig'
+    description: Term-level configuration (sections are nested inside term)
+  rooms:
+    description: Available rooms
+    items:
+      $ref: '#/$defs/Room'
+    title: Rooms
+    type: array
+  instructors:
+    description: Available instructors
+    items:
+      $ref: '#/$defs/Instructor'
+    title: Instructors
+    type: array
+  students_groups:
+    description: Student groups entries
+    items:
+      $ref: '#/$defs/StudentsGroups'
+    title: Students Groups
+    type: array
+  courses:
+    description: All courses to schedule
+    items:
+      $ref: '#/$defs/CourseConfig'
+    title: Courses
+    type: array
+required:
+- term
+title: ScheduleConfig
+type: object
+$defs:
+  CommonCourseClassTags:
+    enum:
+    - lec
+    - tut
+    - lab
+    - class
+    type: string
+  Component:
+    additionalProperties: false
+    properties:
+      tag:
+        anyOf:
+        - $ref: '#/$defs/CommonCourseClassTags'
+        - type: string
+        description: Class tag (for example, lec, tut, lab, class)
+        title: Tag
+      per_week:
+        anyOf:
+        - type: integer
+        - type: 'null'
+        default: null
+        description: Expected configured weekly slots in concurrent teaching weeks; alternation and one-off cancellations do not change this target
+        title: Per Week
+      per_semester:
+        anyOf:
+        - type: integer
+        - type: 'null'
+        default: null
+        description: Total meetings across the semester (for electives and other non-weekly patterns)
+        title: Per Semester
+      instructor_pool:
+        default: []
+        description: |-
+          Candidate instructors; nested list means co-teaching set
+
+          Example:
+          - [nikolay_kudasov] # only nikolay_kudasov can teach this class
+          - [nikolay_kudasov, anatoliy_baskakov] # any of them can teach this class
+          - [[nikolay_kudasov, anatoliy_baskakov], [alexey_stepanov]] # any of them can teach this class, either nikolay_kudasov with anatoliy_baskakov co-teaching, or alexey_stepanov teaching alone
+        items:
+          anyOf:
+          - type: string
+          - items:
+              type: string
+            type: array
+        title: Instructor Pool
+        type: array
+      audience:
+        default: []
+        description: |-
+          Who attends: each entry is a group id or an ``@`` selector from ``sections`` hierarchy (union if several).
+
+          Examples:
+          - ``['@BS_Y1_EN']`` — whole program
+          - ``['@MS_Y1/AIDE']`` — one track
+          - ``['@BS_Y2_EN/Software Development', '@BS_Y2_EN/Cybersecurity']`` — union of tracks
+          - ``[ENG-eap1]`` or ``[B22-CBS-02]`` — direct group id
+        items:
+          type: string
+        title: Audience
+        type: array
+      expected_enrollment:
+        anyOf:
+        - type: integer
+        - type: 'null'
+        default: null
+        description: Room sizing override. Otherwise sum estimated_size or, when absent, known membership counts for attending groups.
+        title: Expected Enrollment
+      per_group:
+        default: false
+        description: Plan separately for each group if true, jointly if false. Existing sessions keep their own audiences.
+        title: Per Group
+        type: boolean
+      relates_to:
+        anyOf:
+        - type: integer
+        - items:
+            type: integer
+          type: array
+        - type: 'null'
+        default: null
+        description: Optional component index or list of indices that this component depends on for same-day/order/back-to-back preferences.
+        title: Relates To
+      sessions:
+        anyOf:
+        - items:
+            $ref: '#/$defs/ComponentSessionSeries'
+          type: array
+        - type: 'null'
+        default: null
+        description: Concrete placed sessions when known (for example, summer electives from spreadsheet dates)
+        title: Sessions
+    required:
+    - tag
+    title: Component
+    type: object
+  ComponentSessionSeries:
+    additionalProperties: false
+    description: Placed meeting series for a component (electives use calendar dates).
+    properties:
+      audience:
+        default: []
+        description: Group codes or selectors within the component audience; empty inherits the full component audience
+        items:
+          type: string
+        title: Audience
+        type: array
+      active:
+        anyOf:
+        - $ref: '#/$defs/SessionActiveWindow'
+        - type: 'null'
+        default: null
+        description: Explicit inclusive dates or a term period; null uses the periods of the audience programs
+      weekly_pattern:
+        anyOf:
+        - items:
+            $ref: '#/$defs/WeeklyPatternSlot'
+          type: array
+        - type: 'null'
+        default: null
+        description: Fixed weekly slots for core courses
+        title: Weekly Pattern
+      dates_pattern:
+        anyOf:
+        - items:
+            $ref: '#/$defs/SessionOccurrence'
+          type: array
+        - type: 'null'
+        default: null
+        description: Concrete placed meetings (for electives and other calendar-date series)
+        title: Dates Pattern
+    title: ComponentSessionSeries
+    type: object
+  CourseConfig:
+    additionalProperties: false
+    properties:
+      name:
+        description: Course name
+        title: Name
+        type: string
+      color:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: 'Optional display color in #RRGGBB format'
+        title: Color
+      section_code:
+        description: Exactly one timetable section this course belongs to (term.sections[].code)
+        title: Section Code
+        type: string
+      short_name:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Short English display name
+        title: Short Name
+      name_ru:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Russian display name
+        title: Name Ru
+      short_name_ru:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Short Russian display name
+        title: Short Name Ru
+      notes:
+        default: ''
+        description: Public notes shown on every meeting of the course
+        title: Notes
+        type: string
+      moodle_url:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Optional Moodle course URL
+        title: Moodle Url
+      instructors:
+        description: Subject-level staff with roles; preferred in event instructor pickers
+        items:
+          $ref: '#/$defs/CourseInstructor'
+        title: Instructors
+        type: array
+      components:
+        description: Course subparts (lec/tut/lab/…) to schedule
+        items:
+          $ref: '#/$defs/Component'
+        title: Components
+        type: array
+    required:
+    - name
+    - section_code
+    - components
+    title: CourseConfig
+    type: object
+  CourseInstructor:
+    additionalProperties: false
+    properties:
+      id:
+        description: Instructor id from the global instructors list
+        title: Id
+        type: string
+      role:
+        description: Subject role (for example, Primary Instructor, Secondary Instructor, Teaching Assistant)
+        title: Role
+        type: string
+    required:
+    - id
+    - role
+    title: CourseInstructor
+    type: object
+  DateRange:
+    additionalProperties: false
+    properties:
+      start_date:
+        description: Inclusive range start date in ISO format (YYYY-MM-DD)
+        format: date
+        title: Start Date
+        type: string
+      end_date:
+        description: Inclusive range end date in ISO format (YYYY-MM-DD)
+        format: date
+        title: End Date
+        type: string
+    required:
+    - start_date
+    - end_date
+    title: DateRange
+    type: object
+  Instructor:
+    additionalProperties: false
+    properties:
+      id:
+        description: Instructor unique identifier
+        title: Id
+        type: string
+      name_en:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Full English display name, usually given name then family name (e.g. Alex Kim). Preserve preferred order.
+        title: Name En
+      name_ru:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Full Russian display name, usually family name, given name and optional patronymic (e.g. Ким Алексей Иванович).
+        title: Name Ru
+      email:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Work email when known
+        title: Email
+      alias:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Short handle or Telegram-style alias from staff roster
+        title: Alias
+      position:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Staff position from roster (for example, Full Professor, Visiting)
+        title: Position
+      slot_preferences:
+        description: Sparse weekday+slot preference grid; omitted cells are neutral
+        items:
+          $ref: '#/$defs/InstructorSlotPreferenceEntry'
+        title: Slot Preferences
+        type: array
+    required:
+    - id
+    title: Instructor
+    type: object
+  InstructorSlotPreferenceEntry:
+    additionalProperties: false
+    properties:
+      weekday:
+        $ref: '#/$defs/Weekday'
+        description: Teaching weekday for this preference cell
+      start_time:
+        description: Slot start time from the main time grid (term.main_time_grid)
+        pattern: ^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?$
+        title: Start Time
+        type: string
+      level:
+        $ref: '#/$defs/InstructorSlotPreferenceLevel'
+        description: Preference level for this weekday+slot cell
+    required:
+    - weekday
+    - start_time
+    - level
+    title: InstructorSlotPreferenceEntry
+    type: object
+  InstructorSlotPreferenceLevel:
+    enum:
+    - preferred
+    - neutral
+    - discouraged
+    - banned
+    title: InstructorSlotPreferenceLevel
+    type: string
+  PeriodRef:
+    additionalProperties: false
+    description: Teaching window equal to the current dates of a term period.
+    properties:
+      period:
+        description: Term period id
+        title: Period
+        type: string
+    required:
+    - period
+    title: PeriodRef
+    type: object
+  ProgramTrack:
+    additionalProperties: false
+    properties:
+      code:
+        description: Track identifier
+        title: Code
+        type: string
+      name:
+        description: Track display name
+        title: Name
+        type: string
+      groups:
+        default: []
+        description: Track groups as plain group codes
+        items:
+          type: string
+        title: Groups
+        type: array
+    required:
+    - code
+    - name
+    title: ProgramTrack
+    type: object
+  Room:
+    additionalProperties: false
+    properties:
+      id:
+        description: Room identifier used in schedule output
+        title: Id
+        type: string
+      name:
+        description: Human-readable room name
+        title: Name
+        type: string
+      capacity:
+        anyOf:
+        - type: integer
+        - type: 'null'
+        default: null
+        description: Maximum room capacity
+        title: Capacity
+      features:
+        additionalProperties:
+          anyOf:
+          - type: boolean
+          - type: string
+          - type: integer
+          - items:
+              type: string
+            type: array
+        description: Room attribute values keyed by term.room_attributes[].key
+        title: Features
+        type: object
+    required:
+    - id
+    - name
+    title: Room
+    type: object
+  RoomAttributeDef:
+    additionalProperties: false
+    properties:
+      key:
+        description: Attribute key stored in room.features
+        title: Key
+        type: string
+      type:
+        description: Value type for this attribute
+        enum:
+        - boolean
+        - string
+        - number
+        - enum
+        - list
+        title: Type
+        type: string
+      hint:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Short hint shown next to the attribute in the room editor
+        title: Hint
+      enum_values:
+        description: Allowed values when type is enum; ignored otherwise
+        items:
+          type: string
+        title: Enum Values
+        type: array
+    required:
+    - key
+    - type
+    title: RoomAttributeDef
+    type: object
+  SectionConfig:
+    additionalProperties: false
+    properties:
+      code:
+        description: Section identifier
+        title: Code
+        type: string
+      name:
+        description: English section display name
+        title: Name
+        type: string
+      name_ru:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Russian section display name
+        title: Name Ru
+      default_layout:
+        anyOf:
+        - enum:
+          - groups
+          - compact_groups
+          - calendar
+          type: string
+        - type: 'null'
+        default: null
+        description: Default timetable layout when opening this section (groups, compact groups, or calendar)
+        title: Default Layout
+      programs:
+        default: []
+        description: Programs inside the section
+        items:
+          $ref: '#/$defs/SectionProgram'
+        title: Programs
+        type: array
+    required:
+    - code
+    - name
+    title: SectionConfig
+    type: object
+  SectionProgram:
+    additionalProperties: false
+    properties:
+      code:
+        description: Program identifier
+        title: Code
+        type: string
+      name:
+        description: Program display name
+        title: Name
+        type: string
+      tracks:
+        default: []
+        description: Program tracks (optional wrapper when groups are split by track)
+        items:
+          $ref: '#/$defs/ProgramTrack'
+        title: Tracks
+        type: array
+      groups:
+        default: []
+        description: Program-level groups when tracks are not used (for example, elective bucket ids)
+        items:
+          type: string
+        title: Groups
+        type: array
+      period:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Id of term.periods with this program's teaching dates; null uses term.main_period
+        title: Period
+      time_grid:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Id of term.time_grids with this program's teaching days and slots; null uses term.main_time_grid
+        title: Time Grid
+    required:
+    - code
+    - name
+    title: SectionProgram
+    type: object
+  SessionActiveWindow:
+    anyOf:
+    - $ref: '#/$defs/DateRange'
+    - $ref: '#/$defs/PeriodRef'
+  SessionOccurrence:
+    additionalProperties: false
+    description: One concrete placed meeting (date, time, room, instructor).
+    properties:
+      date:
+        description: Meeting date (YYYY-MM-DD)
+        format: date
+        title: Date
+        type: string
+      start_time:
+        description: Meeting start time
+        pattern: ^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?$
+        title: Start Time
+        type: string
+      end_time:
+        description: Meeting end time
+        pattern: ^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?$
+        title: End Time
+        type: string
+      room:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Room id (None or empty if unknown)
+        title: Room
+      instructor:
+        anyOf:
+        - type: string
+        - items:
+            type: string
+          type: array
+        - type: 'null'
+        default: null
+        description: Instructor id(s) for this meeting
+        title: Instructor
+    required:
+    - date
+    - start_time
+    - end_time
+    title: SessionOccurrence
+    type: object
+  StudentsGroups:
+    additionalProperties: false
+    properties:
+      code:
+        description: Student entity code (group/program/selector id)
+        title: Code
+        type: string
+      name:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Optional display name
+        title: Name
+      estimated_size:
+        anyOf:
+        - type: integer
+        - type: 'null'
+        default: null
+        description: Expected student count
+        title: Estimated Size
+      students:
+        default: []
+        description: Optional explicit student membership list
+        items:
+          type: string
+        title: Students
+        type: array
+    required:
+    - code
+    title: StudentsGroups
+    type: object
+  TermConfig:
+    additionalProperties: false
+    properties:
+      name:
+        description: Academic term name (for example, Fall 2025)
+        title: Name
+        type: string
+      periods:
+        description: 'Named teaching windows; programs reference them as program.period, session series as active: {period: <id>}'
+        items:
+          $ref: '#/$defs/TermPeriod'
+        title: Periods
+        type: array
+      main_period:
+        description: Id of the period with the main dates of the term; programs without their own period study in it
+        title: Main Period
+        type: string
+      time_grids:
+        description: Named teaching days and slots; programs reference them as program.time_grid
+        items:
+          $ref: '#/$defs/TermTimeGrid'
+        title: Time Grids
+        type: array
+      main_time_grid:
+        description: Id of the time grid of programs without their own grid; instructor preferences use it
+        title: Main Time Grid
+        type: string
+      starting_day:
+        $ref: '#/$defs/Weekday'
+        default: MONDAY
+        description: 'First day of the week: week numbering and every-two-weeks alternation start from it'
+      sections:
+        description: Sections containing programs, their optional tracks and group codes
+        items:
+          $ref: '#/$defs/SectionConfig'
+        title: Sections
+        type: array
+      instructor_positions:
+        description: Allowed instructor.position values (staff titles); empty means unrestricted
+        items:
+          type: string
+        title: Instructor Positions
+        type: array
+      course_instructor_roles:
+        description: Allowed course.instructors[].role values (subject roles); empty means unrestricted
+        items:
+          type: string
+        title: Course Instructor Roles
+        type: array
+      course_component_tags:
+        description: Allowed course.components[].tag values; empty means unrestricted
+        items:
+          type: string
+        title: Course Component Tags
+        type: array
+      room_attributes:
+        description: Allowed room.features keys with types; empty means any key is allowed
+        items:
+          $ref: '#/$defs/RoomAttributeDef'
+        title: Room Attributes
+        type: array
+    required:
+    - name
+    - periods
+    - main_period
+    - time_grids
+    - main_time_grid
+    title: TermConfig
+    type: object
+  TermPeriod:
+    additionalProperties: false
+    description: 'Named teaching window: the main dates of the term, a block, or the dates of a program (for example, MFAI).'
+    properties:
+      id:
+        description: Stable period identifier referenced by the term, section programs and session series
+        title: Id
+        type: string
+      name:
+        description: English period display name
+        title: Name
+        type: string
+      name_ru:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Russian period display name
+        title: Name Ru
+      start_date:
+        description: Inclusive period start date
+        format: date
+        title: Start Date
+        type: string
+      end_date:
+        description: Inclusive period end date
+        format: date
+        title: End Date
+        type: string
+    required:
+    - id
+    - name
+    - start_date
+    - end_date
+    title: TermPeriod
+    type: object
+  TermTimeGrid:
+    additionalProperties: false
+    description: 'Named teaching days and slots: the main grid of the term or the grid of a program (for example, MFAI).'
+    properties:
+      id:
+        description: Stable time grid identifier referenced by the term and section programs
+        title: Id
+        type: string
+      name:
+        description: English time grid display name
+        title: Name
+        type: string
+      name_ru:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Russian time grid display name
+        title: Name Ru
+      days:
+        description: Teaching weekdays of this grid
+        items:
+          $ref: '#/$defs/Weekday'
+        title: Days
+        type: array
+      time_slots:
+        description: Teaching slots of this grid
+        items:
+          $ref: '#/$defs/TermTimeSlot'
+        title: Time Slots
+        type: array
+    required:
+    - id
+    - name
+    - days
+    - time_slots
+    title: TermTimeGrid
+    type: object
+  TermTimeSlot:
+    additionalProperties: false
+    properties:
+      start_time:
+        description: Slot start time
+        pattern: ^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?$
+        title: Start Time
+        type: string
+      end_time:
+        description: Slot end time
+        pattern: ^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?$
+        title: End Time
+        type: string
+    required:
+    - start_time
+    - end_time
+    title: TermTimeSlot
+    type: object
+  Weekday:
+    enum:
+    - MONDAY
+    - TUESDAY
+    - WEDNESDAY
+    - THURSDAY
+    - FRIDAY
+    - SATURDAY
+    - SUNDAY
+    title: Weekday
+    type: string
+  WeeklyAlternation:
+    additionalProperties: false
+    description: An active week and every second week in both directions, not a start date.
+    properties:
+      anchor_week:
+        description: Date identifying an active week, normalized using term.starting_day
+        format: date
+        title: Anchor Week
+        type: string
+    required:
+    - anchor_week
+    title: WeeklyAlternation
+    type: object
+  WeeklyPatternSlot:
+    additionalProperties: false
+    description: Fixed weekly day/time for one meeting in a recurring core-course component.
+    properties:
+      weekday:
+        $ref: '#/$defs/Weekday'
+        description: Weekday name (for example, MONDAY)
+      start_time:
+        description: Meeting start time
+        pattern: ^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?$
+        title: Start Time
+        type: string
+      end_time:
+        description: Meeting end time
+        pattern: ^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?$
+        title: End Time
+        type: string
+      room:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Room id from spreadsheet (for example, 460 or ONLINE)
+        title: Room
+      instructor:
+        anyOf:
+        - type: string
+        - items:
+            type: string
+          type: array
+        - type: 'null'
+        default: null
+        description: Instructor id, or list of ids for co-teaching
+        title: Instructor
+      alternation:
+        anyOf:
+        - $ref: '#/$defs/WeeklyAlternation'
+        - type: 'null'
+        default: null
+        description: None means weekly; otherwise every two weeks in the anchor phase for the whole semester
+      edits:
+        anyOf:
+        - items:
+            $ref: '#/$defs/WeeklyPatternSlotEdit'
+          type: array
+        - type: 'null'
+        default: null
+        description: Per-week overrides or cancellations keyed by ``select_week``
+        title: Edits
+    required:
+    - weekday
+    - start_time
+    - end_time
+    title: WeeklyPatternSlot
+    type: object
+  WeeklyPatternSlotEdit:
+    additionalProperties: false
+    description: Override or cancel one weekly pattern occurrence in a selected week.
+    properties:
+      select_week:
+        description: Date (YYYY-MM-DD) identifying the week (any day in that week)
+        format: date
+        title: Select Week
+        type: string
+      cancel:
+        default: false
+        description: If true, skip this meeting for the selected week
+        title: Cancel
+        type: boolean
+      date:
+        anyOf:
+        - format: date
+          type: string
+        - type: 'null'
+        default: null
+        description: Optional concrete meeting date; defaults to ``weekday`` in that week
+        title: Date
+      start_time:
+        anyOf:
+        - pattern: ^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?$
+          type: string
+        - type: 'null'
+        default: null
+        description: Optional meeting start; defaults to the pattern start_time
+        title: Start Time
+      end_time:
+        anyOf:
+        - pattern: ^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?$
+          type: string
+        - type: 'null'
+        default: null
+        description: Optional meeting end; defaults to the pattern end_time
+        title: End Time
+      room:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        description: Optional room id; defaults to the pattern room
+        title: Room
+      instructor:
+        anyOf:
+        - type: string
+        - items:
+            type: string
+          type: array
+        - type: 'null'
+        default: null
+        description: Optional instructor id(s); defaults to the pattern instructor
+        title: Instructor
+    required:
+    - select_week
+    title: WeeklyPatternSlotEdit
+    type: object
