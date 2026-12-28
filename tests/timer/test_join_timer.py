@@ -10,6 +10,14 @@ from src.timer.db.models import TimerParticipant, TimerPermission, TimerUserType
 from src.timer.schemas import ViewTimer
 
 
+def assert_same_timer(first: dict, second: dict) -> None:
+    # Membership is unordered; checkpoint order and every participant field still matter.
+    left, right = ViewTimer.model_validate(first), ViewTimer.model_validate(second)
+    for timer in (left, right):
+        timer.participants.sort(key=lambda member: member.user_id)
+    assert left == right
+
+
 @pytest.fixture
 def invitation(timer_client: TestClient, user_headers: dict[str, str]) -> dict:
     created = timer_client.post(
@@ -76,7 +84,7 @@ def test_invitation_is_reusable_and_join_is_idempotent(timer_client: TestClient,
     first = timer_client.post(url, headers=headers)
     repeated = timer_client.post(url, headers=headers)
     assert first.status_code == repeated.status_code == 200
-    assert ViewTimer.model_validate(first.json()) == ViewTimer.model_validate(repeated.json())
+    assert_same_timer(first.json(), repeated.json())
     other_headers = auth_header_factory("507f1f77bcf86cd799439060", "second-user@innopolis.university")
     other = timer_client.post(url, headers=other_headers)
     assert other.status_code == 200
@@ -108,7 +116,7 @@ def test_rejoin_preserves_role_permissions_and_join_time(
     before = timer_client.get(f"/timers/{invitation['timer']['id']}", headers=headers).json()
     response = timer_client.post(url, headers=headers)
     assert response.status_code == 200
-    assert ViewTimer.model_validate(response.json()) == ViewTimer.model_validate(before)
+    assert_same_timer(response.json(), before)
 
 
 def test_concurrent_join_through_different_invitations(
@@ -129,8 +137,11 @@ def test_concurrent_join_through_different_invitations(
         first_response = first_request.result(timeout=15)
         second_response = second_request.result(timeout=15)
     assert first_response.status_code == second_response.status_code == 200
-    assert ViewTimer.model_validate(first_response.json()) == ViewTimer.model_validate(second_response.json())
-    assert len(first_response.json()["participants"]) == 2
+    assert_same_timer(first_response.json(), second_response.json())
+    assert sorted(member["user_id"] for member in first_response.json()["participants"]) == [
+        "507f1f77bcf86cd799439050",
+        "507f1f77bcf86cd799439052",
+    ]
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer invalid-token"}])
