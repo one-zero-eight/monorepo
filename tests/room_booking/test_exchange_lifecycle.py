@@ -83,6 +83,59 @@ def exchange_boundary(monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    ("end", "response_type", "should_cancel"),
+    [
+        (exchangelib.EWSDateTime(2026, 9, 11, 8, 59, tzinfo=exchangelib.UTC), "Decline", False),
+        (exchangelib.EWSDateTime(2026, 9, 11, 9, tzinfo=exchangelib.UTC), "Decline", False),
+        (exchangelib.EWSDateTime(2026, 9, 11, 9, 1, tzinfo=exchangelib.UTC), "Decline", True),
+        (exchangelib.EWSDateTime(2026, 9, 12, 9, tzinfo=exchangelib.UTC), "Decline", True),
+        (exchangelib.EWSDateTime(2026, 9, 12, 9, tzinfo=exchangelib.UTC), "Accept", False),
+        (exchangelib.EWSDate(2026, 9, 10), "Decline", False),
+        (exchangelib.EWSDate(2026, 9, 11), "Decline", True),
+    ],
+    ids=["past", "at-end", "ongoing", "future", "accepted", "all-day-yesterday", "all-day-today"],
+)
+def test_outlook_decline_cancels_only_unfinished_bookings(
+    room_booking_client, exchange_boundary, monkeypatch, end, response_type, should_cancel
+):
+    from src.room_booking import app
+
+    repo, item = exchange_boundary.repo, exchange_boundary.item
+    repo.subscription_id = "test-subscription"
+    item.is_all_day = not isinstance(end, dtm.datetime)
+    item.start = end if item.is_all_day else end - dtm.timedelta(hours=1)
+    item.end = end
+    item.required_attendees = [
+        exchangelib.Attendee(
+            mailbox=exchangelib.Mailbox(email_address="guest@example.org"), response_type=response_type
+        )
+    ]
+    repo.account.root.get.return_value = item
+    monkeypatch.setattr(exchange_module, "exchange_booking_repository", repo)
+    clock = MagicMock(wraps=dtm)
+    clock.datetime.now.return_value = dtm.datetime(2026, 9, 11, 9, tzinfo=dtm.UTC).astimezone(app.msk_timezone)
+    monkeypatch.setattr(app, "dtm", clock)
+
+    notification = b"""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
+        xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages"
+        xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types">
+      <s:Body><m:SendNotification><m:ResponseMessages>
+        <m:SendNotificationResponseMessage ResponseClass="Success">
+          <m:ResponseCode>NoError</m:ResponseCode>
+          <m:Notification>
+            <t:SubscriptionId>test-subscription</t:SubscriptionId>
+            <t:ModifiedEvent><t:ItemId Id="item-1"/></t:ModifiedEvent>
+          </m:Notification>
+        </m:SendNotificationResponseMessage>
+      </m:ResponseMessages></m:SendNotification></s:Body>
+    </s:Envelope>"""
+    result = room_booking_client.post("/ews-callback", content=notification)
+
+    assert result.status_code == 201
+    assert [item_id for item_id, _ in exchange_boundary.writes] == ([item.id] if should_cancel else [])
+
+
 def response(boundary, status, *, associated=True, sender=None, minute=0):
     classes = {"Accept": "Pos", "Tentative": "Tent", "Decline": "Neg"}
     return MeetingResponse(
