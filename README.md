@@ -70,38 +70,38 @@ Run the commands in each row from top to bottom at the repository root. Skip **O
 | --- | --- | --- |
 | **[Board Games](src/board_games/)** | `uv run -m src.migrations board_games`<br>`uv run -m src.board_games --reload` | [localhost:8016](http://localhost:8016/docs) |
 | **[Clubs](src/clubs/)** | `uv run -m src.migrations clubs`<br>`uv run -m src.clubs --reload` | [localhost:8014](http://localhost:8014/docs) |
-| **[Events](src/events/)** | **Once:** For Clubs integration, match `events_service.clubs.api_key` to `clubs_service.api_key`.<br>`uv run -m src.migrations events`<br>`uv run -m src.events --reload` | [localhost:8021](http://localhost:8021/docs) |
+| **[Events](src/events/)** | **Once:** For Clubs integration, match `events_service.clubs.api_key` to `clubs_service.api_key`.<br><br>`uv run -m src.migrations events`<br>`uv run -m src.events --reload` | [localhost:8021](http://localhost:8021/docs) |
 | **[Forms](src/forms/)** | `uv run -m src.migrations forms`<br>`uv run -m src.forms --reload` | [localhost:8017](http://localhost:8017/docs) |
-| **[Guard](src/guard/)** | **Once:** Save Google credentials as `service_account.json`.<br>`uv run -m src.migrations guard`<br>`uv run -m src.guard --reload` | [localhost:8013](http://localhost:8013/docs) |
+| **[Guard](src/guard/)** | **Once:** Save Google credentials as `service_account.json`.<br><br>`uv run -m src.migrations guard`<br>`uv run -m src.guard --reload` | [localhost:8013](http://localhost:8013/docs) |
 | **[Maps](src/maps/)** | `uv run -m src.maps --reload` | [localhost:8009](http://localhost:8009/docs) |
-| **[Music Room](src/music_room/)** | **Once:** `uv run scripts/prepare.py --music-room`<br>**Once:** `docker compose exec postgres createdb -U postgres music_room`<br>`uv run -m src.migrations music_room`<br>`uv run -m src.music_room --reload` | [localhost:8026](http://localhost:8026/docs) |
+| **[Music Room](src/music_room/)** | **Once:** `uv run scripts/prepare.py --music-room`<br>**Once:** `docker compose exec postgres createdb -U postgres music_room`<br><br>`uv run -m src.migrations music_room`<br>`uv run -m src.music_room --reload` | [localhost:8026](http://localhost:8026/docs) |
 | **[Music Room bot](src/music_room_bot/)** | `uv run -m src.music_room_bot` | — |
-| **[Printers](src/printers/)** | **Once:** `uv run scripts/prepare.py --printers`<br>**Once:** `uv run scripts/printers/download_auto_crop_model.py`<br>`uv run -m src.printers --reload` | [localhost:8028](http://localhost:8028/docs) |
+| **[Printers](src/printers/)** | **Once:** `uv run scripts/prepare.py --printers`<br>**Once:** `uv run scripts/printers/download_auto_crop_model.py`<br><br>`uv run -m src.printers --reload` | [localhost:8028](http://localhost:8028/docs) |
 | **[Printers bot](src/printers_bot/)** | `uv run -m src.printers_bot` | — |
-| **[Room Booking](src/room_booking/)** | **Once:** Configure Exchange credentials in `room_booking_service.exchange`.<br>`uv run -m src.room_booking --reload` | [localhost:8008](http://localhost:8008/docs) |
+| **[Room Booking](src/room_booking/)** | **Once:** Configure Exchange credentials in `room_booking_service.exchange`.<br><br>`uv run -m src.room_booking --reload` | [localhost:8008](http://localhost:8008/docs) |
 | **[Schedule](src/schedule/)** | `uv run -m src.migrations schedule`<br>`uv run -m src.schedule --reload` | [localhost:8024](http://localhost:8024/docs) |
-| **[Schedule Assistant](src/schedule_assistant/)** | **Once:** `docker compose exec postgres createdb -U postgres schedule_assistant`<br>`uv run -m src.migrations schedule_assistant`<br>`uv run -m src.schedule_assistant --reload` | [localhost:8012](http://localhost:8012/docs) |
-| **[Student Affairs](src/student_affairs/)** | **Once:** Set `student_affairs_service.omnidesk.jwt_marker` in `settings.yaml`.<br>`uv run -m src.student_affairs --reload` | [localhost:8015](http://localhost:8015/docs) |
+| **[Schedule Assistant](src/schedule_assistant/)** | **Once:** `docker compose exec postgres createdb -U postgres schedule_assistant`<br><br>`uv run -m src.migrations schedule_assistant`<br>`uv run -m src.schedule_assistant --reload` | [localhost:8012](http://localhost:8012/docs) |
+| **[Student Affairs](src/student_affairs/)** | **Once:** Set `student_affairs_service.omnidesk.jwt_marker` in `settings.yaml`.<br><br>`uv run -m src.student_affairs --reload` | [localhost:8015](http://localhost:8015/docs) |
 | **[Table Tennis](src/tabletennis/)** | `uv run -m src.migrations tabletennis`<br>`uv run -m src.tabletennis --reload` | [localhost:8023](http://localhost:8023/docs) |
-| **[Timer](src/timer/)** | **Once:** `docker compose exec postgres createdb -U postgres timer`<br>`uv run -m src.migrations timer`<br>`uv run -m src.timer --reload` | [localhost:8025](http://localhost:8025/docs) |
+| **[Timer](src/timer/)** | **Once:** `docker compose exec postgres createdb -U postgres timer`<br><br>`uv run -m src.migrations timer`<br>`uv run -m src.timer --reload` | [localhost:8025](http://localhost:8025/docs) |
 | **[When2Meet](src/when2meet/)** | `uv run -m src.migrations when2meet`<br>`uv run -m src.when2meet --reload` | [localhost:8020](http://localhost:8020/docs) |
 
-### IDE setup
+<details>
+<summary><strong>IDE setup</strong></summary>
 
 <details>
-<summary>For VSCode</summary>
+<summary>VS Code</summary>
 
-In the left menu of the IDE go to "Run and Debug" tab, choose the service name and click play button to start the API.
-After that, open the URL from console in your browser to view Swagger.
+Open **Run and Debug** in the sidebar, select a [launch configuration](.vscode/launch.json) from the dropdown, and press **F5** to debug or **Ctrl+F5** to run without debugging.
 
-**Set up VSCode plugins**
+**Set up VS Code extensions**
 
 Go to Extensions and install the following plugins (recommendations in [.vscode/extensions.json](.vscode/extensions.json)):
 - Python (by Microsoft)
 - Ruff (by Charlie Marsh)
 - ty (by astral-sh)
 
-Also, if you will use **ty** typechecker, you should disable others in VSCode settings:
+If you use **ty**, disable other Python type checkers in VS Code settings:
 
 ```json
 {
@@ -122,10 +122,9 @@ Also, if you will use **ty** typechecker, you should disable others in VSCode se
 </details>
 
 <details>
-<summary>For PyCharm</summary>
+<summary>PyCharm</summary>
 
-In the top-right corner of the IDE choose the service name and click green play button to start the API ([see docs](https://www.jetbrains.com/help/pycharm/run-debug-configuration.html#createExplicitly)).
-After that, open the URL from console in your browser to view Swagger.
+Select a [run configuration](.idea/runConfigurations/) in the top-right toolbar and click **Run** or **Debug**. To [create a configuration](https://www.jetbrains.com/help/pycharm/run-debug-configuration.html#createExplicitly), choose **Python → Module name**, enter the module from the table (for example, `src.clubs`), and set the working directory to the repository root. Add `--reload` for APIs only.
 
 **Set up PyCharm plugins**
 
@@ -135,6 +134,8 @@ After that, open the URL from console in your browser to view Swagger.
    type-hinting.
 3. Conventional commits ([plugin](https://plugins.jetbrains.com/plugin/13389-conventional-commit)). It will help you
    to write [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/).
+
+</details>
 
 </details>
 
