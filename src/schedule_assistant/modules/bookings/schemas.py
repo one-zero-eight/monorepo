@@ -128,6 +128,7 @@ class BookingReview(ScheduleAssistantSchema):
     programs: list[ReviewProgram]
     extra_auto_bookings: list[ExtraAutoBooking] = Field(default_factory=list)
     updates: list[BookingUpdate] = Field(default_factory=list)
+    invitations: list[BookingUpdate] = Field(default_factory=list)
 
 
 class BookJobRequest(ScheduleAssistantSchema):

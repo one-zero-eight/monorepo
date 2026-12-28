@@ -37,7 +37,21 @@ def test_matching_booking_without_invitations_is_an_update_not_a_new_booking() -
     assert plan.added_times == set() and plan.old_times == plan.times
     assert "Приглашённые: нет" in plan.review.before
     assert TEACHER in plan.review.after
-    assert review.slots[slot.slot_id].review_kind == ReviewKind.UPDATE
+    assert review.slots[slot.slot_id].review_kind == ReviewKind.BOOKED
+    assert review.tree.invitations == [plan.review]
+    assert review.tree.updates == []
+
+
+def test_room_change_preserves_existing_invitees() -> None:
+    slot = one_off()
+    actual = _existing(slot.payload, room_id="210", participant_emails=["previous@example.test"])
+    review = build_review_index(
+        [slot], auto_bookings=[actual], existing_bookings=[], now=actual.start_time - dtm.timedelta(days=1)
+    )
+    [plan] = review.updates.values()
+    assert plan.request.participant_emails is None
+    assert review.tree.updates == [plan.review]
+    assert review.tree.invitations == []
 
 
 def test_removing_an_invitee_is_visible_in_the_preview() -> None:

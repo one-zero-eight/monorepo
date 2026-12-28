@@ -250,7 +250,13 @@ def build_review_index(
     )
     for slot_id in ambiguous:
         reviewed_by_id[slot_id].review_kind = ReviewKind.UNKNOWN
+    placements = []
+    invitations = []
     for plan in updates:
+        if plan.request.participant_emails is not None:
+            invitations.append(plan.review)
+            continue
+        placements.append(plan.review)
         reviewed_by_id[plan.review.slot_id].review_kind = ReviewKind.UPDATE
 
     programs: list[ReviewProgram] = []
@@ -291,7 +297,7 @@ def build_review_index(
     ]
     return ReviewIndex(
         slots=reviewed_by_id,
-        tree=BookingReview(programs=programs, extra_auto_bookings=extras, updates=[plan.review for plan in updates]),
+        tree=BookingReview(programs=programs, extra_auto_bookings=extras, updates=placements, invitations=invitations),
         updates={plan.review.update_id: plan for plan in updates},
         extras={extra_id: booking for extra_id, (booking, _) in extra_bookings.items()},
     )
@@ -353,4 +359,7 @@ def collect_booking_payloads(
                 payloads.extend(split_payloads_around_conflicts(reviewed.slot, reviewed.conflicts))
                 continue
         payloads.append(dict(reviewed.slot.payload))
+    # Instructor addresses are only for reviewing existing meetings, including split series.
+    for payload in payloads:
+        payload["participant_emails"] = []
     return payloads
