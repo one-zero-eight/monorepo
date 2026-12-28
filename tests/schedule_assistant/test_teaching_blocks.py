@@ -15,6 +15,8 @@ from src.schedule_assistant.modules.issues.schemas import OccurrencePlacement, S
 from src.schedule_assistant.modules.schedule.domain import meetings_from_schedule_config
 from src.schedule_assistant.modules.schedule.export_xlsx import expand_meetings
 from src.schedule_assistant.modules.schedule.ics import render_calendar
+from src.schedule_assistant.modules.schedule.placement import placement_status
+from src.schedule_assistant.modules.schedule.schemas import PlacementStatus
 from src.schedule_assistant.modules.schedule_config.helpers import resolve_selector_map
 from src.schedule_assistant.modules.schedule_config.instructor_meetings import count_meetings_by_instructor
 from src.schedule_assistant.modules.schedule_config.schemas import (
@@ -433,6 +435,70 @@ def test_empty_solver_phase_has_no_collision_resources() -> None:
     assert resource_weeks((dtm.date(2026, 9, 7),)) == (dtm.date(2026, 9, 7),)
 
 
+def test_placement_ignores_short_boundary_weeks_but_detects_a_missing_template() -> None:
+    config = _config()
+    component = config.courses[0].components[0]
+    component.per_week = 2
+    session = _sessions(config)[0]
+    session.active = _active("2026-09-03", "2026-09-29")
+    assert session.weekly_pattern
+    session.weekly_pattern.append(session.weekly_pattern[0].model_copy(update={"weekday": Weekday.FRIDAY}))
+    courses, sections = _parts(config)
+    progress = placement_status(courses, sections, config.term)["Algebra"][0]
+    assert (progress.status, progress.placed, progress.required) == (PlacementStatus.COVERED, 2, 2)
+    assert not per_week_issues_from_schedule_config(courses, sections, config.term)
+    session.weekly_pattern.pop()
+    progress = placement_status(courses, sections, config.term)["Algebra"][0]
+    assert (progress.status, progress.placed) == (PlacementStatus.PARTIAL, 1)
+    assert [i.actual_per_week for i in per_week_issues_from_schedule_config(courses, sections, config.term)] == [1]
+
+
+def test_placement_counts_semester_occurrences_independently_of_selected_block() -> None:
+    config = _config()
+    component = config.courses[0].components[0]
+    component.per_week = None
+    component.per_semester = 5
+    session = _sessions(config)[0]
+    assert session.weekly_pattern
+    session.weekly_pattern[0].edits = [WeeklyPatternSlotEdit(select_week=dtm.date(2026, 9, 8), cancel=True)]
+    session.dates_pattern = [
+        SessionOccurrence(date=dtm.date(2026, 9, 9), start_time=dtm.time(9), end_time=dtm.time(10))
+    ]
+    courses, sections = _parts(config)
+    for selected in (None, _range("2026-10-01", "2026-10-31")):
+        progress = placement_status(courses, sections, config.term, selected)["Algebra"][0]
+        assert (progress.status, progress.placed, progress.required) == (PlacementStatus.PARTIAL, 4, 5)
+
+
+@pytest.mark.asyncio
+async def test_placement_api_returns_component_and_group_status_for_selected_block(
+    authenticated_client: AsyncClient,
+    schedule_config_repo,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("src.schedule_assistant.dependencies.settings.moderator_emails", ["test@test.com"])
+    config = _config()
+    config.term.sections[0].programs[0].groups.append("G2")
+    config.students_groups.append(config.students_groups[0].model_copy(update={"code": "G2"}))
+    component = config.courses[0].components[0]
+    component.per_group = True
+    component.audience = ["@BS"]
+    response = await authenticated_client.put(f"{TERM}/schedule-config/", json=config.model_dump(mode="json"))
+    assert response.status_code == 200, response.text
+    path = f"{TERM}/schedule/placement-status"
+    response = await authenticated_client.get(path)
+    assert response.status_code == 200, response.text
+    progress = response.json()["Algebra"][0]
+    assert progress["status"] == "partial"
+    assert progress["by_group"] == {
+        "G1": {"status": "covered", "placed": 1, "required": 1},
+        "G2": {"status": "empty", "placed": 0, "required": 1},
+    }
+    response = await authenticated_client.get(path, params={"start_date": "2026-10-01", "end_date": "2026-10-31"})
+    assert response.json()["Algebra"][0]["status"] == "empty"
+    assert (await authenticated_client.get(path, params={"start_date": "2026-10-01"})).status_code == 422
+
+
 def test_per_week_contract_counts_configured_slots_despite_alternation_and_cancellation() -> None:
     config = _config()
     session = _sessions(config)[0]
@@ -446,6 +512,7 @@ def test_per_week_contract_counts_configured_slots_despite_alternation_and_cance
     )
     courses, sections = _parts(config)
     assert not per_week_issues_from_schedule_config(courses, sections, config.term)
+    assert placement_status(courses, sections, config.term)["Algebra"][0].status == PlacementStatus.COVERED
     assert count_meetings_by_instructor(config.courses, config.term, ["teacher"]) == {"teacher": 1}
 
 

@@ -1,6 +1,24 @@
+from enum import StrEnum
+
 from pydantic import Field
 
 from src.schedule_assistant.schema_base import ScheduleAssistantSchema
+
+
+class PlacementStatus(StrEnum):
+    EMPTY = "empty"
+    PARTIAL = "partial"
+    COVERED = "covered"
+
+
+class PlacementProgress(ScheduleAssistantSchema):
+    status: PlacementStatus
+    placed: int
+    required: int | None
+
+
+class ComponentPlacement(PlacementProgress):
+    by_group: dict[str, PlacementProgress]
 
 
 class VirtualEventGroup(ScheduleAssistantSchema):
