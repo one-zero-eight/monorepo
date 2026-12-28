@@ -25,7 +25,7 @@ WORKDIR /app
 COPY ./pyproject.toml ./uv.lock ./
 
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-install-project --no-dev
+    uv sync --frozen --no-install-project --no-dev --no-group printers
 
 
 ###########################################################
@@ -49,6 +49,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache \
     && apt-get update && apt-get install --no-install-recommends -y \
     curl \
+    fonts-roboto \
     libmagic1 \
     libcairo2 \
     libpango-1.0-0 \

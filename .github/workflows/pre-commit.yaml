@@ -16,6 +16,18 @@ jobs:
     steps:
       - name: 👾 Check out repository
         uses: actions/checkout@v7
+      - name: 📦 Refresh APT metadata
+        run: sudo apt-get update
+
+      - name: 📦 Install native libraries
+        uses: awalsh128/cache-apt-pkgs-action@v1
+        with:
+          packages: libcups2-dev
+          version: "1.2"
+
+      - name: 📦 Verify CUPS headers
+        run: test -r /usr/include/cups/http.h
+
       - name: 📦 Set up uv
         uses: astral-sh/setup-uv@v10.1.0
         with:

@@ -11,6 +11,7 @@ from src.logging_ import logger
 class Environment(StrEnum):
     DEVELOPMENT = "development"
     TESTING = "testing"
+    STAGING = "staging"
     PRODUCTION = "production"
 
 
