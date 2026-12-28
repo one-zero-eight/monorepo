@@ -72,4 +72,4 @@ repos:
         language: system
         entry: uv run -m scripts.generate_schedule_config_schema
         pass_filenames: false
-        files: ^(src/schedule_assistant/(modules/schedule_config/schemas|weekday)\.py|scripts/generate_schedule_config_schema\.py|schedule-config\.schema\.yaml)$
+        files: ^(src/schedule_assistant/((modules/schedule_config/schemas|weekday)\.py|schedule-config\.schema\.yaml)|scripts/generate_schedule_config_schema\.py)$
