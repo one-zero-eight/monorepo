@@ -3,6 +3,7 @@ import datetime as dtm
 import pytest
 from httpx import AsyncClient
 
+from src.schedule_assistant.group_language import GroupLanguage
 from src.schedule_assistant.modules.public_timetable.schemas import PublicTimetable
 from src.schedule_assistant.modules.schedule_config.schemas import (
     ComponentSessionSeries,
@@ -45,7 +46,12 @@ def timetable_config() -> ScheduleConfig:
                         SectionConfig.SectionProgram(
                             code="BS",
                             name="Bachelors",
-                            tracks=[SectionConfig.SectionProgram.ProgramTrack(code="CS", name="CS", groups=["G1"])],
+                            language=GroupLanguage.EN,
+                            tracks=[
+                                SectionConfig.SectionProgram.ProgramTrack(
+                                    code="CS", name="CS", groups=["G1"], language=GroupLanguage.RU
+                                )
+                            ],
                             groups=["G2", "G3"],
                             period="bs",
                         )
@@ -196,7 +202,10 @@ async def test_timetable_is_anonymous_and_sanitized(fastapi_test_client: AsyncCl
     assert_no_private_fields(data)
     assert "private@innopolis.ru" not in response.text
     assert "TEST@TEST.COM" not in response.text
-    assert data["term"]["sections"][0]["programs"][0]["tracks"][0]["groups"] == ["G1"]
+    program = data["term"]["sections"][0]["programs"][0]
+    assert program["language"] == "en"
+    assert program["tracks"][0]["language"] == "ru"
+    assert program["tracks"][0]["groups"] == ["G1"]
     assert data["term"]["sections"][0]["default_layout"] == "groups"
     assert data["term"]["sections"][0]["name_ru"] == "Основные курсы"
     assert data["rooms"] == [{"id": "108", "name": "Room 108", "capacity": 30}]
@@ -275,7 +284,7 @@ def test_public_openapi_contract_has_no_editor_models(fastapi_app) -> None:
         if isinstance(node, dict):
             if "$ref" in node:
                 name = node["$ref"].rsplit("/", 1)[-1]
-                assert name.startswith("Public") or name == "Weekday"
+                assert name.startswith("Public") or name in {"Weekday", "GroupLanguage"}
                 pending.append(name)
             assert_no_private_fields(node.get("properties", {}))
             for value in node.values():

@@ -47,6 +47,9 @@ description: |-
   - Programs organize cohorts by degree, year and sometimes language. For example, `BS_Y1_EN` is the
     English-taught first-year bachelor cohort. It is separate from the English language classes below.
     A track such as `CSE` contains academic groups such as `B26-CSE-01` and `B26-CSE-02`.
+  - Set `language: en` or `language: ru` on a program to display course and instructor names in that
+    language in the group timetable. A track can override the program language. If neither sets it,
+    the interface language is used. Other timetable views follow the interface language.
   - For a lecture shared by a program use `audience: ['@BS_Y1_EN']`. For just its CSE track use
     `audience: ['@BS_Y1_EN/Computer Science and Engineering']` if that is the track name. For one group
     use `audience: [B26-CSE-01]`. Do not infer the current program or track from a group prefix alone.
@@ -550,6 +553,12 @@ $defs:
     - end_date
     title: DateRange
     type: object
+  GroupLanguage:
+    enum:
+    - en
+    - ru
+    title: GroupLanguage
+    type: string
   Instructor:
     additionalProperties: false
     properties:
@@ -652,6 +661,12 @@ $defs:
         description: Track display name
         title: Name
         type: string
+      language:
+        anyOf:
+        - $ref: '#/$defs/GroupLanguage'
+        - type: 'null'
+        default: null
+        description: Language of course and instructor names in the group timetable; null inherits the program language
       groups:
         default: []
         description: Track groups as plain group codes
@@ -786,6 +801,12 @@ $defs:
         description: Program display name
         title: Name
         type: string
+      language:
+        anyOf:
+        - $ref: '#/$defs/GroupLanguage'
+        - type: 'null'
+        default: null
+        description: Language of course and instructor names in the group timetable; null follows the interface language
       tracks:
         default: []
         description: Program tracks (optional wrapper when groups are split by track)

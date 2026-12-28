@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import core_schema
 
+from src.schedule_assistant.group_language import GroupLanguage
 from src.schedule_assistant.weekday import Weekday
 
 
@@ -233,6 +234,8 @@ class SectionConfig(SettingBaseModel):
             "Track identifier"
             name: str
             "Track display name"
+            language: GroupLanguage | None = None
+            "Language of course and instructor names in the group timetable; null inherits the program language"
             groups: list[str] = []
             "Track groups as plain group codes"
 
@@ -240,6 +243,8 @@ class SectionConfig(SettingBaseModel):
         "Program identifier"
         name: str
         "Program display name"
+        language: GroupLanguage | None = None
+        "Language of course and instructor names in the group timetable; null follows the interface language"
         tracks: list[ProgramTrack] = []
         "Program tracks (optional wrapper when groups are split by track)"
         groups: list[str] = []
@@ -522,6 +527,9 @@ class ScheduleConfig(_ScheduleConfigFile):
     - Programs organize cohorts by degree, year and sometimes language. For example, `BS_Y1_EN` is the
       English-taught first-year bachelor cohort. It is separate from the English language classes below.
       A track such as `CSE` contains academic groups such as `B26-CSE-01` and `B26-CSE-02`.
+    - Set `language: en` or `language: ru` on a program to display course and instructor names in that
+      language in the group timetable. A track can override the program language. If neither sets it,
+      the interface language is used. Other timetable views follow the interface language.
     - For a lecture shared by a program use `audience: ['@BS_Y1_EN']`. For just its CSE track use
       `audience: ['@BS_Y1_EN/Computer Science and Engineering']` if that is the track name. For one group
       use `audience: [B26-CSE-01]`. Do not infer the current program or track from a group prefix alone.
