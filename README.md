@@ -156,9 +156,6 @@ uv run -m pytest
 # Run selected suites
 uv run -m pytest tests/clubs/ tests/when2meet/
 
-# Run all tests in parallel
-uv run -m pytest -n auto --dist=loadscope
-
 # Rerun the last failed tests in the Clubs suite
 uv run -m pytest tests/clubs/ --lf
 ```
