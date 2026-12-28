@@ -25,4 +25,6 @@ def test_timer_openapi_documents_not_found(timer_client: TestClient, path: str, 
     assert response.status_code == 200
     responses = response.json()["paths"][path][method]["responses"]
     assert "404" in responses
-    assert "403" not in responses
+    # Resource permission failures remain hidden as 404, but shared user-only
+    # authentication explicitly rejects service credentials with 403.
+    assert "403" in responses

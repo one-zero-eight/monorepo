@@ -96,7 +96,9 @@ def test_expired_token_cannot_access_timer_api(
 ):
     timer = timer_with_invitation["timer"]
     url = path.format(timer_id=timer["id"], uuid=timer_with_invitation["invitation"]["uuid"])
-    headers = auth_header_factory("test-user-1", "test-user-1@innopolis.university", expires_in_seconds=-3600)
+    headers = auth_header_factory(
+        "507f1f77bcf86cd799439050", "test-user-1@innopolis.university", expires_in_seconds=-3600
+    )
     payload = {field: timer[field] for field in ("title", "start_time", "end_time", "checkpoints")}
     response = timer_client.request(
         method,

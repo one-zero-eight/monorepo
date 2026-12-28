@@ -22,15 +22,19 @@ def test_prepare_scopes_secrets_and_keeps_comments(tmp_path: Path, monkeypatch: 
     prepare.fill_auto_generated_secrets()
     prepare.configure_bot("music_room")
     settings = yaml.safe_load(path.read_text())
-    assert settings["clubs_service"]["api_key"] == "change-me"
-    assert settings["printers_service"] == original["printers_service"]
+    assert settings["music_room_bot_service"]["bot_token"] == MUSIC_ROOM_BOT_TOKEN
     assert (
-        settings["music_room_service"]["bot_token"]
-        == settings["music_room_bot_service"]["bot_token"]
-        == MUSIC_ROOM_BOT_TOKEN
+        settings["forms_service"]["links"]["signature_secret"] != original["forms_service"]["links"]["signature_secret"]
     )
-    assert len({settings[s]["api_key"] for s in ("room_booking_service", "music_room_service")} | {"change-me"}) == 3
-    assert "# same as music_room_bot_service.bot_token" in path.read_text()
+    for section in (
+        "music_room_service",
+        "printers_service",
+        "printers_bot_service",
+        "clubs_service",
+        "room_booking_service",
+    ):
+        assert settings[section] == original[section]
+    assert "# get it from @BotFather" in path.read_text()
     prepare.fill_auto_generated_secrets()
     prepare.configure_bot("music_room")
     assert prepare.get_settings() == settings

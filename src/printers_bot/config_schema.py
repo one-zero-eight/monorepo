@@ -1,16 +1,12 @@
 from pydantic import Field, SecretStr
 
-from src.common_config import Environment, MongoDatabaseSettings
-from src.common_pydantic import BaseSchema
+from src.common_config import MongoDatabaseSettings, ServiceSettingsBase, ServiceToServiceSettings
 
 
-class PrintersBotSettings(BaseSchema):
-    environment: Environment = Environment.DEVELOPMENT
-    "App environment flag"
+class PrintersBotSettings(ServiceSettingsBase):
     bot_token: SecretStr
     "Token from BotFather"
-    api_url: str = "http://127.0.0.1:8028"
-    "URL of the Printers API"
+    printers_integration: ServiceToServiceSettings = Field(default_factory=ServiceToServiceSettings)
     mongo: MongoDatabaseSettings = Field(default_factory=MongoDatabaseSettings)
     "MongoDB connection for FSM storage"
     fsm_database_name: str = "db"

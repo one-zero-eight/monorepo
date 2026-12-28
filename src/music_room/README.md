@@ -27,18 +27,18 @@ uv run -m src.music_room --reload
 
 Open [Swagger UI](http://localhost:8026/docs) and use **Authorize** for protected endpoints. In another terminal, run `uv run -m src.music_room_bot`. Restart the bot after editing its code or translations.
 
-`scripts/prepare.py` creates `settings.yaml` from the [example](../../settings.example.yaml) if missing, generates the service API key for the placeholder, and sets the same Telegram token in both sections. Set `SETTINGS_PATH` to select another file at runtime. See the [settings schema](../../settings.schema.yaml) for all options.
+`scripts/prepare.py` creates `settings.yaml` from the [example](../../settings.example.yaml) if missing, sets the Telegram token only in `music_room_bot_service`, and lists the required Accounts scopes. Follow [AUTH.md](../../AUTH.md#local-development) to configure each caller's credentials. Set `SETTINGS_PATH` to select another file at runtime. See the [settings schema](../../settings.schema.yaml) for all options.
 
 | Section | Settings |
 | --- | --- |
-| [music_room_service](config_schema.py) | `db_url` selects the PostgreSQL database using `postgresql+psycopg://`. `api_key` is for service clients such as Schedule. `bot_webhook_url` defaults to `http://127.0.0.1:8027`. |
-| [music_room_bot_service](../music_room_bot/config_schema.py) | `api_url` defaults to `http://127.0.0.1:8026`. `webserver_port` must match the notification URL. Set `support_contact` for banned users and `proxy_url` if Telegram requires a proxy. |
+| [music_room_service](config_schema.py) | `db_url` selects the PostgreSQL database using `postgresql+psycopg://`. For reminders, enable `music_room_bot_integration` and grant `music-room-bot/s2s` to the API. The example targets `http://127.0.0.1:8027` with reminders disabled. |
+| [music_room_bot_service](../music_room_bot/config_schema.py) | `music_room_integration.api_url` points to `http://127.0.0.1:8026` in the example. The bot needs `music-room/bot` and `music-room/s2s`. Match `webserver_port` to the notification URL. Set `support_contact` for banned users and `proxy_url` if Telegram requires a proxy. |
 
 PostgreSQL stores users and bookings. MongoDB stores bot dialog state in `music_room_bot.aiogram_fsm` by default. For an existing installation, preserve its Alembic history and follow the [Redis session import procedure](../../DATABASE.md#music-room-bot-redis-to-mongodb) before starting the new bot.
 
 ## Notifications
 
-- [Booking reminders](notifications.py): one API worker holds a PostgreSQL advisory lock and checks bookings every minute. About an hour before a booking, it calls the bot's internal `POST /booking/notify` endpoint using the shared bot token. Keep this server private. Telegram updates arrive by long polling.
+- [Booking reminders](notifications.py): when enabled, one API worker holds a PostgreSQL advisory lock and checks bookings every minute. About an hour before a booking, it calls the bot's internal `POST /s2s/booking/notify` endpoint with service authorization. Keep this server private. Telegram updates arrive by long polling.
 - [Receptionist list](../music_room_bot/app.py): the bot sends a DOCX export every Monday at `music_room_bot_service.notification_time` **in UTC**. Set `users` to the recipients' Telegram IDs. Leave `users: []` for development to disable delivery.
 
 Both tasks run inside the application processes. No separate scheduler is required.
@@ -71,7 +71,7 @@ Commit the template, edited `.po` files, and compiled `.mo` files. For aiogram-d
 
 ## Docker Compose
 
-The [local Compose file](../../docker-compose.yaml) mounts `settings.yaml` into both containers. Set the database host in `music_room_service.db_url` to `postgres`, `music_room_service.bot_webhook_url` to `http://music-room-bot:8027`, and `music_room_bot_service.api_url` to `http://music-room-api:8000`. The default MongoDB URI already uses `mongodb` inside Docker.
+The [local Compose file](../../docker-compose.yaml) mounts `settings.yaml` into both containers. Set the database host in `music_room_service.db_url` to `postgres`, `music_room_service.music_room_bot_integration.api_url` to `http://music-room-bot:8027`, and `music_room_bot_service.music_room_integration.api_url` to `http://music-room-api:8000`. Use an Accounts URL reachable from each container. The default MongoDB URI already uses `mongodb` inside Docker.
 
 Create the PostgreSQL database once as above. Compose runs migrations in the API's `pre_start` hook. Stop any local bot using the same token before enabling the `telegram-bots` profile.
 

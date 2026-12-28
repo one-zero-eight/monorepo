@@ -28,8 +28,7 @@ def main() -> None:
         respx.mock(assert_all_called=False, assert_all_mocked=True) as boundary,
     ):
         boundary.route(host="127.0.0.1").pass_through()
-        for path in ("/users/by-telegram-id/1001", "/users/by-id/test-user-1"):
-            boundary.get(f"https://accounts.test{path}").respond(200, json=data["accounts_user"])
+        boundary.get("https://accounts.test/.well-known/dev-jwks.json").respond(200, json=data["jwks"])
         if args.service == "printers":
             import cups
 
@@ -38,7 +37,7 @@ def main() -> None:
             cups_server.getJobAttributes.return_value = {
                 "job-state": 5,
                 "job-state-reasons": "job-printing",
-                "job-billing": "test-user-1",
+                "job-billing": data["accounts_user"]["id"],
             }
             monkeypatch.setattr(cups, "Connection", lambda: cups_server)
             scan_pdf = Path(data["scan_pdf"]).read_bytes()

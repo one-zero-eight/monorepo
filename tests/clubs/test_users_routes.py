@@ -8,16 +8,18 @@ def test_users_me_without_session(clubs_client: TestClient):
 
 
 def test_users_me_with_session(clubs_client: TestClient, make_user_token):
-    token = make_user_token(uid="test-user-1", email="test-user-1@innopolis.university")
+    token = make_user_token(uid="507f1f77bcf86cd799439050", email="test-user-1@innopolis.university")
     response = clubs_client.get("/users/me", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
     payload = response.json()
-    assert payload["innohassle_id"] == "test-user-1"
+    assert payload["innohassle_id"] == "507f1f77bcf86cd799439050"
     assert "leader_in_clubs" in payload
 
 
 def test_users_me_with_expired_token(clubs_client: TestClient, make_user_token):
-    token = make_user_token(uid="test-user-1", email="test-user-1@innopolis.university", expires_in_seconds=-1)
+    token = make_user_token(
+        uid="507f1f77bcf86cd799439050", email="test-user-1@innopolis.university", expires_in_seconds=-1
+    )
     response = clubs_client.get("/users/me", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 401
     assert response.json()["detail"] == "Unable to verify credentials"

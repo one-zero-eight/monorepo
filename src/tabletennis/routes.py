@@ -1,6 +1,5 @@
 __all__ = ["router"]
 
-import asyncio
 import datetime as dtm
 import uuid
 from collections.abc import Awaitable, Callable
@@ -11,11 +10,12 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import EmailStr
 from pymongo.asynchronous.client_session import AsyncClientSession
 
-from src.dependencies import INH_TOKEN_AUTH
-from src.inh_accounts_sdk import inh_accounts
+from src.accounts_runtime import AccountsDep
+from src.auth import UserDep
+from src.inh_accounts_sdk import InNoHassleAccounts
 from src.logging_ import logger
 
-from .admin_config import TABLETENNIS_ADMIN_AUTH, is_tabletennis_admin, tabletennis_admin_ids
+from .admin_config import AdminIdsDep, TableTennisAdminDep, is_tabletennis_admin
 from .mongo import Game, Player, Tournament
 
 router = APIRouter(tags=["Table Tennis"], route_class=AutoDeriveResponsesAPIRoute)
@@ -182,7 +182,9 @@ async def _apply_tournament_bonuses(tournament: Tournament) -> None:
                 logger.info(f"Bonus +{bonus} for {player.nickname} (place {place}, tournament {tournament.tour_id})")
 
 
-async def resolve_player(player_id: str | None = None, email: str | None = None) -> Player | None:
+async def resolve_player(
+    accounts: InNoHassleAccounts, player_id: str | None = None, email: str | None = None
+) -> Player | None:
     """
     Resolve a registered Player either by innohassle_id or by email.
 
@@ -199,7 +201,7 @@ async def resolve_player(player_id: str | None = None, email: str | None = None)
 
     if email:
         try:
-            acc = await inh_accounts.get_user(email=email)
+            acc = await accounts.get_user(email=email)
         except Exception as e:  # noqa: BLE001
             logger.error(f"Failed to resolve player by email {email}: {e}")
             return None
@@ -213,7 +215,7 @@ async def resolve_player(player_id: str | None = None, email: str | None = None)
 
 
 async def _resolve_players(
-    player_ids: list[str], emails: list[str], resolved: list[str], already_in: set[str]
+    accounts: InNoHassleAccounts, player_ids: list[str], emails: list[str], resolved: list[str], already_in: set[str]
 ) -> list[dict[str, str]]:
     """
     Appends the innohassle_ids of the found players to `resolved` (without duplicates) and returns
@@ -222,7 +224,9 @@ async def _resolve_players(
     failed: list[dict[str, str]] = []
     identifiers = [(p_id, False) for p_id in player_ids] + [(email, True) for email in emails]
     for identifier, is_email in identifiers:
-        player = await (resolve_player(email=identifier) if is_email else resolve_player(player_id=identifier))
+        player = await (
+            resolve_player(accounts, email=identifier) if is_email else resolve_player(accounts, player_id=identifier)
+        )
         if not player:
             reason = (
                 "User not found in InNoHassle Accounts or not registered in table tennis"
@@ -239,14 +243,12 @@ async def _resolve_players(
     return failed
 
 
-async def format_player_data(player: Player, admin_ids: frozenset[str] | None = None) -> dict[str, Any]:
-    """Format player data with name from InNoHassle Accounts (fallback to local nickname) and activity status."""
+def format_player_data(player: Player, admin_ids: frozenset[str]) -> dict[str, Any]:
+    """Add activity and admin status to the stored player profile."""
 
     player_dict = player.model_dump(mode="json")
 
     player_dict["is_active"] = isactive(player.last_game)
-    if admin_ids is None:
-        admin_ids = await tabletennis_admin_ids()
     player_dict["is_admin"] = player.innohassle_id in admin_ids
 
     if "_id" in player_dict:
@@ -457,18 +459,18 @@ async def _get_tour(tour_id: str) -> Tournament:
 
 
 @router.get("/isadmin")
-async def is_admin(auth: INH_TOKEN_AUTH) -> dict[str, bool]:
+async def is_admin(auth: UserDep) -> dict[str, bool]:
     admin = await is_tabletennis_admin(auth)
     return {"is_admin": admin}
 
 
 @router.get("/get-email")
-async def get_email(auth: TABLETENNIS_ADMIN_AUTH, innohassle_id: str) -> dict[str, str]:
+async def get_email(auth: TableTennisAdminDep, accounts: AccountsDep, innohassle_id: str) -> dict[str, str]:
     """
     Admin endpoint to fetch a user's email from InNoHassle Accounts using their innohassle_id.
     """
     try:
-        acc = await inh_accounts.get_user(innohassle_id=innohassle_id)
+        acc = await accounts.get_user(innohassle_id=innohassle_id)
         if not acc or not acc.innopolis_info.email:
             raise HTTPException(
                 status_code=404, detail=f"User with innohassle_id '{innohassle_id}' not found in InNoHassle Accounts"
@@ -484,34 +486,32 @@ async def get_email(auth: TABLETENNIS_ADMIN_AUTH, innohassle_id: str) -> dict[st
 
 
 @router.get("/get-player")
-async def get_player(auth: INH_TOKEN_AUTH) -> dict[str, Any]:
+async def get_player(auth: UserDep, admin_ids: AdminIdsDep) -> dict[str, Any]:
     """
     Returns the current player's data with name from InNoHassle Accounts
     and calculated activity status.
     """
-    player = await Player.find_one(Player.innohassle_id == auth.innohassle_id)
+    player = await Player.find_one(Player.innohassle_id == auth.user.uid)
     if not player:
         raise HTTPException(status_code=404, detail="Player not found")
 
-    return await format_player_data(player)
+    return format_player_data(player, admin_ids)
 
 
 @router.get("/players")
-async def list_players(auth: INH_TOKEN_AUTH) -> dict[str, Any]:
+async def list_players(auth: UserDep, admin_ids: AdminIdsDep) -> dict[str, Any]:
     """
     Returns a list of all registered players with their names from InNoHassle Accounts
     and their calculated activity status.
     """
     players = await Player.find().to_list()
-    admin_ids = await tabletennis_admin_ids()
-
-    formatted_players = await asyncio.gather(*(format_player_data(p, admin_ids) for p in players))
+    formatted_players = [format_player_data(p, admin_ids) for p in players]
 
     return {"total": len(formatted_players), "players": formatted_players}
 
 
 @router.get("/active-tours")
-async def get_active_tours(auth: INH_TOKEN_AUTH) -> list[dict[str, Any]]:
+async def get_active_tours(auth: UserDep) -> list[dict[str, Any]]:
     """
     Returns a list of all currently active tournaments with details for the frontend:
     metadata, participants (innohassle_ids), and separated game IDs.
@@ -544,7 +544,7 @@ async def get_active_tours(auth: INH_TOKEN_AUTH) -> list[dict[str, Any]]:
 
 
 @router.get("/get-tours")
-async def get_tours(auth: INH_TOKEN_AUTH) -> list[dict[str, Any]]:
+async def get_tours(auth: UserDep) -> list[dict[str, Any]]:
     """
     Returns a list of all tournaments (both active and archived)
     with metadata, participants, and game IDs separated by type.
@@ -579,7 +579,7 @@ async def get_tours(auth: INH_TOKEN_AUTH) -> list[dict[str, Any]]:
 
 
 @router.get("/get-games")
-async def get_games(auth: INH_TOKEN_AUTH) -> list[dict[str, Any]]:
+async def get_games(auth: UserDep) -> list[dict[str, Any]]:
     """
     Returns a list of all played/registered games from the standalone Game collection.
     """
@@ -637,7 +637,7 @@ async def _games_summary(games: list[Game]) -> list[dict[str, Any]]:
 
 
 @router.get("/get-games-by-id")
-async def get_games_by_id(auth: INH_TOKEN_AUTH, ids: Annotated[list[str], Query()]) -> dict[str, Any]:
+async def get_games_by_id(auth: UserDep, ids: Annotated[list[str], Query()]) -> dict[str, Any]:
     """
     Returns detailed info for a list of games by their game_id: scores, finished status,
     both players' current nicknames and ratings, and the tournament they belong to.
@@ -653,14 +653,14 @@ async def get_games_by_id(auth: INH_TOKEN_AUTH, ids: Annotated[list[str], Query(
 
 
 @router.get("/my-games")
-async def get_my_games(auth: INH_TOKEN_AUTH) -> dict[str, Any]:
+async def get_my_games(auth: UserDep) -> dict[str, Any]:
     """Returns every game of the current player, in the same format as /get-games-by-id."""
-    games = await Game.find({"$or": [{"player1_id": auth.innohassle_id}, {"player2_id": auth.innohassle_id}]}).to_list()
+    games = await Game.find({"$or": [{"player1_id": auth.user.uid}, {"player2_id": auth.user.uid}]}).to_list()
     return {"games": await _games_summary(games)}
 
 
 @router.get("/ping")
-def ping(auth: INH_TOKEN_AUTH):
+def ping(auth: UserDep):
     """
     To check that all is good.
     """
@@ -668,28 +668,27 @@ def ping(auth: INH_TOKEN_AUTH):
 
 
 @router.post("/reg")
-async def register_player(auth: INH_TOKEN_AUTH) -> Player:
+async def register_player(auth: UserDep) -> Player:
     """
     Registers the calling user (via token) as a player.
     Idempotent: if already registered, just returns the existing player.
     No custom nickname input - the display name always comes from InNoHassle Accounts,
     with an auto-generated placeholder as a fallback if the account has no name yet.
     """
-    player = await Player.find_one(Player.innohassle_id == auth.innohassle_id)
+    player = await Player.find_one(Player.innohassle_id == auth.user.uid)
     if player:
         return player
 
-    logger.info(f"Try to make new player, id: {auth.innohassle_id}")
+    logger.info(f"Try to make new player, id: {auth.user.uid}")
 
-    account_info = await inh_accounts.get_user(innohassle_id=auth.innohassle_id)
-    if account_info and account_info.innopolis_info and account_info.innopolis_info.name:
-        name_to_display = account_info.innopolis_info.name
+    if auth.user.name:
+        name_to_display = auth.user.name
     else:
-        name_to_display = auth.email.split("@")[0] if auth.email else f"user_{str(uuid.uuid4())[:4]}"
+        name_to_display = auth.user.email.split("@")[0] if auth.user.email else f"user_{str(uuid.uuid4())[:4]}"
 
     ancient_date = dtm.datetime(2000, 1, 1, tzinfo=dtm.UTC)
     new_player = Player(
-        innohassle_id=auth.innohassle_id,
+        innohassle_id=auth.user.uid,
         nickname=name_to_display,
         rating=RTTF_MIN_START_RATING,
         ratings={dtm.datetime.now(tz=dtm.UTC): RTTF_MIN_START_RATING},
@@ -705,7 +704,7 @@ async def register_player(auth: INH_TOKEN_AUTH) -> Player:
 
 @router.post("/set-status")
 async def set_status(
-    auth: TABLETENNIS_ADMIN_AUTH, innohassle_id: str, status: Literal["beginner", "advanced"]
+    auth: TableTennisAdminDep, admin_ids: AdminIdsDep, innohassle_id: str, status: Literal["beginner", "advanced"]
 ) -> dict[str, Any]:
     """
     Sets a player's status by innohassle_id. Works in both directions regardless of the rating;
@@ -717,14 +716,16 @@ async def set_status(
 
     player.status = status.capitalize()
     await player.save()
-    return await format_player_data(player)
+    return format_player_data(player, admin_ids)
 
 
 RTTF_MIN_START_RATING = 100
 
 
 @router.post("/set-rating")
-async def set_rating(auth: TABLETENNIS_ADMIN_AUTH, innohassle_id: str, rating: int) -> dict[str, Any]:
+async def set_rating(
+    auth: TableTennisAdminDep, admin_ids: AdminIdsDep, innohassle_id: str, rating: int
+) -> dict[str, Any]:
     """
     Admin endpoint to set a player's rating by hand to any value from 0. The change is added to
     the player's rating history; reaching ADVANCED_RATING from below promotes a beginner.
@@ -744,13 +745,13 @@ async def set_rating(auth: TABLETENNIS_ADMIN_AUTH, innohassle_id: str, rating: i
     player.ratings[dtm.datetime.now(tz=dtm.UTC)] = rating
     await player.save()
 
-    logger.info(f"Admin {auth.email} set rating of {player.nickname} ({innohassle_id}): {old_rating} -> {rating}")
-    return await format_player_data(player)
+    logger.info(f"Admin {auth.user.email} set rating of {player.nickname} ({innohassle_id}): {old_rating} -> {rating}")
+    return format_player_data(player, admin_ids)
 
 
 @router.post("/guests")
 async def create_guest(
-    auth: TABLETENNIS_ADMIN_AUTH, nickname: str, rating: int = RTTF_MIN_START_RATING
+    auth: TableTennisAdminDep, admin_ids: AdminIdsDep, nickname: str, rating: int = RTTF_MIN_START_RATING
 ) -> dict[str, Any]:
     """
     Admin endpoint to create a guest for someone who has no account yet. A guest can be added to any
@@ -771,8 +772,8 @@ async def create_guest(
         placeholder=True,
     )
     await guest.insert()
-    logger.info(f"Admin {auth.email} created guest {nickname} ({guest.innohassle_id})")
-    return await format_player_data(guest)
+    logger.info(f"Admin {auth.user.email} created guest {nickname} ({guest.innohassle_id})")
+    return format_player_data(guest, admin_ids)
 
 
 TOUR_PLAYER_FIELDS = ("players", "groups", "qual_seeding", "val_top", "qual_top", "val_games", "cval_games")
@@ -791,7 +792,12 @@ def _swap_id(value: Any, old: str, new: str) -> Any:
 
 @router.post("/merge-guest")
 async def merge_guest(
-    auth: TABLETENNIS_ADMIN_AUTH, guest_id: str, player_id: str | None = None, email: EmailStr | None = None
+    auth: TableTennisAdminDep,
+    admin_ids: AdminIdsDep,
+    accounts: AccountsDep,
+    guest_id: str,
+    player_id: str | None = None,
+    email: EmailStr | None = None,
 ) -> dict[str, Any]:
     """
     Admin endpoint to hand a guest over to the registered player it stood for. The player replaces the
@@ -802,7 +808,7 @@ async def merge_guest(
     if not guest or not guest.placeholder:
         raise HTTPException(status_code=404, detail="Guest not found")
 
-    target = await resolve_player(player_id=player_id, email=email)
+    target = await resolve_player(accounts, player_id=player_id, email=email)
     if not target or target.placeholder:
         raise HTTPException(status_code=404, detail="Registered player not found")
     new_id = target.innohassle_id
@@ -854,13 +860,14 @@ async def merge_guest(
 
     player, moved = await _in_transaction(merge)
 
-    logger.info(f"Admin {auth.email} merged guest {guest.nickname} ({guest_id}) into {player.nickname} ({new_id})")
-    return {"status": "success", "tournaments": moved, "player": await format_player_data(player)}
+    logger.info(f"Admin {auth.user.email} merged guest {guest.nickname} ({guest_id}) into {player.nickname} ({new_id})")
+    return {"status": "success", "tournaments": moved, "player": format_player_data(player, admin_ids)}
 
 
 @router.post("/reg-tour")
 async def register_tour(
-    auth: TABLETENNIS_ADMIN_AUTH,
+    auth: TableTennisAdminDep,
+    accounts: AccountsDep,
     name: str,
     player_ids: list[str] | None = None,
     emails: list[EmailStr] | None = None,
@@ -876,7 +883,7 @@ async def register_tour(
         raise HTTPException(status_code=400, detail="Tournament name must be 1 to 100 characters long")
 
     valid_players: list[str] = []
-    failed_players = await _resolve_players(player_ids or [], emails or [], valid_players, set())
+    failed_players = await _resolve_players(accounts, player_ids or [], emails or [], valid_players, set())
 
     if failed_players:
         raise HTTPException(
@@ -908,7 +915,8 @@ async def register_tour(
 
 @router.post("/reg-tour/add-player")
 async def add_player(
-    auth: TABLETENNIS_ADMIN_AUTH,
+    auth: TableTennisAdminDep,
+    accounts: AccountsDep,
     tour_id: str,
     player_ids: list[str] | None = None,
     emails: list[EmailStr] | None = None,
@@ -930,7 +938,7 @@ async def add_player(
 
     added_players: list[str] = []
     failed_players = await _resolve_players(
-        player_ids or [], emails or [], added_players, set(tournament.players or [])
+        accounts, player_ids or [], emails or [], added_players, set(tournament.players or [])
     )
 
     if failed_players:
@@ -944,14 +952,15 @@ async def add_player(
         await Tournament.get_pymongo_collection().update_one(
             {"tour_id": tour_id}, {"$addToSet": {"players": {"$each": added_players}}}
         )
-        logger.info(f"Admin {auth.email} added {len(added_players)} players to tournament {tour_id}")
+        logger.info(f"Admin {auth.user.email} added {len(added_players)} players to tournament {tour_id}")
 
     return {"status": "success", "tour_id": tour_id, "added": added_players}
 
 
 @router.post("/reg-tour/remove-players")
 async def remove_players(
-    auth: TABLETENNIS_ADMIN_AUTH,
+    auth: TableTennisAdminDep,
+    accounts: AccountsDep,
     tour_id: str,
     player_ids: list[str] | None = None,
     emails: list[EmailStr] | None = None,
@@ -1017,17 +1026,17 @@ async def remove_players(
         removed_players.append(p_id)
 
     for p_id in player_ids:
-        player = await resolve_player(player_id=p_id)
+        player = await resolve_player(accounts, player_id=p_id)
         await try_remove(p_id, player, "Player is not registered in table tennis system")
 
     for email in emails:
-        player = await resolve_player(email=email)
+        player = await resolve_player(accounts, email=email)
         await try_remove(email, player, "User not found in InNoHassle Accounts or not registered via /reg")
 
     if removed_players:
         await _set_tour_fields(tournament, players=tournament.players, groups=tournament.groups or {})
         logger.info(
-            f"Admin {auth.email} removed {len(removed_players)} players from tournament {tour_id}. "
+            f"Admin {auth.user.email} removed {len(removed_players)} players from tournament {tour_id}. "
             f"Failed/Skipped: {len(failed_players)}."
         )
 
@@ -1045,7 +1054,7 @@ async def remove_players(
 
 @router.post("/reg-tour/change-val-top")
 async def change_val_top(
-    auth: TABLETENNIS_ADMIN_AUTH,
+    auth: TableTennisAdminDep,
     tour_id: str,
     top: Annotated[
         dict[int, str],
@@ -1066,14 +1075,14 @@ async def change_val_top(
 
     await _set_tour_fields(tournament, val_top=top)
 
-    logger.info(f"Admin {auth.email} set val_top for tournament {tour_id}: {top}")
+    logger.info(f"Admin {auth.user.email} set val_top for tournament {tour_id}: {top}")
 
     return {"status": "success", "tour_id": tour_id, "val_top": await format_top(top)}
 
 
 @router.post("/reg-tour/change-qual-top")
 async def change_qual_top(
-    auth: TABLETENNIS_ADMIN_AUTH,
+    auth: TableTennisAdminDep,
     tour_id: str,
     top: Annotated[
         dict[int, str],
@@ -1094,14 +1103,14 @@ async def change_qual_top(
 
     await _apply_tournament_bonuses(tournament)
 
-    logger.info(f"Admin {auth.email} set qual_top for tournament {tour_id}: {top}")
+    logger.info(f"Admin {auth.user.email} set qual_top for tournament {tour_id}: {top}")
 
     return {"status": "success", "tour_id": tour_id, "qual_top": await format_top(top)}
 
 
 @router.post("/reg-tour/set-groups")
 async def set_groups(
-    auth: TABLETENNIS_ADMIN_AUTH,
+    auth: TableTennisAdminDep,
     tour_id: str,
     groups: Annotated[
         dict[str, list[str]],
@@ -1126,12 +1135,12 @@ async def set_groups(
 
     await _set_tour_fields(tournament, groups=groups)
 
-    logger.info(f"Admin {auth.email} set groups for tournament {tour_id}: {groups}")
+    logger.info(f"Admin {auth.user.email} set groups for tournament {tour_id}: {groups}")
     return {"status": "success", "tour_id": tour_id, **_tour_stage_data(tournament)}
 
 
 @router.post("/reg-tour/lock-groups")
-async def lock_groups(auth: TABLETENNIS_ADMIN_AUTH, tour_id: str) -> dict[str, Any]:
+async def lock_groups(auth: TableTennisAdminDep, tour_id: str) -> dict[str, Any]:
     """
     Admin endpoint to lock the groups. Every participant must be in a group and every
     group must have at least 2 players. After locking, validation games can be started.
@@ -1156,12 +1165,12 @@ async def lock_groups(auth: TABLETENNIS_ADMIN_AUTH, tour_id: str) -> dict[str, A
 
     await _set_tour_fields(tournament, groups_locked=True)
 
-    logger.info(f"Admin {auth.email} locked groups for tournament {tour_id}")
+    logger.info(f"Admin {auth.user.email} locked groups for tournament {tour_id}")
     return {"status": "success", "tour_id": tour_id, **_tour_stage_data(tournament)}
 
 
 @router.post("/reg-tour/unlock-groups")
-async def unlock_groups(auth: TABLETENNIS_ADMIN_AUTH, tour_id: str) -> dict[str, Any]:
+async def unlock_groups(auth: TableTennisAdminDep, tour_id: str) -> dict[str, Any]:
     """
     Admin endpoint to unlock the groups again. Only possible while no validation games exist.
     """
@@ -1172,13 +1181,13 @@ async def unlock_groups(auth: TABLETENNIS_ADMIN_AUTH, tour_id: str) -> dict[str,
 
     await _set_tour_fields(tournament, groups_locked=False)
 
-    logger.info(f"Admin {auth.email} unlocked groups for tournament {tour_id}")
+    logger.info(f"Admin {auth.user.email} unlocked groups for tournament {tour_id}")
     return {"status": "success", "tour_id": tour_id, **_tour_stage_data(tournament)}
 
 
 @router.post("/reg-tour/set-qual-seeding")
 async def set_qual_seeding(
-    auth: TABLETENNIS_ADMIN_AUTH,
+    auth: TableTennisAdminDep,
     tour_id: str,
     seeding: Annotated[
         list[str], Body(description="All participants' innohassle_ids ordered from the 1st seed to the last.")
@@ -1208,12 +1217,12 @@ async def set_qual_seeding(
 
     await _set_tour_fields(tournament, qual_seeding=seeding)
 
-    logger.info(f"Admin {auth.email} set qualification seeding for tournament {tour_id}: {seeding}")
+    logger.info(f"Admin {auth.user.email} set qualification seeding for tournament {tour_id}: {seeding}")
     return {"status": "success", "tour_id": tour_id, **_tour_stage_data(tournament)}
 
 
 @router.post("/finish-tour")
-async def finish_tournament(auth: TABLETENNIS_ADMIN_AUTH, tour_id: str) -> dict[str, Any]:
+async def finish_tournament(auth: TableTennisAdminDep, tour_id: str) -> dict[str, Any]:
     """
     Admin endpoint to close/archive a tournament.
     """
@@ -1226,12 +1235,12 @@ async def finish_tournament(auth: TABLETENNIS_ADMIN_AUTH, tour_id: str) -> dict[
 
     await _set_tour_fields(tournament, active=False)
 
-    logger.info(f"Tournament '{tournament.name}' ({tour_id}) has been archived by admin {auth.email}")
+    logger.info(f"Tournament '{tournament.name}' ({tour_id}) has been archived by admin {auth.user.email}")
     return {"status": "success", "message": f"Tournament {tour_id} successfully closed"}
 
 
 @router.post("/delete-tour")
-async def delete_tournament(auth: TABLETENNIS_ADMIN_AUTH, tour_id: str) -> dict[str, Any]:
+async def delete_tournament(auth: TableTennisAdminDep, tour_id: str) -> dict[str, Any]:
     """
     Admin endpoint to delete a tournament created by mistake. Only possible while no game in it
     is finished, so ratings are never affected; unfinished games are deleted with it.
@@ -1255,12 +1264,12 @@ async def delete_tournament(auth: TABLETENNIS_ADMIN_AUTH, tour_id: str) -> dict[
 
     await _in_transaction(delete)
 
-    logger.info(f"Tournament '{tournament.name}' ({tour_id}) has been deleted by admin {auth.email}")
+    logger.info(f"Tournament '{tournament.name}' ({tour_id}) has been deleted by admin {auth.user.email}")
     return {"status": "success", "tour_id": tour_id}
 
 
 @router.post("/reopen-tour")
-async def reopen_tournament(auth: TABLETENNIS_ADMIN_AUTH, tour_id: str) -> dict[str, Any]:
+async def reopen_tournament(auth: TableTennisAdminDep, tour_id: str) -> dict[str, Any]:
     """
     Admin endpoint to make an archived tournament active again, so its games and standings can be corrected.
     Bonuses are still granted at most once.
@@ -1274,13 +1283,14 @@ async def reopen_tournament(auth: TABLETENNIS_ADMIN_AUTH, tour_id: str) -> dict[
 
     await _set_tour_fields(tournament, active=True)
 
-    logger.info(f"Tournament '{tournament.name}' ({tour_id}) has been reopened by admin {auth.email}")
+    logger.info(f"Tournament '{tournament.name}' ({tour_id}) has been reopened by admin {auth.user.email}")
     return {"status": "success", "tour_id": tour_id}
 
 
 @router.post("/reg-game")
 async def register_game(
-    auth: TABLETENNIS_ADMIN_AUTH,
+    auth: TableTennisAdminDep,
+    accounts: AccountsDep,
     tour_id: str,
     tip: Literal["val", "cval"],
     player1_id: str | None = None,
@@ -1293,8 +1303,8 @@ async def register_game(
     Each of the two players can be identified either by innohassle_id or by email
     (for player1: player1_id or player1_email; for player2: player2_id or player2_email).
     """
-    p1 = await resolve_player(player_id=player1_id, email=player1_email)
-    p2 = await resolve_player(player_id=player2_id, email=player2_email)
+    p1 = await resolve_player(accounts, player_id=player1_id, email=player1_email)
+    p2 = await resolve_player(accounts, player_id=player2_id, email=player2_email)
 
     if not p1 or not p2:
         raise HTTPException(status_code=404, detail="One or both players are not registered in the system (/reg)")
@@ -1351,7 +1361,7 @@ async def register_game(
 
 
 @router.post("/finish-game")
-async def finish_game(auth: TABLETENNIS_ADMIN_AUTH, game_id: str, s1: int, s2: int, tour_id: str) -> dict[str, Any]:
+async def finish_game(auth: TableTennisAdminDep, game_id: str, s1: int, s2: int, tour_id: str) -> dict[str, Any]:
     """
     Admin endpoint to record a match result using game_id and tour_id.
     Calculates Elo, updates player stats, and synchronizes scores inside the tournament.
@@ -1426,7 +1436,7 @@ async def finish_game(auth: TABLETENNIS_ADMIN_AUTH, game_id: str, s1: int, s2: i
     p1, p2, delta_1, delta_2 = await _in_transaction(record)
 
     logger.info(
-        f"Match {game_id} in tour {tour_id} saved by admin {auth.email}: {p1.nickname} ({s1}) vs {p2.nickname} ({s2}). "
+        f"Match {game_id} in tour {tour_id} saved by admin {auth.user.email}: {p1.nickname} ({s1}) vs {p2.nickname} ({s2}). "
         f"RTTF: {p1.nickname} ({'+' if delta_1 >= 0 else ''}{delta_1}), {p2.nickname} ({'+' if delta_2 >= 0 else ''}{delta_2})"
     )
 
@@ -1439,7 +1449,7 @@ async def finish_game(auth: TABLETENNIS_ADMIN_AUTH, game_id: str, s1: int, s2: i
 
 
 @router.post("/fix-game")
-async def fix_game(auth: TABLETENNIS_ADMIN_AUTH, game_id: str, s1: int, s2: int, tour_id: str) -> dict[str, Any]:
+async def fix_game(auth: TableTennisAdminDep, game_id: str, s1: int, s2: int, tour_id: str) -> dict[str, Any]:
     """
     Admin endpoint to correct the score of an already finished game in an ACTIVE tournament.
     The rating change of the old result is rolled back and the new result is applied.
@@ -1536,7 +1546,7 @@ async def fix_game(auth: TABLETENNIS_ADMIN_AUTH, game_id: str, s1: int, s2: int,
     p1, p2, delta_1, delta_2 = await _in_transaction(correct)
 
     logger.info(
-        f"Match {game_id} in tour {tour_id} corrected by admin {auth.email}: {old_s1}:{old_s2} -> {s1}:{s2}. "
+        f"Match {game_id} in tour {tour_id} corrected by admin {auth.user.email}: {old_s1}:{old_s2} -> {s1}:{s2}. "
         f"New RTTF deltas: {p1.nickname} ({delta_1}), {p2.nickname} ({delta_2})"
     )
 
@@ -1550,7 +1560,7 @@ async def fix_game(auth: TABLETENNIS_ADMIN_AUTH, game_id: str, s1: int, s2: int,
 
 
 @router.post("/cancel-game")
-async def cancel_game(auth: TABLETENNIS_ADMIN_AUTH, game_id: str, tour_id: str) -> dict[str, Any]:
+async def cancel_game(auth: TableTennisAdminDep, game_id: str, tour_id: str) -> dict[str, Any]:
     """
     Admin endpoint to delete a game that was started by mistake. Only unfinished games can be
     cancelled, so ratings are never affected.
@@ -1573,5 +1583,5 @@ async def cancel_game(auth: TABLETENNIS_ADMIN_AUTH, game_id: str, tour_id: str) 
 
     await Game.get_pymongo_collection().delete_one({"game_id": game_id, "finished": False})
 
-    logger.info(f"Game {game_id} in tour {tour_id} cancelled by admin {auth.email}")
+    logger.info(f"Game {game_id} in tour {tour_id} cancelled by admin {auth.user.email}")
     return {"status": "success", "game_id": game_id}

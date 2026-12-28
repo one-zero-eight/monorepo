@@ -10,6 +10,14 @@ from src.timer.db.models import TimerParticipant, TimerPermission, TimerUserType
 from src.timer.schemas import ViewTimer
 
 
+def assert_same_timer(first: dict, second: dict) -> None:
+    # Membership is unordered; checkpoint order and every participant field still matter.
+    left, right = ViewTimer.model_validate(first), ViewTimer.model_validate(second)
+    for timer in (left, right):
+        timer.participants.sort(key=lambda member: member.user_id)
+    assert left == right
+
+
 @pytest.fixture
 def invitation(timer_client: TestClient, user_headers: dict[str, str]) -> dict:
     created = timer_client.post(
@@ -30,7 +38,7 @@ def invitation(timer_client: TestClient, user_headers: dict[str, str]) -> dict:
 
 
 def test_join_timer_grants_update_only(timer_client: TestClient, auth_header_factory, invitation: dict):
-    headers = auth_header_factory("joined-user", "joined-user@innopolis.university")
+    headers = auth_header_factory("507f1f77bcf86cd799439052", "joined-user@innopolis.university")
     timer = invitation["timer"]
     timer_url = f"/timers/{timer['id']}"
     assert timer_client.get(timer_url, headers=headers).status_code == 404
@@ -44,10 +52,10 @@ def test_join_timer_grants_update_only(timer_client: TestClient, auth_header_fac
     for field in ("id", "title", "created_at", "updated_at", "checkpoints"):
         assert data[field] == timer[field]
     memberships = {participant["user_id"]: participant for participant in data["participants"]}
-    assert memberships.keys() == {"test-user-1", "joined-user"}
-    assert memberships["joined-user"]["user_type"] == "participant"
-    assert memberships["joined-user"]["permissions"] == ["update"]
-    assert memberships["test-user-1"] == timer["participants"][0]
+    assert memberships.keys() == {"507f1f77bcf86cd799439050", "507f1f77bcf86cd799439052"}
+    assert memberships["507f1f77bcf86cd799439052"]["user_type"] == "participant"
+    assert memberships["507f1f77bcf86cd799439052"]["permissions"] == ["update"]
+    assert memberships["507f1f77bcf86cd799439050"] == timer["participants"][0]
     assert timer_client.get(timer_url, headers=headers).status_code == 200
     listed = timer_client.get("/timers", headers=headers)
     assert listed.status_code == 200
@@ -55,7 +63,7 @@ def test_join_timer_grants_update_only(timer_client: TestClient, auth_header_fac
 
     async def verify_saved():
         async with timer_client.app.state.sql_storage.create_session() as session:
-            participant = await session.get(TimerParticipant, (timer["id"], "joined-user"))
+            participant = await session.get(TimerParticipant, (timer["id"], "507f1f77bcf86cd799439052"))
             assert participant is not None
             assert participant.user_type == TimerUserType.PARTICIPANT
             assert participant.permissions == [TimerPermission.UPDATE]
@@ -72,30 +80,30 @@ def test_join_timer_grants_update_only(timer_client: TestClient, auth_header_fac
 
 def test_invitation_is_reusable_and_join_is_idempotent(timer_client: TestClient, auth_header_factory, invitation: dict):
     url = f"/invitations/{invitation['uuid']}/join"
-    headers = auth_header_factory("first-user", "first-user@innopolis.university")
+    headers = auth_header_factory("507f1f77bcf86cd799439059", "first-user@innopolis.university")
     first = timer_client.post(url, headers=headers)
     repeated = timer_client.post(url, headers=headers)
     assert first.status_code == repeated.status_code == 200
-    assert ViewTimer.model_validate(first.json()) == ViewTimer.model_validate(repeated.json())
-    other_headers = auth_header_factory("second-user", "second-user@innopolis.university")
+    assert_same_timer(first.json(), repeated.json())
+    other_headers = auth_header_factory("507f1f77bcf86cd799439060", "second-user@innopolis.university")
     other = timer_client.post(url, headers=other_headers)
     assert other.status_code == 200
     assert len(other.json()["participants"]) == 3
     assert {participant["user_id"] for participant in other.json()["participants"]} == {
-        "test-user-1",
-        "first-user",
-        "second-user",
+        "507f1f77bcf86cd799439050",
+        "507f1f77bcf86cd799439059",
+        "507f1f77bcf86cd799439060",
     }
 
 
-@pytest.mark.parametrize("user_id", ["test-user-1", "joined-user"])
+@pytest.mark.parametrize("user_id", ["507f1f77bcf86cd799439050", "507f1f77bcf86cd799439052"])
 def test_rejoin_preserves_role_permissions_and_join_time(
     timer_client: TestClient, auth_header_factory, invitation: dict, user_id: str
 ):
     headers = auth_header_factory(user_id, f"{user_id}@innopolis.university")
     url = f"/invitations/{invitation['uuid']}/join"
     assert timer_client.post(url, headers=headers).status_code == 200
-    if user_id == "joined-user":
+    if user_id == "507f1f77bcf86cd799439052":
 
         async def remove_update_permission():
             async with timer_client.app.state.sql_storage.create_session() as session, session.begin():
@@ -108,7 +116,7 @@ def test_rejoin_preserves_role_permissions_and_join_time(
     before = timer_client.get(f"/timers/{invitation['timer']['id']}", headers=headers).json()
     response = timer_client.post(url, headers=headers)
     assert response.status_code == 200
-    assert ViewTimer.model_validate(response.json()) == ViewTimer.model_validate(before)
+    assert_same_timer(response.json(), before)
 
 
 def test_concurrent_join_through_different_invitations(
@@ -116,7 +124,7 @@ def test_concurrent_join_through_different_invitations(
 ):
     second = timer_client.post(f"/timers/{invitation['timer']['id']}/invitations", headers=user_headers)
     assert second.status_code == 201
-    headers = auth_header_factory("joined-user", "joined-user@innopolis.university")
+    headers = auth_header_factory("507f1f77bcf86cd799439052", "joined-user@innopolis.university")
     barrier = Barrier(2, timeout=10)
 
     def join(code: str):
@@ -129,8 +137,11 @@ def test_concurrent_join_through_different_invitations(
         first_response = first_request.result(timeout=15)
         second_response = second_request.result(timeout=15)
     assert first_response.status_code == second_response.status_code == 200
-    assert ViewTimer.model_validate(first_response.json()) == ViewTimer.model_validate(second_response.json())
-    assert len(first_response.json()["participants"]) == 2
+    assert_same_timer(first_response.json(), second_response.json())
+    assert sorted(member["user_id"] for member in first_response.json()["participants"]) == [
+        "507f1f77bcf86cd799439050",
+        "507f1f77bcf86cd799439052",
+    ]
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer invalid-token"}])
@@ -161,7 +172,7 @@ def test_join_during_timer_deletion(
     timer_client: TestClient, user_headers: dict[str, str], auth_header_factory, invitation: dict
 ):
     barrier = Barrier(2, timeout=10)
-    participant_headers = auth_header_factory("joined-user", "joined-user@innopolis.university")
+    participant_headers = auth_header_factory("507f1f77bcf86cd799439052", "joined-user@innopolis.university")
 
     def join():
         barrier.wait()

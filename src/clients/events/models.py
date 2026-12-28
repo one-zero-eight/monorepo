@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -16,26 +16,6 @@ class AddClubHostBody(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     club_id: str
-
-
-class AddExternalHostBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    name: str
-    url: str | None = None
-
-
-class AddLinkBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    url: str
-    name: str | None = None
-
-
-class BodyDraftsUploadImage(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    image_file: str
 
 
 class EnrollmentType(StrEnum):
@@ -59,12 +39,6 @@ class CreateDraft(BaseModel):
     locales: list[str] | None = None
     duration_hours: float | None = None
     enrollment: Enrollment | None = None
-
-
-class DeclineBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    feedback: str
 
 
 class EventLink(BaseModel):
@@ -124,30 +98,7 @@ class DraftStatus(StrEnum):
     DECLINED = "declined"
 
 
-class EventDataSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    starts_at: datetime | None = None
-    image_id: str | None = None
-    location: ResolvedLocation | None = None
-    name: str | None = None
-    hosts: list[Host] = None
-    duration_hours: float | None = None
-    enrollment: Enrollment | None = None
-
-
 PydanticObjectId = Annotated[str, Field(min_length=24, max_length=24, pattern='^[0-9a-f]{24}$')]
-
-
-class DraftListItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    id: PydanticObjectId
-    creator_id: str
-    status: DraftStatus | None
-    revision: datetime
-    data: EventDataSummary
-    invited_by: str | None = None
 
 
 class RestoreSource(StrEnum):
@@ -247,12 +198,6 @@ class EventOut(BaseModel):
     can_edit_draft: bool = False
 
 
-class FeedbackBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    feedback: str = ""
-
-
 class ValidationError(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -269,18 +214,6 @@ class HTTPValidationError(BaseModel):
     detail: list[ValidationError] = None
 
 
-class ImageUploadResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    image_id: str
-
-
-class InviteClubBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    club_id: str
-
-
 class OwnedClub(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -295,32 +228,6 @@ class MeOut(BaseModel):
     clubs: list[OwnedClub]
 
 
-class ModerationStatus(StrEnum):
-    PENDING = "pending"
-    APPROVED = "approved"
-    DECLINED = "declined"
-
-
-class Moderation(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    status: ModerationStatus
-    feedback: str | None = None
-    updated_at: datetime
-
-
-class OrderHostsBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    host_ids: list[str]
-
-
-class OrderLinksBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    link_ids: list[str]
-
-
 class PatchDraft(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -330,20 +237,6 @@ class PatchDraft(BaseModel):
     enrollment: Enrollment | None = None
 
 
-class PatchExternalHostBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    name: str | None = None
-    url: str | None = None
-
-
-class PatchLinkBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    url: str | None = None
-    name: str | None = None
-
-
 class PutLocale(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -351,84 +244,7 @@ class PutLocale(BaseModel):
     description: str | None
 
 
-class RestoreBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    from_: Literal["submission", "public"] = Field(alias="from")
-
-
-class SubmissionDataOut(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    starts_at: datetime
-    image_id: str | None = None
-    location: ResolvedLocation
-    locales: dict[str, SubmissionLocale]
-    hosts: list[Host]
-    duration_hours: float
-    enrollment: Enrollment
-    links: list[EventLink] = None
-
-
-class SubmissionDataSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    starts_at: datetime
-    image_id: str | None = None
-    location: ResolvedLocation
-    name: str | None = None
-    hosts: list[Host]
-    duration_hours: float
-    enrollment: Enrollment
-
-
-class SubmissionDetail(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    revision: datetime
-    submitted_at: datetime
-    moderation: Moderation
-    data: SubmissionDataOut
-
-
-class SubmissionSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    revision: datetime
-    submitted_at: datetime
-    moderation: Moderation
-    data: SubmissionDataSummary
-
-
-class SubmissionListItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    id: PydanticObjectId
-    creator_id: str
-    status: DraftStatus | None
-    submission: SubmissionSummary
-
-
-class SubmissionOut(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    id: PydanticObjectId
-    creator_id: str
-    status: DraftStatus | None
-    submission: SubmissionDetail
-
-
 class EventsListEventsParams(BaseModel):
     from_: datetime | None = Field(None, serialization_alias="from")
     to: datetime | None = None
     club: str | None = None
-
-
-class SubmissionsListSubmissionsParams(BaseModel):
-    status: ModerationStatus | None = None
-
-
-class UsersGetScheduleUserEventsIcsResult401(BaseModel):
-    __httpxgen_response_body__: ClassVar[bool] = True
-    body: None
-    www_authenticate: str | None = None

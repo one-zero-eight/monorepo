@@ -59,7 +59,7 @@ our [contribution guide](https://github.com/one-zero-eight/.github/blob/main/CON
    ```bash
    docker compose up --wait mongodb minio postgres
    ```
-5. Create `settings.yaml` and configure the Accounts API token:
+5. Create `settings.yaml`, then follow [AUTH.md](AUTH.md) for authentication setup:
    ```bash
    uv run scripts/prepare.py
    ```
@@ -78,7 +78,7 @@ Run the commands in each row from top to bottom at the repository root. Skip **O
 | **[Music Room](src/music_room/)** | **Once:** `uv run scripts/prepare.py --music-room`<br>**Once:** `docker compose exec postgres createdb -U postgres music_room`<br><br>`uv run -m src.migrations music_room`<br>`uv run -m src.music_room --reload` | [localhost:8026](http://localhost:8026/docs) |
 | **[Music Room bot](src/music_room_bot/)** | `uv run -m src.music_room_bot` | — |
 | **[Clubs](src/clubs/)** | `uv run -m src.migrations clubs`<br>`uv run -m src.clubs --reload` | [localhost:8014](http://localhost:8014/docs) |
-| **[Events](src/events/)** | **Once:** For Clubs integration, match `events_service.clubs.api_key` to `clubs_service.api_key`.<br><br>`uv run -m src.migrations events`<br>`uv run -m src.events --reload` | [localhost:8021](http://localhost:8021/docs) |
+| **[Events](src/events/)** | **Once:** Configure `events_service.accounts.api_key` for [Clubs integration](#local-authentication).<br><br>`uv run -m src.migrations events`<br>`uv run -m src.events --reload` | [localhost:8021](http://localhost:8021/docs) |
 | **[Forms](src/forms/)** | `uv run -m src.migrations forms`<br>`uv run -m src.forms --reload` | [localhost:8017](http://localhost:8017/docs) |
 | **[Schedule Assistant](src/schedule_assistant/)** | **Once:** `docker compose exec postgres createdb -U postgres schedule_assistant`<br><br>`uv run -m src.migrations schedule_assistant`<br>`uv run -m src.schedule_assistant --reload` | [localhost:8012](http://localhost:8012/docs) |
 | **[Timer](src/timer/)** | **Once:** `docker compose exec postgres createdb -U postgres timer`<br><br>`uv run -m src.migrations timer`<br>`uv run -m src.timer --reload` | [localhost:8025](http://localhost:8025/docs) |
@@ -88,12 +88,31 @@ Run the commands in each row from top to bottom at the repository root. Skip **O
 | **[Board Games](src/board_games/)** | `uv run -m src.migrations board_games`<br>`uv run -m src.board_games --reload` | [localhost:8016](http://localhost:8016/docs) |
 | **[Guard](src/guard/)** | **Once:** Save Google credentials as `service_account.json`.<br><br>`uv run -m src.migrations guard`<br>`uv run -m src.guard --reload` | [localhost:8013](http://localhost:8013/docs) |
 
-> [!IMPORTANT]
-> For endpoints requiring authorization click "Authorize" button in Swagger UI
-
 > [!TIP]
 > Edit `settings.yaml` according to your needs, you can view schema in
 > [settings.schema.yaml](settings.schema.yaml)
+
+### Local authentication
+
+The example uses local Accounts at `http://127.0.0.1:8002` and disables optional integrations.
+To use official Accounts, omit `accounts.api_url` for the process you are running.
+
+For example, to test local Clubs with official Accounts, sign in and call
+`POST /dev/internal-token?aud=clubs` in [Accounts Swagger](https://api.innohassle.ru/accounts/v0/docs).
+Paste the returned JWT into **Authorize** in the local Clubs Swagger. No API key is needed.
+
+```yaml
+environment: development
+clubs_service: {}
+events_service:
+  accounts:
+    api_key: inh_svc_dev_... # Scopes: accounts/read-users, clubs/s2s.
+  clubs_integration:
+    api_url: http://127.0.0.1:8014 # Omit for production Clubs.
+```
+
+A development key can access only its owner's data. For unrestricted local service calls,
+use a [local signing key and a local token](AUTH.md#offlinemanual-tokens).
 
 ### IDE setup
 

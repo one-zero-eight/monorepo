@@ -15,7 +15,7 @@ from src.common_datetime import moscow_now, moscow_today
 class Booking(TypedDict):
     id: int
     user_id: int
-    user_alias: str
+    user_alias: str | None
     time_start: str
     time_end: str
 
@@ -156,16 +156,20 @@ class TimeRangeWidget(Keyboard):
                     booker_of_room_for_10pm = booking["user_alias"]
 
                 booked_by_alias = booking["user_alias"]
-                if booked_by_alias == current_username:
+                if not booked_by_alias:
+                    keyboard_builer.button(text="🔴", callback_data=none_callback_data)
+                elif booked_by_alias == current_username:
                     keyboard_builer.button(text="🟢", callback_data=none_callback_data)
                 else:
                     keyboard_builer.button(text="🔴", url=f"https://t.me/{booked_by_alias}")
             elif timepoint.hour == 22 and timepoint.minute == 30:
                 if room_was_booked_for_10pm:
-                    if booker_of_room_for_10pm == current_username:
+                    if not booker_of_room_for_10pm:
+                        keyboard_builer.button(text="🔴", callback_data=none_callback_data)
+                    elif booker_of_room_for_10pm == current_username:
                         keyboard_builer.button(text="🟢", callback_data=none_callback_data)
                     else:
-                        keyboard_builer.button(text="🔴", url=f"https://t.me/{booked_by_alias}")
+                        keyboard_builer.button(text="🔴", url=f"https://t.me/{booker_of_room_for_10pm}")
                 elif available and not blocked:
                     keyboard_builer.button(text=time_text, callback_data=time_callback_data)
                 else:

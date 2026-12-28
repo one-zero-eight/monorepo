@@ -1,9 +1,9 @@
-from typing import Any, cast
+from typing import Any
 
 from aiogram import Bot, types
 from aiogram.filters import Command, Filter
 from aiogram.fsm.state import any_state
-from aiogram.types import BotCommandScopeChat, BufferedInputFile, TelegramObject, User
+from aiogram.types import BotCommandScopeChat, BufferedInputFile, TelegramObject
 from aiogram.utils.i18n import gettext as _
 from aiogram_dialog import Dialog, DialogManager, StartMode, Window
 from aiogram_dialog.widgets.input import ManagedTextInput, TextInput
@@ -12,9 +12,10 @@ from aiogram_dialog.widgets.text import Const, Format
 
 from src.clients.music_room import UserStatus
 from src.common_aiogram import callback_message, event_user
-from src.music_room_bot.api_client import api_client
+from src.music_room_bot.api_client import MusicRoomUserApi
 from src.music_room_bot.constants import admin_commands, bot_commands
 from src.music_room_bot.i18n import I18NFormat
+from src.music_room_bot.middlewares import dialog_api
 from src.music_room_bot.routers.admin import router
 from src.music_room_bot.routers.admin.states import ChangeStatusStates
 
@@ -25,9 +26,8 @@ class StatusFilter(Filter):
     def __init__(self, status: list[UserStatus] | None = None):
         self._status = status
 
-    async def __call__(self, event: TelegramObject, event_from_user: User) -> bool | dict[str, Any]:
-        telegram_id = event_from_user.id
-        user = await api_client.get_me(telegram_id=telegram_id)
+    async def __call__(self, event: TelegramObject, api: MusicRoomUserApi) -> bool | dict[str, Any]:
+        user = await api.get_me()
         if user is None:
             return False
         if self._status is None:
@@ -51,8 +51,8 @@ async def enable_admin_mode(message: types.Message, bot: Bot):
 
 
 @router.message(Command("export_users"), StatusFilter([UserStatus.LORD, UserStatus.ADMIN]))
-async def export_users(message: types.Message):
-    response = await api_client.export_users(event_user(message).id)
+async def export_users(message: types.Message, api: MusicRoomUserApi):
+    response = await api.export_users()
     if response:
         bytes_, filename = response
         document = BufferedInputFile(bytes_, filename)
@@ -62,11 +62,10 @@ async def export_users(message: types.Message):
 
 
 @router.message(any_state, Command("change_status"), StatusFilter([UserStatus.ADMIN]))
-async def change_status(message: types.Message, dialog_manager: DialogManager):
+async def change_status(_message: types.Message, dialog_manager: DialogManager):
     await dialog_manager.start(
         ChangeStatusStates.input_username,
         mode=StartMode.RESET_STACK,
-        data={"requester_tg_id": event_user(message).id},
     )
 
 
@@ -74,8 +73,8 @@ async def on_username_input(
     message: types.Message, _widget: ManagedTextInput[str], dialog_manager: DialogManager, username: str
 ):
     username = username.lstrip("@")
-    user = await api_client.get_user(event_user(message).id, alias=username)
-    if not user:
+    user = await dialog_api(dialog_manager).get_user(alias=username)
+    if user is None or user.telegram_id is None:
         await message.answer(_("User not found. Please try again"))
         return
 
@@ -91,7 +90,7 @@ async def on_status_selected(
 ):
     user_tg_id = dialog_manager.dialog_data["user_tg_id"]
 
-    success = await api_client.set_user_status_as_bot(
+    success = await dialog_api(dialog_manager).set_user_status(
         telegram_id=user_tg_id,
         status=UserStatus(new_status),
     )
@@ -113,10 +112,8 @@ async def get_dialog_data(dialog_manager, **kwargs):
 CUSTOM_STATUSES = [status for status in UserStatus if status != UserStatus.FREE]
 
 
-async def get_users_with_status(dialog_manager: DialogManager, **_kwargs):
-    start_data = cast(dict[str, Any], dialog_manager.start_data)
-    requester_tg_id: int = start_data["requester_tg_id"]
-    users = await api_client.get_all_users(requester_tg_id)
+async def get_users_with_status(api: MusicRoomUserApi, **_kwargs):
+    users = await api.get_all_users()
 
     grouped: dict[UserStatus, list[str]] = {}
     for user in users:

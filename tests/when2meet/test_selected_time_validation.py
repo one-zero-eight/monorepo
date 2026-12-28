@@ -6,7 +6,7 @@ import respx
 from beanie import PydanticObjectId
 from fastapi.testclient import TestClient
 
-from src.when2meet.modules.events import events_repo, routes
+from src.when2meet.modules.events import events_repo, service
 from src.when2meet.modules.events.schemas import BookedRoom
 
 NOW = dtm.datetime(2027, 6, 15, 12, tzinfo=dtm.UTC)
@@ -16,7 +16,7 @@ NOW = dtm.datetime(2027, 6, 15, 12, tzinfo=dtm.UTC)
 def meeting_clock(monkeypatch) -> Mock:
     clock = Mock(wraps=dtm)
     clock.datetime.now.return_value = NOW
-    monkeypatch.setattr(routes, "dtm", clock)
+    monkeypatch.setattr(service, "dtm", clock)
     return clock
 
 
@@ -67,7 +67,7 @@ def test_past_selected_time_rejects_entire_update_without_changing_booking(
         assert after[field] == before[field]
     stored = portal.call(events_repo.read, PydanticObjectId(created["id"]))
     assert stored is not None
-    assert stored.room_booking_in_progress is False
+    assert stored.room_booking_lock_until is None
 
 
 @pytest.mark.parametrize("start", ["2027-06-15T12:00:01Z", "2027-06-15T15:00:01+03:00"])

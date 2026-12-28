@@ -46,7 +46,7 @@ from src.clients.room_booking import (
 )
 from src.logging_ import logger
 from src.schedule_assistant.models import BookingJobRow
-from src.schedule_assistant.modules.bookings.client import booking_client
+from src.schedule_assistant.modules.bookings.client import BookingClient
 from src.schedule_assistant.modules.bookings.schemas import (
     BookingJob,
     BookingJobItem,
@@ -155,6 +155,7 @@ def create_job(
     items: list[BookingJobItem],
     created_by: str | None,
     *,
+    booking_client: BookingClient,
     expected_head: JobHead | None = None,
 ) -> BookingJob:
     with _session() as session, session.begin():
@@ -182,7 +183,7 @@ def create_job(
         session.add(row)
         session.flush()
         job = _to_job(row)
-    _spawn(run_job(job_id))
+    _spawn(run_job(job_id, booking_client=booking_client))
     return job
 
 
@@ -233,7 +234,7 @@ def _set(item: BookingJobItem, state: JobItemState, *, error: str | None = None)
     item.updated_at = utcnow()
 
 
-async def run_job(job_id: str) -> None:
+async def run_job(job_id: str, *, booking_client: BookingClient) -> None:
     with _job_lock(job_id) as acquired:
         if not acquired:
             return
@@ -241,7 +242,7 @@ async def run_job(job_id: str) -> None:
         if job is None or job.status != JobStatus.RUNNING:
             return
         try:
-            await _work(job)
+            await _work(job, booking_client=booking_client)
         except Exception as error:  # noqa: BLE001 — the job must end visibly, whatever broke
             logger.exception("Booking job %s failed", job_id)
             job.status = JobStatus.FAILED
@@ -254,7 +255,7 @@ async def run_job(job_id: str) -> None:
         _save(job)
 
 
-async def _work(job: BookingJob) -> None:
+async def _work(job: BookingJob, *, booking_client: BookingClient) -> None:
     while True:
         if _stop_requested(job.job_id):
             for item in job.items:
@@ -278,7 +279,7 @@ async def _work(job: BookingJob) -> None:
         if not chunk:
             job.status = JobStatus.DONE
             return
-        await _send(job, chunk)
+        await _send(job, chunk, booking_client=booking_client)
 
 
 def _pause_seconds(error: Exception) -> float | None:
@@ -297,7 +298,7 @@ def _done(item: BookingJobItem, state: JobItemState) -> None:
         item.release = ReleaseState.PENDING
 
 
-async def _send(job: BookingJob, chunk: list[BookingJobItem]) -> None:
+async def _send(job: BookingJob, chunk: list[BookingJobItem], *, booking_client: BookingClient) -> None:
     for item in chunk:
         _set(item, JobItemState.SENDING)
     _save(job)
@@ -347,7 +348,7 @@ async def _send(job: BookingJob, chunk: list[BookingJobItem]) -> None:
 # Rooms after the job
 
 
-async def check_job(job_id: str) -> BookingJob | None:
+async def check_job(job_id: str, *, booking_client: BookingClient) -> BookingJob | None:
     """Read the rooms' answers and availability for a finished job; None if there is no such job."""
     job = get_job(job_id)
     if job is None:
@@ -356,13 +357,13 @@ async def check_job(job_id: str) -> BookingJob | None:
         raise JobRunningError(job_id)
     now = utcnow()
     late = job.finished_at is not None and now - job.finished_at >= FOLLOW_UP
-    await _check_answers(job, now, late)
-    await _check_release(job, now, late)
+    await _check_answers(job, now, late, booking_client=booking_client)
+    await _check_release(job, now, late, booking_client=booking_client)
     _save(job)
     return job
 
 
-async def _check_answers(job: BookingJob, now: dtm.datetime, late: bool) -> None:
+async def _check_answers(job: BookingJob, now: dtm.datetime, late: bool, *, booking_client: BookingClient) -> None:
     waiting = [item for item in job.items if item.answer == RoomAnswer.WAITING and item.booking_id]
     for offset in range(0, len(waiting), STATUS_CHUNK):
         chunk = waiting[offset : offset + STATUS_CHUNK]
@@ -380,7 +381,7 @@ async def _check_answers(job: BookingJob, now: dtm.datetime, late: bool) -> None
                 item.answer = RoomAnswer.NO_ANSWER
 
 
-async def _check_release(job: BookingJob, now: dtm.datetime, late: bool) -> None:
+async def _check_release(job: BookingJob, now: dtm.datetime, late: bool, *, booking_client: BookingClient) -> None:
     checking = [item for item in job.items if item.release in (ReleaseState.PENDING, ReleaseState.HELD)]
     # A vacated time that has passed no longer matters.
     windows = list({(w.room_id, w.start, w.end): w for item in checking for w in item.vacated if w.end > now})
@@ -412,12 +413,12 @@ def _spawn(coroutine: Coroutine[Any, Any, None]) -> None:
     task.add_done_callback(_background.discard)
 
 
-def resume_jobs() -> None:
+def resume_jobs(booking_client: BookingClient) -> None:
     """Continue jobs that a restart interrupted."""
     with _session() as session:
         job_ids = list(session.scalars(select(BookingJobRow.id).where(BookingJobRow.status == JobStatus.RUNNING)))
     for job_id in job_ids:
-        _spawn(run_job(job_id))
+        _spawn(run_job(job_id, booking_client=booking_client))
 
 
 async def stop_background_jobs() -> None:

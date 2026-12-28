@@ -9,6 +9,9 @@ from fastapi import FastAPI
 from sqlalchemy import select
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
+from src.auth.service_to_service import service_http
+from src.clients.music_room_bot import MusicRoomBotClient
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
@@ -16,31 +19,48 @@ from src.common_fastapi import (
     popule_openapi_tags,
     tune_fastapi,
 )
-from src.inh_accounts_sdk import inh_accounts
 from src.logging_ import logger
-from src.music_room.config import settings
+from src.music_room.config import root_settings, settings
 from src.music_room.notifications import run_booking_notifications
 from src.music_room.storage import SQLAlchemyStorage
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
-    notifications: asyncio.Task[None] | None = None
-    try:
-        await inh_accounts.update_key_set()
+    async with (
+        accounts_lifespan(
+            app,
+            service_name="music-room",
+            environment=root_settings.environment,
+            api_url=settings.accounts.api_url,
+            api_key=settings.accounts.api_key,
+            local_signing_key=root_settings.local_signing_key,
+            logger=logger,
+        ) as accounts,
+        contextlib.AsyncExitStack() as stack,
+    ):
+        storage = SQLAlchemyStorage(settings.db_url.get_secret_value())
+        stack.push_async_callback(storage.close_connection)
         async with storage.engine.connect() as connection:
             await connection.execute(select(1))
         app.state.sql_storage = storage
-        notifications = asyncio.create_task(run_booking_notifications(storage), name="booking-notifications")
-        yield
-    finally:
-        if notifications is not None:
+
+        integration = settings.music_room_bot_integration
+        if not integration.enabled:
+            yield
+            return
+
+        http = await stack.enter_async_context(service_http(accounts, integration, audience="music-room-bot"))
+        bot_client = MusicRoomBotClient(http, str(http.base_url), timeout=5)
+        notifications = asyncio.create_task(
+            run_booking_notifications(storage, bot_client), name="booking-notifications"
+        )
+        try:
+            yield
+        finally:
             notifications.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await notifications
-        await storage.close_connection()
-        await inh_accounts.aclose()
 
 
 app = FastAPI(
@@ -84,7 +104,7 @@ Useful links:
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="music_room")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="music_room")
 
 app.add_middleware(
     CORSMiddleware,

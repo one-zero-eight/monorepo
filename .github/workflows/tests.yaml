@@ -120,6 +120,9 @@ jobs:
       - name: 📦 Download the Printers auto-crop model
         run: uv run scripts/printers/download_auto_crop_model.py
 
+      - name: Verify runtime-selected local HTTP clients (offline)
+        run: uv run -m scripts.generate_clients --check
+
       - name: 🧪 Run tests
         id: tests
         env:

@@ -6,12 +6,12 @@ from fastapi import APIRouter, HTTPException
 from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from starlette import status
 
+from src.accounts_runtime import AccountsDep
+from src.auth import UserDep
 from src.clubs.config import settings
 from src.clubs.modules.clubs import clubs_repo
 from src.clubs.modules.users import users_repo
 from src.clubs.mongo import Club, UserRole, UserSchema
-from src.dependencies import INH_TOKEN_AUTH
-from src.inh_accounts_sdk import inh_accounts
 from src.logging_ import logger
 
 router = APIRouter(
@@ -32,12 +32,12 @@ class UserWithClubs(UserSchema):
         status.HTTP_200_OK: {"description": "Current user info"},
     },
 )
-async def get_me(current_user: INH_TOKEN_AUTH) -> UserWithClubs:
+async def get_me(auth: UserDep) -> UserWithClubs:
     """Get current user's information with related clubs if authenticated."""
-    user_data = await users_repo.read_by_innohassle_id(current_user.innohassle_id)
-    leader_in_clubs = await clubs_repo.read_by_leader_innohassle_id(current_user.innohassle_id)
+    user_data = await users_repo.read_by_innohassle_id(auth.user.uid)
+    leader_in_clubs = await clubs_repo.read_by_leader_innohassle_id(auth.user.uid)
     return UserWithClubs(
-        innohassle_id=current_user.innohassle_id,
+        innohassle_id=auth.user.uid,
         role=user_data.role if user_data else UserRole.DEFAULT,
         leader_in_clubs=leader_in_clubs,
     )
@@ -54,15 +54,16 @@ async def get_me(current_user: INH_TOKEN_AUTH) -> UserWithClubs:
 async def change_role(
     role: UserRole,
     user_to_change_email: str,
-    current_user: INH_TOKEN_AUTH,
+    auth: UserDep,
+    accounts: AccountsDep,
 ) -> None:
     """Change role of user by email."""
-    if current_user.email not in settings.superadmin_emails:
+    if auth.user.email not in settings.superadmin_emails:
         logger.warning(
-            f"User {current_user.email} tried to change role of user {user_to_change_email} to {role} but he is not a superadmin"
+            f"User {auth.user.email} tried to change role of user {user_to_change_email} to {role} but he is not a superadmin"
         )
         raise HTTPException(status_code=403, detail="Only superadmin can change role")
-    user_to_change = await inh_accounts.get_user(email=user_to_change_email)
+    user_to_change = await accounts.get_user(email=user_to_change_email)
     if not user_to_change:
         raise HTTPException(status_code=404, detail="User to change not found")
     await users_repo.change_role_of_user(user_to_change.id, role)

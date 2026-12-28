@@ -21,7 +21,7 @@ docker compose up --wait mongodb
 uv run scripts/printers/download_auto_crop_model.py
 ```
 
-Use a development token from [BotFather](https://t.me/BotFather). The setup script writes it to both service sections in `settings.yaml`. See the [example](../../settings.example.yaml) and [schema](../../settings.schema.yaml).
+Use a development token from [BotFather](https://t.me/BotFather). The setup script writes it only to `printers_bot_service.bot_token` in `settings.yaml`. For API calls, configure the bot's [service credentials](../../AUTH.md#local-development) with the `printers/bot` scope. See the [example](../../settings.example.yaml) and [schema](../../settings.schema.yaml).
 
 For a host process, use a local CUPS server or set `printers_service.cups_server` and `cups_port` to a reachable server. For office conversion, `unoserver_server` and `unoserver_port` default to `127.0.0.1:2003`. The Compose equipment containers have no published host ports. To use those containers, run the API in [Compose](#docker-compose) too.
 
@@ -31,7 +31,7 @@ uv run -m src.printers --reload
 uv run -m src.printers_bot
 ```
 
-Open [Swagger UI](http://localhost:8028/docs) and select **Authorize** for protected requests. The bot uses long polling and `printers_bot_service.api_url` (default `http://127.0.0.1:8028`). Run only one bot per token and restart it manually after changes.
+Open [Swagger UI](http://localhost:8028/docs) and select **Authorize** for protected requests. The bot uses long polling and `printers_bot_service.printers_integration.api_url` (`http://127.0.0.1:8028` in the example). Run only one bot per token and restart it manually after changes.
 
 ## Configure equipment
 
@@ -56,7 +56,7 @@ uv run -m src.printers.modules.scanning.tools.auto_crop scan.pdf -o cropped.pdf 
 
 ## Docker Compose
 
-The [Printers API image](../../printers.Dockerfile) includes the model and CUPS libraries. The bot uses the [general image](../../api.Dockerfile). The [local Compose file](../../docker-compose.yaml) mounts `settings.yaml`. Set `printers_service.cups_server` to `printers-cups`, `printers_service.unoserver_server` to `printers-unoserver`, and `printers_bot_service.api_url` to `http://printers-api:8000`.
+The [Printers API image](../../printers.Dockerfile) includes the model and CUPS libraries. The bot uses the [general image](../../api.Dockerfile). The [local Compose file](../../docker-compose.yaml) mounts `settings.yaml`. Set `printers_service.cups_server` to `printers-cups`, `printers_service.unoserver_server` to `printers-unoserver`, and `printers_bot_service.printers_integration.api_url` to `http://printers-api:8000`. Use an Accounts URL reachable from each container.
 
 ```bash
 # Start equipment first. Configure the CUPS queues before printing.

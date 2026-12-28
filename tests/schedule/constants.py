@@ -1,7 +1,7 @@
-TEST_USER_UID = "test-user-1"
+TEST_USER_UID = "507f1f77bcf86cd799439050"
 TEST_USER_EMAIL = "test-user-1@innopolis.university"
 
-AUTH_REQUIRED_DETAIL = "Unable to verify credentials OR Credentials not provided"
+AUTH_REQUIRED_DETAIL = "Credentials not provided"
 
 SAMPLE_TAG = {
     "alias": "schedule-test-tag",

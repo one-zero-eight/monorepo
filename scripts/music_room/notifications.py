@@ -57,6 +57,8 @@ async def broadcast(storage: SQLAlchemyStorage, bot: Bot | None, *, months: floa
 
     failed = 0
     for user_id, telegram_id, name, active in users:
+        if telegram_id is None:
+            continue
         poll = months is None and not active
         if not poll and not is_english_name(name):
             continue
@@ -80,8 +82,6 @@ async def run(*, execute: bool, delay: float, months: float | None = None) -> No
         if not execute:
             await broadcast(storage, None, months=months, delay=delay)
             return
-        if settings.bot_token != bot_settings.bot_token:
-            raise SystemExit("Music Room API and bot tokens differ")
         async with create_bot(bot_settings.bot_token, bot_settings.proxy_url) as bot:
             failed = await broadcast(storage, bot, months=months, delay=delay)
         if failed:

@@ -10,7 +10,7 @@ from aiogram.types import (
 )
 
 from src.common_aiogram import callback_message
-from src.printers_bot.api_client import api_client
+from src.printers_bot.api_client import PrintersUserApi
 from src.printers_bot.fsm_context import PrinterFSMContext
 from src.printers_bot.routers.printing.printing_states import PrintWork
 from src.printers_bot.routers.printing.printing_tools import (
@@ -56,12 +56,12 @@ async def job_settings_sides(callback: CallbackQuery, state: PrinterFSMContext, 
 
 @router.callback_query(PrintWork.setup_sides, SidesCallback.filter())
 async def apply_settings_sides(
-    callback: CallbackQuery, callback_data: SidesCallback, state: PrinterFSMContext, bot: Bot
+    callback: CallbackQuery, callback_data: SidesCallback, state: PrinterFSMContext, bot: Bot, api: PrintersUserApi
 ):
     data = await state.update_data(sides=callback_data.sides)
     await discard_job_settings_message(data, callback_message(callback), state, bot)
     assert "confirmation_message_id" in data
-    printer_status = await api_client.get_printer_status(state.key.user_id, data.get("printer"))
+    printer_status = await api.get_printer_status(data.get("printer"))
     caption, markup = format_configure_message(data, printer_status)
     await state.set_state(PrintWork.settings_menu)
     await bot.edit_message_caption(

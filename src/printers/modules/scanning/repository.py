@@ -5,6 +5,7 @@ from asyncio import Task
 from tempfile import _TemporaryFileWrapper
 
 import httpx
+from cachetools import TTLCache
 
 from src.logging_ import logger
 from src.printers.config import settings
@@ -40,37 +41,46 @@ SCAN_OPTIONS_TEMPLATE = """
 class ScanningRepository:
     def __init__(self):
         self.tempfiles: dict[tuple[str, str], tuple[_TemporaryFileWrapper[bytes], Task[None]]] = {}
-        self.job_options: dict[tuple[str, str], tuple[ScanningOptions, Task[None]]] = {}
+        self.job_options: dict[tuple[str, str, str], tuple[ScanningOptions, Task[None]]] = {}
         self.tempfile_expiration_time = TEMPFILE_EXPIRATION.total_seconds()
+        self.jobs = TTLCache(maxsize=10_000, ttl=self.tempfile_expiration_time)
 
     async def close(self) -> None:
         """Cancel expiry tasks and release files/options before the process directory is removed."""
         tasks = [task for _, task in self.tempfiles.values()] + [task for _, task in self.job_options.values()]
         for user_id, filename in list(self.tempfiles):
             self.remove_tempfile(user_id, filename)
-        for user_id, job_id in list(self.job_options):
-            self.retrieve_job_options(user_id, job_id)
+        for user_id, scanner_name, job_id in list(self.job_options):
+            self.retrieve_job_options(user_id, scanner_name, job_id)
         await asyncio.gather(*tasks, return_exceptions=True)
+        self.jobs.clear()
 
     def get_tempfile_path(self, innohassle_user_id, filename):
         return self.tempfiles[(innohassle_user_id, filename)][0].name
 
-    def store_job_options(self, innohassle_user_id: str, job_id: str, scanning_options: ScanningOptions):
-        self.job_options[(innohassle_user_id, job_id)] = (
+    def owns_job(self, innohassle_user_id: str, scanner_name: str, job_id: str) -> bool:
+        return self.jobs.get((scanner_name, job_id)) == innohassle_user_id
+
+    def store_job_options(
+        self, innohassle_user_id: str, job_id: str, scanning_options: ScanningOptions, scanner_name: str
+    ):
+        self.jobs[(scanner_name, job_id)] = innohassle_user_id
+        self.job_options[(innohassle_user_id, scanner_name, job_id)] = (
             scanning_options,
-            asyncio.create_task(self.wait_for_job_expiration(innohassle_user_id, job_id)),
+            asyncio.create_task(self.wait_for_job_expiration(innohassle_user_id, scanner_name, job_id)),
         )
 
-    async def wait_for_job_expiration(self, innohassle_user_id: str, job_id: str):
+    async def wait_for_job_expiration(self, innohassle_user_id: str, scanner_name: str, job_id: str):
         await asyncio.sleep(self.tempfile_expiration_time)
-        self.retrieve_job_options(innohassle_user_id, job_id, expired=True)
+        self.retrieve_job_options(innohassle_user_id, scanner_name, job_id, expired=True)
 
-    def retrieve_job_options(self, innohassle_user_id: str, job_id: str, expired=False):
-        if (innohassle_user_id, job_id) in self.job_options:
+    def retrieve_job_options(self, innohassle_user_id: str, scanner_name: str, job_id: str, expired=False):
+        key = (innohassle_user_id, scanner_name, job_id)
+        if key in self.job_options:
             if not expired:
-                self.job_options[(innohassle_user_id, job_id)][1].cancel()
-            job_options = self.job_options[(innohassle_user_id, job_id)][0]
-            del self.job_options[(innohassle_user_id, job_id)]
+                self.job_options[key][1].cancel()
+            job_options = self.job_options[key][0]
+            del self.job_options[key]
             return job_options
 
     def store_tempfile(self, innohassle_user_id: str, f: _TemporaryFileWrapper):

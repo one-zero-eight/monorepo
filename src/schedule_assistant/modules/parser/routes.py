@@ -5,9 +5,9 @@ from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, ValidationError
 
+from src.auth import UserDep
 from src.schedule_assistant.core_courses.config import CoreCoursesConfig
 from src.schedule_assistant.core_courses.location_parser import Item, parse_location_string
-from src.schedule_assistant.dependencies import VerifyTokenDep
 from src.schedule_assistant.electives.config import ElectivesParserConfig
 from src.schedule_assistant.modules.parser.core_courses_adapter import (
     get_grouped_core_courses_lessons,
@@ -35,9 +35,7 @@ class ParseLocationStringResponse(BaseModel):
 
 
 @router.post("/parse-location-string")
-async def parse_location_string_route(
-    _user_and_token: VerifyTokenDep, location_string: str
-) -> ParseLocationStringResponse:
+async def parse_location_string_route(_user: UserDep, location_string: str) -> ParseLocationStringResponse:
     location_item = parse_location_string(location_string)
     if location_item is None:
         raise HTTPException(status_code=400, detail="Invalid location string")
@@ -49,7 +47,7 @@ async def parse_location_string_route(
 
 @router.post("/parse-core-courses")
 async def parse_core_courses_route(
-    _user_and_token: VerifyTokenDep, config_yaml: Annotated[str, Body(media_type="text/yaml")]
+    _user: UserDep, config_yaml: Annotated[str, Body(media_type="text/yaml")]
 ) -> Response:
     try:
         payload = yaml.safe_load(config_yaml) or {}
@@ -78,9 +76,7 @@ async def parse_core_courses_route(
 
 
 @router.post("/parse-electives")
-async def parse_electives_route(
-    _user_and_token: VerifyTokenDep, config_yaml: Annotated[str, Body(media_type="text/yaml")]
-) -> Response:
+async def parse_electives_route(_user: UserDep, config_yaml: Annotated[str, Body(media_type="text/yaml")]) -> Response:
     try:
         payload = yaml.safe_load(config_yaml) or {}
     except yaml.YAMLError as e:

@@ -40,7 +40,7 @@ def test_create_draft_starts_without_hosts(events_client: TestClient, club_leade
     response = events_client.post("/drafts", json=draft_payload(), headers=club_leader_headers)
     assert response.status_code == 200
     draft = response.json()
-    assert draft["creator_id"] == "club-leader-1"
+    assert draft["creator_id"] == "507f1f77bcf86cd799439053"
     assert draft["status"] is None
     assert draft["has_public"] is False
     assert draft["can_be_restored_from"] == []

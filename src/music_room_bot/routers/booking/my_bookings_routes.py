@@ -6,20 +6,18 @@ from aiogram.fsm.state import any_state
 from aiogram.types import Message
 from aiogram.utils.i18n import gettext as _
 
-from src.common_aiogram import accessible_message, event_user
+from src.common_aiogram import accessible_message
 from src.common_datetime import MOSCOW_TZ, moscow_now
 from src.music_room_bot import constants
-from src.music_room_bot.api_client import api_client
+from src.music_room_bot.api_client import MusicRoomUserApi
 from src.music_room_bot.routers.booking import router
 from src.music_room_bot.routers.booking.callback_data import MyBookingsCallbackData
 
 
 @router.message(any_state, Command("my_bookings"))
 @router.message(any_state, (F.text == constants.my_bookings_message) | (F.text == constants.my_bookings_message_en))
-async def show_my_bookings(message: Message):
-    bookings = await api_client.get_user_bookings(event_user(message).id)
-    if bookings is None:
-        raise ValueError("Bookings are not available")
+async def show_my_bookings(message: Message, api: MusicRoomUserApi):
+    bookings = await api.get_user_bookings()
     # only future bookings
     bookings = [
         entry
@@ -59,11 +57,13 @@ async def _create_inline_keyboard(bookings: list[dict]):
 
 
 @router.callback_query(MyBookingsCallbackData.filter(F.key == "cancel"))
-async def handle_delete_callback(callback_query: types.CallbackQuery, callback_data: MyBookingsCallbackData):
+async def handle_delete_callback(
+    callback_query: types.CallbackQuery, callback_data: MyBookingsCallbackData, api: MusicRoomUserApi
+):
     booking_id = callback_data.id
     if booking_id is None:
         raise ValueError("Callback data has no booking ID")
-    response = await api_client.delete_booking(booking_id, callback_query.from_user.id)
+    response = await api.delete_booking(booking_id)
     if response:
         await callback_query.answer(text=_("You have successfully cancel the booking"))
         reply_markup = accessible_message(callback_query).reply_markup

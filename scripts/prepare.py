@@ -3,6 +3,7 @@ import getpass
 import json
 import secrets
 import shutil
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -10,13 +11,36 @@ from typing import Any
 import yaml
 
 BASE_DIR = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path.insert(0, str(BASE_DIR))
+
+from src.auth.scopes import ServiceScope  # noqa: E402
+
 SETTINGS_TEMPLATE = BASE_DIR / "settings.example.yaml"
 SETTINGS_FILE = BASE_DIR / "settings.yaml"
 PRE_COMMIT_CONFIG = BASE_DIR / ".pre-commit-config.yaml"
-ACCOUNTS_TOKEN_URL = (
-    "https://api.innohassle.ru/accounts/v0/tokens/"  # noqa: S105
-    "generate-service-token?sub=monorepo-local-dev&scopes=users:me&scopes=sport:me"
-)
+# Minimum outgoing grants per process. Self-profile and roles are signed claims, not lookups.
+PROCESS_SCOPES: dict[str, tuple[str, ...]] = {
+    "schedule_service": (
+        "accounts/issue-sport-token",
+        ServiceScope.SCHEDULE_ASSISTANT_S2S,
+        ServiceScope.ROOM_BOOKING_S2S,
+        ServiceScope.EVENTS_S2S,
+        ServiceScope.MUSIC_ROOM_S2S,
+    ),
+    "schedule_assistant_service": (ServiceScope.ROOM_BOOKING_S2S,),
+    "room_booking_service": ("accounts/read-users",),
+    "events_service": ("accounts/read-users", ServiceScope.CLUBS_S2S),
+    "when2meet_service": ("accounts/read-users", ServiceScope.ROOM_BOOKING_BOOK_FOR_USER),
+    "music_room_service": (ServiceScope.MUSIC_ROOM_BOT_S2S,),
+    "music_room_bot_service": (ServiceScope.MUSIC_ROOM_BOT, ServiceScope.MUSIC_ROOM_S2S),
+    "printers_bot_service": (ServiceScope.PRINTERS_BOT,),
+    "clubs_service": ("accounts/read-users",),
+    "board_games_service": ("accounts/read-users",),
+    "tabletennis_service": ("accounts/read-users",),
+}
+
+
 PLACEHOLDER = "change-me"
 
 
@@ -108,10 +132,6 @@ def fill_auto_generated_secrets() -> None:
     if is_placeholder(links.get("signature_secret")):
         replacements["forms_service.links.signature_secret"] = secrets.token_urlsafe(32)
 
-    for section in ("room_booking_service", "music_room_service"):
-        service = settings.get(section) or {}
-        if "api_key" in service and needs_user_secret(service["api_key"]):
-            replacements[f"{section}.api_key"] = secrets.token_urlsafe(24)
     update_secrets(replacements)
     for path in replacements:
         print(f"Generated {path}")
@@ -120,49 +140,32 @@ def fill_auto_generated_secrets() -> None:
 def configure_bot(service: str) -> None:
     from aiogram.utils.token import validate_token
 
-    settings = get_settings()
-    sections = (f"{service}_service", f"{service}_bot_service")
-    tokens = {name: settings[name]["bot_token"] for name in sections}
-    existing = {token for token in tokens.values() if not needs_user_secret(token)}
-    if len(existing) > 1:
-        raise ValueError(f"{service} API and bot tokens differ. Resolve the mismatch in settings.yaml.")
-    token = (
-        existing.pop() if existing else getpass.getpass(f"{service} token from @BotFather (Enter to skip): ").strip()
-    )
+    section = f"{service}_bot_service"
+    if not needs_user_secret(get_settings()[section]["bot_token"]):
+        return
+    token = getpass.getpass(f"{service} token from @BotFather (Enter to skip): ").strip()
     if token:
         validate_token(token)
-        update_secrets({f"{name}.bot_token": token for name, old in tokens.items() if needs_user_secret(old)})
+        update_secrets({f"{section}.bot_token": token})
 
 
-def check_and_prompt_api_jwt_token() -> None:
-    """
-    Check if `accounts.api_jwt_token` is set in `settings.yaml`.
-    Prompt the user to set it if it is missing, allow them to input it,
-    and open the required URL in the default web browser.
-    """
-    import webbrowser
-
+def print_accounts_key_requirements() -> None:
+    """List the permissions needed by the enabled integrations of each process."""
     settings = get_settings()
-    accounts = settings.get("accounts", {})
-    api_jwt_token = accounts.get("api_jwt_token")
-
-    if not needs_user_secret(api_jwt_token):
-        print("✅ `accounts.api_jwt_token` is specified.")
-        return
-
-    print("⚠️ `accounts.api_jwt_token` is missing in `settings.yaml`.")
-    print(f"  ➡️ Opening the following URL to generate a token:\n  {ACCOUNTS_TOKEN_URL}")
-
-    webbrowser.open(ACCOUNTS_TOKEN_URL)
-
-    token = getpass.getpass("  🔑 Please paste the generated token (Enter to skip): ").strip()
-
-    if not token:
-        print("  ⚠️ Token was not provided. Please manually update `settings.yaml` later.")
-        print(f"  ➡️ Refer to the URL: {ACCOUNTS_TOKEN_URL}")
-        return
-
-    update_secrets({"accounts.api_jwt_token": token})
+    for service, scopes in PROCESS_SCOPES.items():
+        configured = settings.get(service)
+        if configured is None or not needs_user_secret((configured.get("accounts") or {}).get("api_key")):
+            continue
+        enabled_scopes = []
+        for scope in scopes:
+            target = "sport" if scope == "accounts/issue-sport-token" else scope.partition("/")[0].replace("-", "_")
+            integration = configured.get(f"{target}_integration", {})
+            if integration.get("enabled", True):
+                enabled_scopes.append(scope)
+        if enabled_scopes:
+            print(f"Configure {service}.accounts.api_key; outgoing scopes: {', '.join(enabled_scopes)}")
+    print("Development: POST /api-keys/me in Accounts Swagger, using your own session (up to one month).")
+    print("Production: an administrator issues a separate POST /api-keys key per service; never share credentials.")
 
 
 def warn_remaining_placeholders() -> None:
@@ -183,7 +186,7 @@ def prepare() -> None:
     args = parser.parse_args()
     ensure_settings_file()
     fill_auto_generated_secrets()
-    check_and_prompt_api_jwt_token()
+    print_accounts_key_requirements()
     if args.music_room:
         configure_bot("music_room")
     if args.printers:

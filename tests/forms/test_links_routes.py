@@ -78,7 +78,7 @@ def test_delete_link_other_user_not_found(
     auth_header_factory,
 ):
     created = _create_link(forms_client, user_headers)
-    other_headers = auth_header_factory("superadmin-1", "admin@innopolis.university")
+    other_headers = auth_header_factory("507f1f77bcf86cd799439051", "admin@innopolis.university")
     response = forms_client.delete(f"/links/{created['slug']}", headers=other_headers)
     assert response.status_code == 404
 

@@ -1,6 +1,5 @@
 """Response builders with per-role visibility rules."""
 
-from src.events.config import settings
 from src.events.mongo import Event, EventData, PublicEvent, Submission, SubmissionData
 from src.events.schemas import (
     DraftDataOut,
@@ -11,6 +10,7 @@ from src.events.schemas import (
     EventListData,
     EventListItem,
     EventOut,
+    EventViewer,
     PublicHost,
     SubmissionDataOut,
     SubmissionDataSummary,
@@ -25,12 +25,12 @@ from src.events.service import (
     can_edit_draft,
     draft_status,
     eligibility_reasons,
+    owned_club_ids,
     pick_event_name,
     resolve_location,
     resolve_optional_location,
     submission_status,
 )
-from src.inh_accounts_sdk import UserTokenData
 
 
 def _draft_data_out(data: EventData) -> DraftDataOut:
@@ -109,7 +109,7 @@ def _event_list_data(data: SubmissionData, hosts: list[PublicHost]) -> EventList
 
 
 def build_draft_out(event: Event, roles: UserRoles) -> DraftOut:
-    reasons = eligibility_reasons(event, roles)
+    reasons = eligibility_reasons(event)
     feedback = None
     if event.submission is not None and event.submission.moderation.feedback is not None:
         feedback = event.submission.moderation.feedback
@@ -122,7 +122,7 @@ def build_draft_out(event: Event, roles: UserRoles) -> DraftOut:
         revision=event.draft.revision,
         data=_draft_data_out(event.draft.data),
         invitations=list(event.invitations),
-        can_edit=can_edit_draft(event, roles),
+        can_edit=can_edit_draft(event, roles.innohassle_id, owned_club_ids(roles)),
         can_submit=not reasons,
         cannot_submit_reasons=reasons,
         feedback=feedback,
@@ -168,41 +168,35 @@ def build_submission_list_item(event: Event, submission: Submission) -> Submissi
     )
 
 
-def _is_moderator(auth: UserTokenData | None) -> bool:
-    return auth is not None and auth.email in settings.moderator_emails
-
-
-def _is_author(event: Event, auth: UserTokenData | None) -> bool:
-    return auth is not None and auth.innohassle_id == event.creator_id
+def _set_viewer_fields(item: EventOut | EventListItem, public: PublicEvent, viewer: EventViewer | None) -> None:
+    if viewer is None:
+        return
+    item.enrolled = viewer.email in public.enrolled_emails
+    if isinstance(item, EventOut):
+        item.enrolled_emails = list(public.enrolled_emails)
+    if item.creator_id == viewer.innohassle_id or viewer.is_moderator:
+        item.revision = public.revision
+        item.approved_at = public.approved_at
+    if viewer.is_moderator:
+        item.approved_by = public.approved_by
 
 
 def build_event_out(
-    event: Event,
-    public: PublicEvent,
-    auth: UserTokenData | None,
-    hosts: list[PublicHost],
-    roles: UserRoles | None = None,
+    event: Event, public: PublicEvent, hosts: list[PublicHost], viewer: EventViewer | None, *, can_edit: bool
 ) -> EventOut:
     out = EventOut(
         id=event.id,
         creator_id=event.creator_id,
         data=_event_data_out(public.data, hosts),
         enrolled_count=len(public.enrolled_emails),
-        can_edit_draft=can_edit_draft(event, roles) if roles is not None else False,
+        can_edit_draft=can_edit,
     )
-    if auth is not None:
-        out.enrolled = auth.email in public.enrolled_emails
-        out.enrolled_emails = list(public.enrolled_emails)
-    if _is_author(event, auth) or _is_moderator(auth):
-        out.revision = public.revision
-        out.approved_at = public.approved_at
-    if _is_moderator(auth):
-        out.approved_by = public.approved_by
+    _set_viewer_fields(out, public, viewer)
     return out
 
 
 def build_event_list_item(
-    event: Event, public: PublicEvent, auth: UserTokenData | None, hosts: list[PublicHost]
+    event: Event, public: PublicEvent, viewer: EventViewer | None, hosts: list[PublicHost]
 ) -> EventListItem:
     item = EventListItem(
         id=event.id,
@@ -210,11 +204,5 @@ def build_event_list_item(
         data=_event_list_data(public.data, hosts),
         enrolled_count=len(public.enrolled_emails),
     )
-    if auth is not None:
-        item.enrolled = auth.email in public.enrolled_emails
-    if _is_author(event, auth) or _is_moderator(auth):
-        item.revision = public.revision
-        item.approved_at = public.approved_at
-    if _is_moderator(auth):
-        item.approved_by = public.approved_by
+    _set_viewer_fields(item, public, viewer)
     return item

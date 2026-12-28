@@ -1,8 +1,9 @@
 import datetime as dtm
 
 from beanie import PydanticObjectId
+from beanie.odm.queries.update import UpdateResponse
 
-from src.events.mongo import Draft, Event, EventData, HostType
+from src.events.mongo import Draft, Event, EventData, HostType, PublicEvent, Submission
 from src.events.service import utcnow
 
 
@@ -56,3 +57,36 @@ async def list_all_published() -> list[Event]:
 
 async def list_published_enrolled_by_email(email: str) -> list[Event]:
     return await Event.find({"public": {"$ne": None}, "public.enrolled_emails": email}).to_list()
+
+
+async def enroll(id: PydanticObjectId, email: str) -> Event | None:
+    # Check capacity in the same write as enrollment. Repeating an enrollment is valid even when full.
+    count = {"$size": {"$ifNull": ["$public.enrolled_emails", []]}}
+    return await Event.find_one(
+        Event.id == id,
+        {"public": {"$ne": None}},
+        {
+            "$or": [
+                {"public.enrolled_emails": email},
+                {"public.data.enrollment.capacity": None},
+                {"$expr": {"$lt": [count, "$public.data.enrollment.capacity"]}},
+            ]
+        },
+    ).update({"$addToSet": {"public.enrolled_emails": email}}, response_type=UpdateResponse.NEW_DOCUMENT)
+
+
+async def unenroll(id: PydanticObjectId, email: str) -> Event | None:
+    return await Event.find_one(Event.id == id, {"public": {"$ne": None}}).update(
+        {"$pull": {"public.enrolled_emails": email}}, response_type=UpdateResponse.NEW_DOCUMENT
+    )
+
+
+async def publish(id: PydanticObjectId, submission: Submission, public: PublicEvent) -> None:
+    # Keep the enrollment list as it is at publication time, not as it was when moderation started.
+    publication = {"$literal": public.model_dump(exclude={"enrolled_emails"})}
+    enrolled = {"$ifNull": ["$public.enrolled_emails", []]}
+    fields = {
+        "submission": {"$literal": submission.model_dump()},
+        "public": {"$mergeObjects": [publication, {"enrolled_emails": enrolled}]},
+    }
+    await Event.find_one(Event.id == id).update([{"$set": fields}])

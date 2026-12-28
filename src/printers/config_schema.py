@@ -27,8 +27,6 @@ class Scanner(BaseSchema):
 class PrintersSettings(ServiceSettingsBase):
     mongo: MongoDatabaseSettings = Field(default_factory=MongoDatabaseSettings)
     "MongoDB database settings; the database from the URI is used, otherwise 'printers'"
-    bot_token: SecretStr
-    "Token of the Printers Telegram bot from @BotFather, used to verify requests from the bot"
     unoserver_server: str = "127.0.0.1"
     "unoserver server network"
     unoserver_port: int = 2003

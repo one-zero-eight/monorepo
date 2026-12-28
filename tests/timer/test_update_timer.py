@@ -52,7 +52,7 @@ def set_permissions(client: TestClient, timer_id: int, user_id: str, permissions
     client.portal.call(save)
 
 
-@pytest.mark.parametrize("user_id", ["test-user-1", "joined-user"])
+@pytest.mark.parametrize("user_id", ["507f1f77bcf86cd799439050", "507f1f77bcf86cd799439052"])
 def test_update_timer_with_permission(
     timer_client: TestClient, auth_header_factory, created_timer: dict, update_payload: dict, user_id: str
 ):
@@ -90,7 +90,7 @@ def test_update_timer_can_remove_all_checkpoints(
     assert timer_client.get(url, headers=user_headers).json()["checkpoints"] == []
 
 
-@pytest.mark.parametrize("user_id", ["test-user-1", "joined-user"])
+@pytest.mark.parametrize("user_id", ["507f1f77bcf86cd799439050", "507f1f77bcf86cd799439052"])
 @pytest.mark.parametrize("permissions", [[], [TimerPermission.DELETE]])
 def test_update_timer_requires_update_permission(
     timer_client: TestClient,
@@ -122,7 +122,9 @@ def test_nonparticipant_cannot_update_timer(
     assert other.status_code == 201
     url = f"/timers/{created_timer['id']}"
     before = timer_client.get(url, headers=user_headers).json()
-    response = timer_client.put(url, headers=headers, json=update_payload, params={"user_id": "test-user-1"})
+    response = timer_client.put(
+        url, headers=headers, json=update_payload, params={"user_id": "507f1f77bcf86cd799439050"}
+    )
     assert response.status_code == 404
     assert timer_client.get(url, headers=user_headers).json() == before
 

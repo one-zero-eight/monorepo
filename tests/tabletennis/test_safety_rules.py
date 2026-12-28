@@ -9,7 +9,10 @@ from src.tabletennis.mongo import Game, Player, Tournament
 def _player(portal, uid: str) -> None:
     portal.call(
         Player(
-            innohassle_id=uid, nickname=f"Player{uid}", rating=300, last_game=dtm.datetime(2025, 1, 1, tzinfo=dtm.UTC)
+            innohassle_id=uid,
+            nickname=f"Player{uid[-6:]}",
+            rating=300,
+            last_game=dtm.datetime(2025, 1, 1, tzinfo=dtm.UTC),
         ).insert
     )
 
@@ -152,13 +155,15 @@ def test_my_games_returns_only_own_games(
 ):
     portal = tabletennis_client.portal
     assert portal is not None
-    for uid in ["me", "b", "c"]:
+    for uid in ["507f1f77bcf86cd799439073", "b", "c"]:
         _player(portal, uid)
-    _tour(portal, "mine", ["me", "b", "c"])
-    mine = _play(tabletennis_client, admin_headers, "mine", "me", "b", 3, 0)
+    _tour(portal, "mine", ["507f1f77bcf86cd799439073", "b", "c"])
+    mine = _play(tabletennis_client, admin_headers, "mine", "507f1f77bcf86cd799439073", "b", 3, 0)
     _play(tabletennis_client, admin_headers, "mine", "b", "c", 3, 0)
 
-    response = tabletennis_client.get("/my-games", headers=auth_header_factory("me", "me@innopolis.university"))
+    response = tabletennis_client.get(
+        "/my-games", headers=auth_header_factory("507f1f77bcf86cd799439073", "me@innopolis.university")
+    )
 
     assert response.status_code == 200
     assert [g["game_id"] for g in response.json()["games"]] == [mine]

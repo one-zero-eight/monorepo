@@ -1,19 +1,23 @@
 __all__ = ["app"]
 
 import json
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
+from src.auth.service_to_service import service_http
+from src.clients import events, music_room, room_booking, schedule_assistant
 from src.common_config import Environment
 from src.common_fastapi import generate_unique_operation_id, popule_openapi_tags, tune_fastapi
-from src.inh_accounts_sdk import inh_accounts
 from src.logging_ import logger
 from src.schedule import docs
-from src.schedule.config import settings
+from src.schedule.config import root_settings, settings
 from src.schedule.modules.predefined.storage import JsonPredefinedUsers
 from src.schedule.modules.predefined.utils import setup_predefined_data_from_object
+from src.schedule.modules.schedule_assistant.client import ScheduleAssistantClient
 from src.schedule.storage import SQLAlchemyStorage
 
 
@@ -34,23 +38,58 @@ def setup_predefined_data_from_file() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.schedule.modules.ics.utils import close_internal_integration_clients
-    from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
+    async with (
+        accounts_lifespan(
+            app,
+            service_name="schedule",
+            environment=root_settings.environment,
+            api_url=settings.accounts.api_url,
+            api_key=settings.accounts.api_key,
+            local_signing_key=root_settings.local_signing_key,
+            logger=logger,
+        ) as accounts,
+        AsyncExitStack() as stack,
+    ):
+        app.state.events = None
+        if settings.events_integration.enabled:
+            http = await stack.enter_async_context(
+                service_http(accounts, settings.events_integration, audience="events")
+            )
+            app.state.events = events.EventsClient(http, str(http.base_url), timeout=60)
 
-    await inh_accounts.update_key_set()
+        app.state.music_room = None
+        if settings.music_room_integration.enabled:
+            http = await stack.enter_async_context(
+                service_http(accounts, settings.music_room_integration, audience="music-room")
+            )
+            app.state.music_room = music_room.MusicRoomClient(http, str(http.base_url), timeout=60)
 
-    storage = SQLAlchemyStorage.from_url(settings.db_url.get_secret_value())
-    app.state.sql_storage = storage
+        app.state.room_booking = None
+        if settings.room_booking_integration.enabled:
+            http = await stack.enter_async_context(
+                service_http(accounts, settings.room_booking_integration, audience="room-booking")
+            )
+            app.state.room_booking = room_booking.RoomBookingClient(http, str(http.base_url), timeout=60)
 
-    setup_predefined_data_from_file()
+        assistant_api = None
+        if settings.schedule_assistant_integration.enabled:
+            http = await stack.enter_async_context(
+                service_http(accounts, settings.schedule_assistant_integration, audience="schedule-assistant")
+            )
+            assistant_api = schedule_assistant.ScheduleAssistantClient(http, str(http.base_url), timeout=60)
+        app.state.schedule_assistant = ScheduleAssistantClient(assistant_api)
 
-    try:
+        app.state.sport_http = None
+        if settings.sport_integration.enabled:
+            app.state.sport_http = await stack.enter_async_context(
+                httpx.AsyncClient(base_url=settings.sport_integration.api_url)
+            )
+
+        storage = SQLAlchemyStorage.from_url(settings.db_url.get_secret_value())
+        stack.push_async_callback(storage.close_connection)
+        app.state.sql_storage = storage
+        setup_predefined_data_from_file()
         yield
-    finally:
-        await close_internal_integration_clients()
-        await schedule_assistant_client.aclose()
-        await storage.close_connection()
-        await inh_accounts.aclose()
 
 
 app = FastAPI(
@@ -80,7 +119,7 @@ app = FastAPI(
     redoc_url=None,
     swagger_ui_oauth2_redirect_url=None,
 )
-tune_fastapi(app, logger=logger, metrics_namespace="schedule")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="schedule")
 
 app.add_middleware(
     CORSMiddleware,
@@ -107,7 +146,7 @@ popule_openapi_tags(app, src.schedule.modules.tags.routes)
 app.include_router(src.schedule.modules.users.routes.router)
 popule_openapi_tags(app, src.schedule.modules.users.routes)
 
-if settings.environment == Environment.DEVELOPMENT:
+if root_settings.environment == Environment.DEVELOPMENT:
     import logging
 
     logger.warning("Enable sqlalchemy logging")

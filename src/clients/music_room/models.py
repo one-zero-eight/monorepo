@@ -9,7 +9,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 
 CalendarDate = date
@@ -26,7 +26,6 @@ class FillUserProfile(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     name: str
-    alias: str
 
 
 class ValidationError(BaseModel):
@@ -45,13 +44,6 @@ class HTTPValidationError(BaseModel):
     detail: list[ValidationError] = None
 
 
-class SyncTelegramAliasRequest(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    telegram_id: int
-    username: str = Field(min_length=1)
-
-
 class UserStatus(StrEnum):
     BANNED = "banned"
     FREE = "free"
@@ -66,7 +58,7 @@ class ViewBooking(BaseModel):
 
     id: int
     user_id: int
-    user_alias: str
+    user_alias: str | None
     time_start: datetime
     time_end: datetime
 
@@ -78,27 +70,18 @@ class ViewUser(BaseModel):
     name: str | None = None
     alias: str | None = None
     email: str
-    telegram_id: int
+    telegram_id: int | None
     status: UserStatus
     is_using_music_room: bool
 
 
-class AuthIsUserExistsParams(BaseModel):
-    email: str | None = None
-    telegram_id: int | None = None
-
-
 class BookingsDailyBookingsParams(BaseModel):
-    date: date
+    date: CalendarDate
 
 
 class BookingsFormScheduleParams(BaseModel):
-    start_of_week: date | None = None
+    start_of_week: CalendarDate | None = None
     from_user_id: int | None = None
-
-
-class UsersGetListOfAllUsersParams(BaseModel):
-    as_bot: bool = False
 
 
 class UsersGetUserParams(BaseModel):
@@ -109,9 +92,6 @@ class UsersGetUserParams(BaseModel):
 
 class UsersSetIsUsingMusicRoomParams(BaseModel):
     is_using_music_room: bool
-    telegram_id: int | None = None
-    email: str | None = None
-    alias: str | None = None
 
 
 class UsersGetRemainingDailyHoursParams(BaseModel):
@@ -127,7 +107,6 @@ class UsersSetUserStatusParams(BaseModel):
     telegram_id: int | None = None
     email: str | None = None
     alias: str | None = None
-    as_bot: bool = False
 
 
 class UsersGetUserIdParams(BaseModel):

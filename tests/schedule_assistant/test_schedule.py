@@ -277,19 +277,24 @@ def test_teacher_alias_only_strips_email() -> None:
 @pytest.mark.parametrize(
     ("scope", "expires_in_seconds", "expected_status"),
     [
-        ("users", 3600, 200),
-        ("sport users", 3600, 200),
-        ("users:test-user-1", 3600, 200),
-        ("sport:test-user-1 users:test-user-1", 3600, 200),
+        ("schedule-assistant/s2s", 3600, 200),
+        ("sport users schedule-assistant/s2s", 3600, 401),
+        ("users", 3600, 401),
+        ("sport users", 3600, 401),
+        ("users:test-user-1", 3600, 401),
+        ("sport:test-user-1 users:test-user-1", 3600, 401),
         ("sport:test-user-1", 3600, 401),
         ("users-extra:test-user-1", 3600, 401),
         ("parser", 3600, 401),
         ("", 3600, 401),
-        ("users", -3600, 401),
-        ("users:test-user-1", -3600, 401),
+        ("schedule-assistant/ai-tools", 3600, 403),
+        ("schedule-assistant/s2s-extra", 3600, 403),
+        ("schedule-assistant/s2s:me", 3600, 401),
+        ("schedule-assistant/s2s:507f1f77bcf86cd799439011", 3600, 401),
+        ("schedule-assistant/s2s", -3600, 401),
     ],
 )
-async def test_integration_requires_users_service_token(
+async def test_s2s_requires_exact_service_grant(
     fastapi_test_client: AsyncClient,
     inh_accounts_key_set: None,
     make_service_token: MakeServiceToken,
@@ -298,7 +303,7 @@ async def test_integration_requires_users_service_token(
     expected_status: int,
 ) -> None:
     token = make_service_token(scope, expires_in_seconds=expires_in_seconds)
-    response = await fastapi_test_client.get("/integration/event-groups", headers={"Authorization": f"Bearer {token}"})
+    response = await fastapi_test_client.get("/s2s/event-groups", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == expected_status
 
 
@@ -306,15 +311,17 @@ async def test_integration_requires_users_service_token(
 @pytest.mark.parametrize(
     ("scope", "email", "expected_status"),
     [
-        ("users:test-user-1", "test-user-1@innopolis.university", 200),
-        ("users:test-user-1", " TEST-USER-1@Innopolis.University ", 200),
-        ("users:test-user-1", "admin@innopolis.university", 403),
-        ("users:unknown-user", "test-user-1@innopolis.university", 403),
-        ("users", "admin@innopolis.university", 200),
+        ("users:test-user-1", "test-user-1@innopolis.university", 401),
+        ("users:test-user-1", " TEST-USER-1@Innopolis.University ", 401),
+        ("users:test-user-1", "admin@innopolis.university", 401),
+        ("users:unknown-user", "test-user-1@innopolis.university", 401),
+        ("users", "admin@innopolis.university", 401),
+        ("schedule-assistant/s2s", "admin@innopolis.university", 200),
+        ("schedule-assistant/s2s", " TEST-USER-1@Innopolis.University ", 200),
     ],
 )
 @pytest.mark.parametrize("endpoint", ["groups", "predefined"])
-async def test_user_bound_service_token_reads_only_owner_data(
+async def test_s2s_email_targets_do_not_use_accounts_scope_or_implicit_actor(
     fastapi_test_client: AsyncClient,
     schedule_data_repo: ScheduleConfigRepository,
     inh_accounts_key_set: None,
@@ -326,7 +333,7 @@ async def test_user_bound_service_token_reads_only_owner_data(
 ) -> None:
     _seed_config(schedule_data_repo, student_email="test-user-1@innopolis.university")
     response = await fastapi_test_client.get(
-        f"/integration/users/{email}/{endpoint}", headers={"Authorization": f"Bearer {make_service_token(scope)}"}
+        f"/s2s/users/{email}/{endpoint}", headers={"Authorization": f"Bearer {make_service_token(scope)}"}
     )
     assert response.status_code == expected_status
 
@@ -337,8 +344,8 @@ async def test_integration_rejects_missing_and_user_tokens(
     inh_accounts_key_set: None,
     user_headers: dict[str, str],
 ) -> None:
-    assert (await fastapi_test_client.get("/integration/event-groups")).status_code == 401
-    assert (await fastapi_test_client.get("/integration/event-groups", headers=user_headers)).status_code == 401
+    assert (await fastapi_test_client.get("/s2s/event-groups")).status_code == 401
+    assert (await fastapi_test_client.get("/s2s/event-groups", headers=user_headers)).status_code == 403
 
 
 @pytest.mark.asyncio
@@ -348,7 +355,7 @@ async def test_virtual_event_groups_publish_english_section_groups(
     service_headers: dict[str, str],
 ) -> None:
     _seed_config(schedule_data_repo)
-    response = await fastapi_test_client.get("/integration/event-groups", headers=service_headers)
+    response = await fastapi_test_client.get("/s2s/event-groups", headers=service_headers)
     assert response.status_code == 200
     assert response.json() == {
         "event_groups": [
@@ -399,7 +406,7 @@ async def test_missing_english_section_publishes_no_student_groups(
     sections.sections = [section for section in sections.sections if section.code != "english"]
     schedule_data_repo.set_sections(sections)
 
-    response = await fastapi_test_client.get("/integration/event-groups", headers=service_headers)
+    response = await fastapi_test_client.get("/s2s/event-groups", headers=service_headers)
     assert response.status_code == 200
     assert [group["alias"] for group in response.json()["event_groups"]] == [
         teacher_alias("other@innopolis.university"),
@@ -417,14 +424,14 @@ async def test_predefined_aliases_normalize_email(
     _seed_config(schedule_data_repo, student_email=" Student@Innopolis.University ")
 
     response = await fastapi_test_client.get(
-        "/integration/users/student@innopolis.university/predefined",
+        "/s2s/users/student@innopolis.university/predefined",
         headers=service_headers,
     )
     assert response.status_code == 200
     assert response.json() == {"event_groups": ["english-b25-cse-01"]}
 
     response = await fastapi_test_client.get(
-        "/integration/users/OTHER@INNOPOLIS.UNIVERSITY/predefined",
+        "/s2s/users/OTHER@INNOPOLIS.UNIVERSITY/predefined",
         headers=service_headers,
     )
     assert response.status_code == 200
@@ -436,7 +443,7 @@ async def test_predefined_aliases_normalize_email(
     }
 
     response = await fastapi_test_client.get(
-        "/integration/users/TEACHER@INNOPOLIS.RU/predefined",
+        "/s2s/users/TEACHER@INNOPOLIS.RU/predefined",
         headers=service_headers,
     )
     assert response.status_code == 200
@@ -457,11 +464,11 @@ async def test_user_groups_cover_student_and_taught_groups_without_members(
     )
 
     async def groups(email: str) -> dict:
-        response = await fastapi_test_client.get(f"/integration/users/{email}/groups", headers=service_headers)
+        response = await fastapi_test_client.get(f"/s2s/users/{email}/groups", headers=service_headers)
         assert response.status_code == 200
         return response.json()
 
-    assert (await fastapi_test_client.get("/integration/users/student@innopolis.university/groups")).status_code == 401
+    assert (await fastapi_test_client.get("/s2s/users/student@innopolis.university/groups")).status_code == 401
     assert await groups("STUDENT@innopolis.university") == {
         "student_groups": [
             {"code": "B25-CSE-01", "name": "B25-CSE-01"},
@@ -504,7 +511,7 @@ async def test_instructor_ics_contains_only_matching_meetings(
     monkeypatch.setattr(ScheduleConfigRepository, "get_instructors", count_get_instructors_calls)
 
     response = await fastapi_test_client.get(
-        f"/integration/event-groups/{alias}/schedule.ics",
+        f"/s2s/event-groups/{alias}/schedule.ics",
         headers=service_headers,
     )
 
@@ -532,7 +539,7 @@ async def test_batch_aliases_ics_deduplicates_student_and_instructor_match(
     _seed_config(schedule_data_repo)
 
     response = await fastapi_test_client.post(
-        "/integration/event-groups/schedule.ics",
+        "/s2s/event-groups/schedule.ics",
         json={
             "aliases": [
                 "english-sum26-aai",
@@ -563,11 +570,11 @@ async def test_group_ics_is_valid_and_deterministic(
     _seed_config(schedule_data_repo)
 
     first = await fastapi_test_client.get(
-        "/integration/event-groups/english-sum26-aai/schedule.ics",
+        "/s2s/event-groups/english-sum26-aai/schedule.ics",
         headers=service_headers,
     )
     second = await fastapi_test_client.get(
-        "/integration/event-groups/english-sum26-aai/schedule.ics",
+        "/s2s/event-groups/english-sum26-aai/schedule.ics",
         headers=service_headers,
     )
     assert first.status_code == 200
@@ -670,7 +677,7 @@ async def test_batch_aliases_ics_combines_selected_groups_and_skips_stale_aliase
     _seed_config(schedule_data_repo)
 
     response = await fastapi_test_client.post(
-        "/integration/event-groups/schedule.ics",
+        "/s2s/event-groups/schedule.ics",
         json={
             "aliases": [
                 "english-sum26-aai",
@@ -701,7 +708,7 @@ async def test_stale_alias_returns_empty_batch_calendar_and_single_group_404(
     stale_alias = "fall25-b25-cse-03"
 
     batch_response = await fastapi_test_client.post(
-        "/integration/event-groups/schedule.ics",
+        "/s2s/event-groups/schedule.ics",
         json={"aliases": [stale_alias]},
         headers=service_headers,
     )
@@ -709,7 +716,7 @@ async def test_stale_alias_returns_empty_batch_calendar_and_single_group_404(
     assert not icalendar.Calendar.from_ical(batch_response.text).walk("VEVENT")
 
     single_response = await fastapi_test_client.get(
-        f"/integration/event-groups/{stale_alias}/schedule.ics",
+        f"/s2s/event-groups/{stale_alias}/schedule.ics",
         headers=service_headers,
     )
     assert single_response.status_code == 404

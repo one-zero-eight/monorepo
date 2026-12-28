@@ -3,8 +3,15 @@ from fastapi_derive_responses import AutoDeriveResponsesAPIRoute
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 
-from src.schedule.dependencies import CurrentUserIdDep, EventGroupRepoDep, UserRepoDep
-from src.schedule.exceptions import EventGroupNotFoundException, IncorrectCredentialsException, ObjectNotFound
+from src.schedule.dependencies import (
+    EventGroupRepoDep,
+    LocalUserDep,
+    LocalUserIdDep,
+    LocalUserOrAiDep,
+    ScheduleAssistantDep,
+    UserRepoDep,
+)
+from src.schedule.exceptions import EventGroupNotFoundException, ObjectNotFound
 from src.schedule.modules.predefined.repository import predefined_repository
 from src.schedule.modules.users.linked import LinkedCalendarCreate, LinkedCalendarUpdate, LinkedCalendarView
 from src.schedule.modules.users.schemas import TargetForExport, ViewUser, ViewUserScheduleKey
@@ -12,22 +19,16 @@ from src.schedule.modules.users.schemas import TargetForExport, ViewUser, ViewUs
 router = APIRouter(
     prefix="/users",
     tags=["Users"],
-    responses={
-        **IncorrectCredentialsException.responses,
-    },
     route_class=AutoDeriveResponsesAPIRoute,
 )
 
 
 @router.get("/me", responses={200: {"description": "Current user info"}})
-async def get_me(user_id: CurrentUserIdDep, users: UserRepoDep) -> ViewUser:
+async def get_me(user: LocalUserOrAiDep) -> ViewUser:
     """
     Get current user info if authenticated
     """
 
-    user = await users.read(user_id)
-    if user is None:
-        raise ObjectNotFound()
     return user
 
 
@@ -36,14 +37,11 @@ class UserPredefinedGroupsResponse(BaseModel):
 
 
 @router.get("/me/predefined", responses={200: {"description": "Predefined event groups for user"}})
-async def get_predefined(user_id: CurrentUserIdDep, users: UserRepoDep) -> UserPredefinedGroupsResponse:
+async def get_predefined(user: LocalUserOrAiDep, assistant: ScheduleAssistantDep) -> UserPredefinedGroupsResponse:
     """
     Get predefined event groups for user
     """
-    user = await users.read(user_id)
-    if user is None:
-        raise ObjectNotFound()
-    groups = await predefined_repository.get_user_predefined(user.email)
+    groups = await predefined_repository.get_user_predefined(user.email, assistant)
     return UserPredefinedGroupsResponse(event_groups=groups)
 
 
@@ -52,21 +50,18 @@ async def get_predefined(user_id: CurrentUserIdDep, users: UserRepoDep) -> UserP
     responses={200: {"description": "Favorite added successfully"}, **EventGroupNotFoundException.responses},
 )
 async def add_favorite(
-    user_id: CurrentUserIdDep, group_alias: str, users: UserRepoDep, event_groups: EventGroupRepoDep
+    user_id: LocalUserIdDep,
+    group_alias: str,
+    users: UserRepoDep,
+    event_groups: EventGroupRepoDep,
+    assistant: ScheduleAssistantDep,
 ) -> ViewUser:
     """
     Add favorite to current user
     """
     if await event_groups.read_by_alias(group_alias) is None:
-        from src.schedule.config import settings
-        from src.schedule.modules.schedule_assistant.client import schedule_assistant_client
-
-        virtual_aliases = (
-            {group.alias for group in await schedule_assistant_client.get_event_groups()}
-            if settings.schedule_assistant is not None
-            else set()
-        )
-        if group_alias not in virtual_aliases:
+        virtual_groups = await assistant.get_event_groups()
+        if not any(group.alias == group_alias for group in virtual_groups):
             raise EventGroupNotFoundException(detail=f"Event group with alias {group_alias} does not exist")
     updated_user = await users.add_favorite(user_id, group_alias)
     return updated_user
@@ -76,7 +71,7 @@ async def add_favorite(
     "/me/favorites",
     responses={200: {"description": "Favorite deleted"}},
 )
-async def delete_favorite(user_id: CurrentUserIdDep, group_alias: str, users: UserRepoDep) -> ViewUser:
+async def delete_favorite(user_id: LocalUserIdDep, group_alias: str, users: UserRepoDep) -> ViewUser:
     """
     Delete favorite from current user
     """
@@ -92,20 +87,19 @@ async def delete_favorite(user_id: CurrentUserIdDep, group_alias: str, users: Us
         **ObjectNotFound.responses,
     },
 )
-async def hide_favorite(user_id: CurrentUserIdDep, group_alias: str, users: UserRepoDep, hide: bool = True) -> ViewUser:
+async def hide_favorite(
+    user: LocalUserDep, group_alias: str, users: UserRepoDep, assistant: ScheduleAssistantDep, hide: bool = True
+) -> ViewUser:
     """
     Hide a favorite or predefined event group from current user
     """
-    user = await users.read(user_id)
-    if user is None:
-        raise ObjectNotFound()
 
-    predefined_aliases = await predefined_repository.get_user_predefined(user.email)
+    predefined_aliases = await predefined_repository.get_user_predefined(user.email, assistant)
     if group_alias not in user.favorite_event_groups and group_alias not in predefined_aliases:
         raise ObjectNotFound(f"Favorite or predefined event group with alias {group_alias} does not exist")
 
     updated_user = await users.set_hidden_event_group(
-        user_id=user_id,
+        user_id=user.id,
         group_alias=group_alias,
         hide=hide,
     )
@@ -119,23 +113,20 @@ async def hide_favorite(user_id: CurrentUserIdDep, group_alias: str, users: User
         **ObjectNotFound.responses,
     },
 )
-async def hide_linked_calendar(
-    user_id: CurrentUserIdDep, alias: str, users: UserRepoDep, hide: bool = True
-) -> ViewUser:
+async def hide_linked_calendar(user: LocalUserDep, alias: str, users: UserRepoDep, hide: bool = True) -> ViewUser:
     """
     Hide linked calendar from current user
     """
-    user = await users.read(user_id)
-    if user is None or alias not in user.linked_calendars:
+    if alias not in user.linked_calendars:
         raise ObjectNotFound(f"Linked calendar with alias {alias} does not exist")
 
-    updated_user = await users.set_linked_calendar_hidden(user_id=user_id, alias=alias, hide=hide)
+    updated_user = await users.set_linked_calendar_hidden(user_id=user.id, alias=alias, hide=hide)
     return updated_user
 
 
 @router.post("/me/{target}/hide", responses={200: {"description": "Target hidden"}})
 async def hide_target(
-    user_id: CurrentUserIdDep, target: TargetForExport, users: UserRepoDep, hide: bool = True
+    user_id: LocalUserIdDep, target: TargetForExport, users: UserRepoDep, hide: bool = True
 ) -> ViewUser:
     """
     Hide music room, sports, moodle, events, room bookings or AI calendar from current user
@@ -153,7 +144,7 @@ async def hide_target(
     },
 )
 async def link_calendar(
-    linked_calendar: LinkedCalendarCreate, user_id: CurrentUserIdDep, users: UserRepoDep
+    linked_calendar: LinkedCalendarCreate, user_id: LocalUserIdDep, users: UserRepoDep
 ) -> LinkedCalendarView:
     """
     Add linked calendar to current user
@@ -172,15 +163,14 @@ async def link_calendar(
         **ObjectNotFound.responses,
     },
 )
-async def delete_linked_calendar(user_id: CurrentUserIdDep, alias: str, users: UserRepoDep) -> ViewUser:
+async def delete_linked_calendar(user: LocalUserDep, alias: str, users: UserRepoDep) -> ViewUser:
     """
     Delete linked calendar from current user
     """
-    user = await users.read(user_id)
-    if user is None or alias not in user.linked_calendars:
+    if alias not in user.linked_calendars:
         raise ObjectNotFound(f"Linked calendar with alias {alias} does not exist")
 
-    updated_user = await users.delete_linked_calendar(user_id=user_id, alias=alias)
+    updated_user = await users.delete_linked_calendar(user_id=user.id, alias=alias)
     return updated_user
 
 
@@ -193,17 +183,16 @@ async def delete_linked_calendar(user_id: CurrentUserIdDep, alias: str, users: U
     },
 )
 async def update_linked_calendar(
-    user_id: CurrentUserIdDep, alias: str, linked_calendar: LinkedCalendarUpdate, users: UserRepoDep
+    user: LocalUserDep, alias: str, linked_calendar: LinkedCalendarUpdate, users: UserRepoDep
 ) -> LinkedCalendarView:
     """
     Update linked calendar for current user
     """
-    user = await users.read(user_id)
-    if user is None or alias not in user.linked_calendars:
+    if alias not in user.linked_calendars:
         raise ObjectNotFound(f"Linked calendar with alias {alias} does not exist")
 
     try:
-        updated_calendar = await users.update_linked_calendar(user_id, alias, linked_calendar)
+        updated_calendar = await users.update_linked_calendar(user.id, alias, linked_calendar)
         if updated_calendar is None:
             raise ObjectNotFound(f"Linked calendar with alias {alias} does not exist")
         return updated_calendar
@@ -221,7 +210,7 @@ class _GetScheduleAccessKeyResponse(BaseModel):
     responses={200: {"description": "Schedule access key for given resource"}},
 )
 async def generate_user_schedule_key(
-    resource_path: str, user_id: CurrentUserIdDep, users: UserRepoDep
+    resource_path: str, user_id: LocalUserIdDep, users: UserRepoDep
 ) -> _GetScheduleAccessKeyResponse:
     """
     Generate an access key for the user schedule
@@ -242,7 +231,7 @@ async def generate_user_schedule_key(
     "/me/schedule-access-keys",
     responses={200: {"description": "Schedule access keys for user"}},
 )
-async def get_user_schedule_keys(user_id: CurrentUserIdDep, users: UserRepoDep) -> list[ViewUserScheduleKey]:
+async def get_user_schedule_keys(user_id: LocalUserIdDep, users: UserRepoDep) -> list[ViewUserScheduleKey]:
     """
     Get all access keys for the user schedule
     """
@@ -258,7 +247,7 @@ async def get_user_schedule_keys(user_id: CurrentUserIdDep, users: UserRepoDep) 
     },
 )
 async def delete_user_schedule_key(
-    access_key: str, resource_path: str, user_id: CurrentUserIdDep, users: UserRepoDep
+    access_key: str, resource_path: str, user_id: LocalUserIdDep, users: UserRepoDep
 ) -> None:
     """
     Delete an access key for the user schedule
@@ -270,6 +259,6 @@ async def delete_user_schedule_key(
 
 @router.post("/me/set-moodle", responses={200: {"description": "Moodle stuff is configured successfully"}})
 async def set_user_moodle_data(
-    moodle_userid: int, moodle_calendar_authtoken: str, user_id: CurrentUserIdDep, users: UserRepoDep
+    moodle_userid: int, moodle_calendar_authtoken: str, user_id: LocalUserIdDep, users: UserRepoDep
 ) -> None:
     await users.set_user_moodle_data(user_id, moodle_userid, moodle_calendar_authtoken)

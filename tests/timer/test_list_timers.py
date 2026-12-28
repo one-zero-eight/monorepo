@@ -19,7 +19,7 @@ def test_list_timers_requires_auth(timer_client: TestClient, headers: dict[str, 
 
 
 def test_list_created_and_joined_timers(timer_client: TestClient, user_headers: dict[str, str], auth_header_factory):
-    other_headers = auth_header_factory("other-user", "other-user@innopolis.university")
+    other_headers = auth_header_factory("507f1f77bcf86cd799439057", "other-user@innopolis.university")
     payload = {
         "title": "Hackathon",
         "start_time": "2026-10-20T10:00:00+03:00",
@@ -44,12 +44,15 @@ def test_list_created_and_joined_timers(timer_client: TestClient, user_headers: 
                 [
                     TimerParticipant(
                         timer_id=joined["id"],
-                        user_id="test-user-1",
+                        user_id="507f1f77bcf86cd799439050",
                         user_type=TimerUserType.PARTICIPANT,
                         permissions=[],
                     ),
                     TimerParticipant(
-                        timer_id=first["id"], user_id="other-user", user_type=TimerUserType.PARTICIPANT, permissions=[]
+                        timer_id=first["id"],
+                        user_id="507f1f77bcf86cd799439057",
+                        user_type=TimerUserType.PARTICIPANT,
+                        permissions=[],
                     ),
                 ]
             )
@@ -68,7 +71,7 @@ def test_list_created_and_joined_timers(timer_client: TestClient, user_headers: 
 
     assert timer_client.portal is not None
     timer_client.portal.call(prepare_memberships)
-    response = timer_client.get("/timers", headers=user_headers, params={"user_id": "other-user"})
+    response = timer_client.get("/timers", headers=user_headers, params={"user_id": "507f1f77bcf86cd799439057"})
     assert response.status_code == 200, response.text
     data = response.json()
     assert [timer["id"] for timer in data] == [first["id"], joined["id"], second["id"]]
@@ -83,13 +86,15 @@ def test_list_created_and_joined_timers(timer_client: TestClient, user_headers: 
         )
         assert datetime.datetime.fromisoformat(timer["updated_at"]).tzinfo is not None
     memberships = {participant["user_id"]: participant for participant in data[1]["participants"]}
-    assert memberships.keys() == {"test-user-1", "other-user"}
-    assert memberships["test-user-1"]["user_type"] == "participant"
-    assert memberships["test-user-1"]["permissions"] == []
+    assert memberships.keys() == {"507f1f77bcf86cd799439050", "507f1f77bcf86cd799439057"}
+    assert memberships["507f1f77bcf86cd799439050"]["user_type"] == "participant"
+    assert memberships["507f1f77bcf86cd799439050"]["permissions"] == []
 
     # A user without membership sees nothing, even if another user ID is supplied.
     stranger_headers = auth_header_factory("stranger", "stranger@innopolis.university")
-    stranger_response = timer_client.get("/timers", headers=stranger_headers, params={"user_id": "test-user-1"})
+    stranger_response = timer_client.get(
+        "/timers", headers=stranger_headers, params={"user_id": "507f1f77bcf86cd799439050"}
+    )
     assert stranger_response.status_code == 200
     assert stranger_response.json() == []
 

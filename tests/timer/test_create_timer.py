@@ -43,7 +43,7 @@ def test_create_timer(
     assert data["updated_at"] == data["created_at"]
     assert len(data["participants"]) == 1
     creator = data["participants"][0]
-    assert creator["user_id"] == "test-user-1"
+    assert creator["user_id"] == "507f1f77bcf86cd799439050"
     assert creator["user_type"] == "creator"
     assert creator["permissions"] == ["update", "delete", "invite"]
     assert datetime.datetime.fromisoformat(creator["joined_at"]).tzinfo is not None

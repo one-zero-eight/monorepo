@@ -1,38 +1,53 @@
 __all__ = ["app"]
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
+from src.accounts_runtime import accounts_lifespan
+from src.auth.service_to_service import service_http
+from src.clients.room_booking import ApiError
 from src.common_beanie import setup_beanie
 from src.common_fastapi import (
     MIT_LICENSE_INFO,
     ONE_ZERO_EIGHT_CONTACT_INFO,
     generate_unique_operation_id,
+    popule_openapi_tags,
     tune_fastapi,
 )
 from src.logging_ import logger
 
-from .config import settings
+from .config import root_settings, settings
+from .room_booking import RoomBookings, room_booking_error
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.inh_accounts_sdk import inh_accounts
-    from src.when2meet.modules.events.routes import room_booking_transport
     from src.when2meet.mongo import document_models
 
-    await inh_accounts.update_key_set()
-    beanie_store = await setup_beanie(settings.mongo.uri, settings.service_name, document_models)
-    app.state.beanie_store = beanie_store
+    async with (
+        accounts_lifespan(
+            app,
+            service_name="when2meet",
+            environment=root_settings.environment,
+            api_url=settings.accounts.api_url,
+            api_key=settings.accounts.api_key,
+            local_signing_key=root_settings.local_signing_key,
+            logger=logger,
+        ) as accounts,
+        AsyncExitStack() as stack,
+    ):
+        integration = settings.room_booking_integration
+        http = None
+        if integration.enabled:
+            http = await stack.enter_async_context(service_http(accounts, integration, audience="room-booking"))
 
-    try:
+        app.state.room_bookings = RoomBookings(http)
+        beanie_store = await setup_beanie(settings.mongo.uri, settings.service_name, document_models)
+        stack.push_async_callback(beanie_store.close)
+        app.state.beanie_store = beanie_store
         yield
-    finally:
-        await room_booking_transport.aclose()
-        await beanie_store.close()
-        await inh_accounts.aclose()
 
 
 app = FastAPI(
@@ -58,7 +73,9 @@ app = FastAPI(
     swagger_ui_oauth2_redirect_url=None,
     swagger_ui_parameters={"filter": True},
 )
-tune_fastapi(app, logger=logger, metrics_namespace="when2meet")
+tune_fastapi(app, root_settings, logger=logger, metrics_namespace="when2meet")
+
+app.exception_handler(ApiError)(room_booking_error)
 
 app.add_middleware(
     CORSMiddleware,
@@ -71,3 +88,4 @@ app.add_middleware(
 import src.when2meet.modules.events.routes  # noqa: E402
 
 app.include_router(src.when2meet.modules.events.routes.router)
+popule_openapi_tags(app, src.when2meet.modules.events.routes)

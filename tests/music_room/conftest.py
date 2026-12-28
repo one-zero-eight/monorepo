@@ -13,10 +13,12 @@ from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from tests.conftest_runtime_settings import MUSIC_ROOM_API_KEY, MUSIC_ROOM_BOT_TOKEN
+from tests.conftest_auth import MakeServiceToken
 
-REGISTERED_TELEGRAM_ID = 1001
-"Telegram ID of `test-user-1` in the mocked InNoHassle Accounts"
+ACTOR = "507f1f77bcf86cd799439031"
+OTHER = "507f1f77bcf86cd799439032"
+REGISTERED_TELEGRAM_ID = 2001
+"Telegram ID linked to the canonical Accounts actor in Music Room fixtures"
 
 
 @contextmanager
@@ -65,13 +67,34 @@ def music_room_process_database_url() -> Iterator[str]:
 
 
 @pytest.fixture(scope="session")
-def music_room_client(request: pytest.FixtureRequest, music_room_database_url: str) -> Iterator[TestClient]:
+def music_room_client(
+    request: pytest.FixtureRequest, music_room_database_url: str, inh_accounts_mock_users: dict
+) -> Iterator[TestClient]:
     request.getfixturevalue("mock_inh_accounts_http")
 
     from src.music_room.config import settings
 
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.setattr(settings, "db_url", SecretStr(music_room_database_url))
+        for actor_id, telegram_id, source_id in (
+            (ACTOR, REGISTERED_TELEGRAM_ID, "507f1f77bcf86cd799439011"),
+            (OTHER, 2002, "507f1f77bcf86cd799439012"),
+        ):
+            source = inh_accounts_mock_users[source_id]
+            monkeypatch.setitem(
+                inh_accounts_mock_users,
+                actor_id,
+                {
+                    **source,
+                    "id": actor_id,
+                    "telegram_info": {
+                        "id": telegram_id,
+                        "first_name": "Test",
+                        "username": f"musician_{telegram_id}",
+                        "updated_at": source["innopolis_info"]["updated_at"],
+                    },
+                },
+            )
         from src.music_room.app import app
 
         with TestClient(app) as client:
@@ -97,21 +120,33 @@ def clean_music_room_db(request: pytest.FixtureRequest):
 
 
 @pytest.fixture
-def api_key_headers() -> dict[str, str]:
-    return {"Authorization": f"Bearer {MUSIC_ROOM_API_KEY}"}
+def s2s_headers(make_service_token: MakeServiceToken) -> dict[str, str]:
+    return {"Authorization": f"Bearer {make_service_token('music-room/s2s')}"}
 
 
 @pytest.fixture
-def bot_headers() -> dict[str, str]:
-    return {"Authorization": f"Bearer {MUSIC_ROOM_BOT_TOKEN}"}
-
-
-def bot_user_headers(telegram_id: int) -> dict[str, str]:
-    return {"Authorization": f"Bearer {telegram_id}:{MUSIC_ROOM_BOT_TOKEN}"}
+def bot_headers(make_service_token: MakeServiceToken) -> dict[str, str]:
+    return {"Authorization": f"Bearer {make_service_token('music-room/bot')}"}
 
 
 @pytest.fixture
-def registered_user(music_room_client: TestClient) -> dict:
+def bot_user_headers(make_service_token: MakeServiceToken, inh_accounts_mock_users):
+    def headers(telegram_id: int) -> dict[str, str]:
+        actor = next(
+            (
+                uid
+                for uid, account in inh_accounts_mock_users.items()
+                if (account.get("telegram_info") or {}).get("id") == telegram_id
+            ),
+            None,
+        )
+        return {"Authorization": f"Bearer {make_service_token('music-room/bot', actor=actor)}"}
+
+    return headers
+
+
+@pytest.fixture
+def registered_user(music_room_client: TestClient, bot_user_headers) -> dict:
     response = music_room_client.post(
         "/auth/registration",
         headers=bot_user_headers(REGISTERED_TELEGRAM_ID),
