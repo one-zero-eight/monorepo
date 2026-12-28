@@ -24,7 +24,7 @@ ADD --checksum=sha256:7f9f5a8935b2eb22b3ee0245d34996063f54562df390d34714af2d7692
 RUN chmod 444 /app/models/printers/*.onnx && mkdir -p /app/tmp/printers && chown -R uv:uv /app/tmp
 USER uv
 EXPOSE 8000
-HEALTHCHECK --interval=1m --timeout=10s --retries=3 --start-period=1m \
+HEALTHCHECK --interval=1m --timeout=10s --retries=3 --start-period=1m --start-interval=2s \
     CMD ["curl", "-fsSI", "http://127.0.0.1:8000/openapi.json"]
 # Prepared files and scan jobs are local to the worker. Use exactly one worker per instance.
 CMD ["gunicorn", "--worker-class", "uvicorn.workers.UvicornWorker", "--bind", "0.0.0.0:8000", "--workers", "1", "src.printers.app:app", "--timeout", "300", "--forwarded-allow-ips=*"]
