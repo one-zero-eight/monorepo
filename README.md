@@ -47,164 +47,96 @@ our [contribution guide](https://github.com/one-zero-eight/.github/blob/main/CON
    ```bash
    uv sync
    ```
-   FastAPI dependencies are installed for every service. Service groups include the shared `mongodb-deps`, `minio-deps`, `postgres-deps`, and `aiogram-deps` groups they need. To install just one service, use e.g. `uv sync --no-default-groups --group music-room`; use the same group options with `uv run` to avoid reinstalling all default groups.
+   `uv sync` installs all service dependency groups by default. See [pyproject.toml](pyproject.toml) for details.
 3. Install prek hooks:
    ```bash
    uv run prek install --overwrite --prepare-hooks -t pre-commit -t commit-msg
    ```
-4. Run infra:
+4. Start the local databases and object storage:
    ```bash
    docker compose up --wait mongodb minio postgres
    ```
-5. Create `settings.yaml` in monorepo and set up accounts API JWT token:
+5. Create `settings.yaml` and configure the Accounts API token:
    ```bash
    uv run scripts/prepare.py
    ```
-   Add `--music-room` or `--printers` to set the corresponding Telegram token for both the API and bot. Press Enter to skip. The Music Room API key is generated locally when its placeholder is present.
-6. For a database-backed service, provision its database and apply pending migrations from the repository root before starting its API:
-   ```bash
-   uv run -m src.migrations clubs
-   ```
-   See [DATABASE.md](DATABASE.md) for details.
-7. Start development server (and read logs in the terminal).
+   Add `--music-room` or `--printers` to set the Telegram token for both the API and bot. Press Enter to skip. See [settings.schema.yaml](settings.schema.yaml) for all settings.
+6. If your service needs a database, [create it and apply migrations](#database-migrations) before starting the API.
 
-   <details>
-   <summary>For VSCode</summary>
-   In the left menu of the IDE go to "Run and Debug" tab, choose the service name and click play button to start the API.
-   After that, open the URL from console in your browser to view Swagger.
+### Run a service
 
-   **Set up VSCode plugins**
+Run the command from the repository root. Open the **Swagger UI** link to try the API. For protected endpoints, select **Authorize** first.
 
-   Go to Extensions and install the following plugins (recommendations in [.vscode/extensions.json](.vscode/extensions.json)):
-   - Python (by Microsoft)
-   - Ruff (by Charlie Marsh)
-   - ty (by astral-sh)
+| Service | Terminal command | Swagger UI |
+| --- | --- | --- |
+| **[Board Games](src/board_games/)** | `uv run -m src.board_games --reload` | [localhost:8016](http://localhost:8016/docs) |
+| **[Clubs](src/clubs/)** | `uv run -m src.clubs --reload` | [localhost:8014](http://localhost:8014/docs) |
+| **[Events](src/events/)** | `uv run -m src.events --reload` | [localhost:8021](http://localhost:8021/docs) |
+| **[Forms](src/forms/)** | `uv run -m src.forms --reload` | [localhost:8017](http://localhost:8017/docs) |
+| **[Guard](src/guard/)** | `uv run -m src.guard --reload` | [localhost:8013](http://localhost:8013/docs) |
+| **[Maps](src/maps/)** | `uv run -m src.maps --reload` | [localhost:8009](http://localhost:8009/docs) |
+| **[Music Room](src/music_room/)** | `uv run -m src.music_room --reload` | [localhost:8026](http://localhost:8026/docs) |
+| **[Printers](src/printers/)** | `uv run -m src.printers --reload` | [localhost:8028](http://localhost:8028/docs) |
+| **[Room Booking](src/room_booking/)** | `uv run -m src.room_booking --reload` | [localhost:8008](http://localhost:8008/docs) |
+| **[Schedule](src/schedule/)** | `uv run -m src.schedule --reload` | [localhost:8024](http://localhost:8024/docs) |
+| **[Schedule Assistant](src/schedule_assistant/)** | `uv run -m src.schedule_assistant --reload` | [localhost:8012](http://localhost:8012/docs) |
+| **[Student Affairs](src/student_affairs/)** | `uv run -m src.student_affairs --reload` | [localhost:8015](http://localhost:8015/docs) |
+| **[Table Tennis](src/tabletennis/)** | `uv run -m src.tabletennis --reload` | [localhost:8023](http://localhost:8023/docs) |
+| **[Timer](src/timer/)** | `uv run -m src.timer --reload` | [localhost:8025](http://localhost:8025/docs) |
+| **[When2Meet](src/when2meet/)** | `uv run -m src.when2meet --reload` | [localhost:8020](http://localhost:8020/docs) |
 
-   Also, if you will use **ty** typechecker, you should disable others in VSCode settings:
+Before starting Printers for the first time, download the auto-crop model with `uv run scripts/printers/download_auto_crop_model.py`.
 
-   ```json
-   {
-      "python.languageServer": "None",
-      "python.analysis.typeCheckingMode": "off",
+For Telegram bots, start the corresponding API first, then run the bot in a separate terminal with a development token:
 
-      "cursorpyright.disableLanguageServices": true,
-      "cursorpyright.analysis.typeCheckingMode": "off",
+- **[Music Room bot](src/music_room_bot/)**: `uv run -m src.music_room_bot`
+- **[Printers bot](src/printers_bot/)**: `uv run -m src.printers_bot`
 
-      "basedpyright.disableLanguageServices": true,
-      "basedpyright.analysis.typeCheckingMode": "off",
+### IDE setup
 
-      "pyright.disableLanguageServices": true,
-      "pyright.analysis.typeCheckingMode": "off"
-   }
-   ```
+<details>
+<summary>VS Code</summary>
 
-   </details>
+Install **Python**, **Ruff**, and **ty** from the [recommended extensions](.vscode/extensions.json). Open **Run and Debug**, select a service from the [launch configurations](.vscode/launch.json), and press **F5**.
 
-   <details>
-   <summary>For PyCharm</summary>
-   In the top-right corner of the IDE choose the service name and click green play button to start the API ([see docs](https://www.jetbrains.com/help/pycharm/run-debug-configuration.html#createExplicitly)).
-   After that, open the URL from console in your browser to view Swagger.
+If you use **ty**, disable other Python type checkers in `settings.json` to avoid duplicate diagnostics. Keep only the entries for extensions you use.
 
-    **Set up PyCharm plugins**
+```json
+{
+  "python.languageServer": "None",
+  "python.analysis.typeCheckingMode": "off",
+  "cursorpyright.disableLanguageServices": true,
+  "cursorpyright.analysis.typeCheckingMode": "off",
+  "basedpyright.disableLanguageServices": true,
+  "basedpyright.analysis.typeCheckingMode": "off",
+  "pyright.disableLanguageServices": true,
+  "pyright.analysis.typeCheckingMode": "off"
+}
+```
 
-    1. Ruff ([plugin](https://plugins.jetbrains.com/plugin/20574-ruff)).
-       It will lint and format your code. Make sure to enable `Use ruff format` option in plugin settings.
-    2. Pydantic ([plugin](https://plugins.jetbrains.com/plugin/12861-pydantic)). It will fix PyCharm issues with
-       type-hinting.
-    3. Conventional commits ([plugin](https://plugins.jetbrains.com/plugin/13389-conventional-commit)). It will help you
-       to write [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/).
-   </details>
+</details>
 
-   <details>
-   <summary>Using console</summary>
+<details>
+<summary>PyCharm</summary>
 
-   For room booking service:
-   ```bash
-   uv run -m src.room_booking --reload
-   ```
-   > It will be available at http://localhost:8008
+Select a service in the toolbar and click **Run**. To [create a run configuration](https://www.jetbrains.com/help/pycharm/run-debug-configuration.html#createExplicitly), use the module name from the table (for example, `src.clubs`), set `--reload` as the API parameter, and use the repository root as the working directory.
 
-   For maps service:
-   ```bash
-   uv run -m src.maps --reload
-   ```
-   > It will be available at http://localhost:8009
+Recommended plugins:
 
-   For guard service:
-   ```bash
-   uv run -m src.migrations guard && uv run -m src.guard --reload
-   ```
-   > It will be available at http://localhost:8013
+- [Ruff](https://plugins.jetbrains.com/plugin/20574-ruff) for linting and formatting. Enable **Use ruff format** in the plugin settings.
+- [Pydantic](https://plugins.jetbrains.com/plugin/12861-pydantic) for type hints.
+- [Conventional Commit](https://plugins.jetbrains.com/plugin/13389-conventional-commit) for writing [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
-   For clubs service:
-   ```bash
-   uv run -m src.migrations clubs && uv run -m src.clubs --reload
-   ```
-   > It will be available at http://localhost:8014
+</details>
 
-   For student affairs service:
-   ```bash
-   uv run -m src.student_affairs --reload
-   ```
-   > It will be available at http://localhost:8015
+### Database migrations
 
-   For board games service:
-   ```bash
-   uv run -m src.migrations board_games && uv run -m src.board_games --reload
-   ```
-   > It will be available at http://localhost:8016
+For services listed in [DATABASE.md](DATABASE.md#migrations), run `uv run -m src.migrations <service>` before starting the API. Use the module name without `src.`. For example, to set up Timer with its default PostgreSQL database:
 
-   For forms service:
-   ```bash
-   uv run -m src.migrations forms && uv run -m src.forms --reload
-   ```
-   > It will be available at http://localhost:8017
-
-   For timer service (create the PostgreSQL database once before the first start):
-   ```bash
-   docker compose exec postgres createdb -U postgres timer
-   uv run -m src.migrations timer && uv run -m src.timer --reload
-   ```
-   > It will be available at http://localhost:8025. Configure `timer_service: {}` in `settings.yaml`; provide `db_url` to override the local database defaults.
-
-   For when2meet service:
-   ```bash
-   uv run -m src.migrations when2meet && uv run -m src.when2meet --reload
-   ```
-   > It will be available at http://localhost:8020
-
-   For events service:
-   ```bash
-   uv run -m src.migrations events && uv run -m src.events --reload
-   ```
-   > It will be available at http://localhost:8021
-
-   For table tennis service:
-   ```bash
-   uv run -m src.migrations tabletennis && uv run -m src.tabletennis --reload
-   ```
-   > It will be available at http://localhost:8023
-
-   For schedule service:
-   ```bash
-   uv run -m src.migrations schedule && uv run -m src.schedule --reload
-   ```
-   > It will be available at http://localhost:8024
-
-   For schedule assistant service:
-   ```bash
-   uv run -m src.migrations schedule_assistant && uv run -m src.schedule_assistant --reload
-   ```
-   > It will be available at http://localhost:8012
-   </details>
-
-
-> [!IMPORTANT]
-> For endpoints requiring authorization click "Authorize" button in Swagger UI
-
-> [!TIP]
-> Edit `settings.yaml` according to your needs, you can view schema in
-> [settings.schema.yaml](settings.schema.yaml)
+```bash
+docker compose exec postgres createdb -U postgres timer  # first time only
+uv run -m src.migrations timer
+```
 
 ### One-off Telegram messages
 
@@ -221,16 +153,6 @@ uv run -m scripts.printers.mailing_list --chat-id @one_zero_eight --message-id 4
 The first command reminds users with Latin-only names and a booking since the cutoff to enter their names in Russian. The second skips banned users and sends a poll to users without active or upcoming bookings. A successful poll delivery excludes the user from the receptionist export until they answer Yes or make a booking. Users with an active or upcoming booking receive only the name reminder if applicable.
 
 For forwarding, use one numeric Telegram ID per line. Keep recipient files outside Git. Reuse the same checkpoint to resume a campaign and start a new file for each new post.
-
-### Database migrations
-
-Apply pending migrations from the repository root before starting a database-backed service:
-
-```bash
-uv run -m src.migrations clubs && uv run -m src.clubs --reload
-```
-
-See [DATABASE.md](DATABASE.md) for supported services, MongoDB and PostgreSQL migrations, deployment, and dump/restore commands.
 
 ### Testing
 
