@@ -2,7 +2,7 @@
 
 ## About
 
-This monorepo contains the backend services and Telegram bots for the InNoHassle ecosystem. The APIs are FastAPI ASGI applications, and the bots use [aiogram](https://docs.aiogram.dev/).
+This monorepo contains the backend services and Telegram bots for the InNoHassle ecosystem. The APIs are FastAPI ASGI applications, and the bots use aiogram.
 
 - Clubs service - Innopolis University student clubs management system to view clubs, add new clubs, and edit their descriptions and logos.
 - Forms - managing Yandex Forms links and generating signed prefilled URLs for authenticated users.
@@ -22,6 +22,7 @@ This monorepo contains the backend services and Telegram bots for the InNoHassle
 
 - [Python 3.14](https://www.python.org/downloads/) & [uv](https://docs.astral.sh/uv/)
 - [FastAPI](https://fastapi.tiangolo.com/)
+- Telegram bots: [aiogram](https://docs.aiogram.dev/) & [aiogram-dialog](https://aiogram-dialog.readthedocs.io/)
 - Database and ORM: [MongoDB](https://www.mongodb.com/) & [Beanie](https://beanie-odm.dev/); [PostgreSQL](https://www.postgresql.org/) & [SQLAlchemy](https://www.sqlalchemy.org/)
 - File storage: [MinIO](https://github.com/minio/minio)
 - Formatting and linting: [Ruff](https://docs.astral.sh/ruff/), [prek](https://prek.j178.dev/)
