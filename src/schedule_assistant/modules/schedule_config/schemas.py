@@ -203,9 +203,9 @@ class InstructorConfig(SettingBaseModel):
         id: str
         "Instructor unique identifier"
         name_en: str | None = None
-        "English display name"
+        "Full English display name, usually given name then family name (e.g. Alex Kim). Preserve preferred order."
         name_ru: str | None = None
-        "Russian display name"
+        "Full Russian display name, usually family name, given name and optional patronymic (e.g. Ким Алексей Иванович)."
         email: str | None = None
         "Work email when known"
         alias: str | None = None

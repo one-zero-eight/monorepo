@@ -80,7 +80,9 @@ class PublicRoom(PublicTimetableModel):
 class PublicInstructor(PublicTimetableModel):
     id: str
     name_en: str | None = None
+    "Full English display name, usually given name then family name (e.g. Alex Kim). Preserve preferred order."
     name_ru: str | None = None
+    "Full Russian display name, usually family name, given name and optional patronymic (e.g. Ким Алексей Иванович)."
     email: str | None = None
     alias: str | None = None
     position: str | None = None
