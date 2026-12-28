@@ -76,7 +76,9 @@ Run the command from the repository root. Open the **Swagger UI** link to try th
 | **[Guard](src/guard/)** | `uv run -m src.guard --reload` | [localhost:8013](http://localhost:8013/docs) |
 | **[Maps](src/maps/)** | `uv run -m src.maps --reload` | [localhost:8009](http://localhost:8009/docs) |
 | **[Music Room](src/music_room/)** | `uv run -m src.music_room --reload` | [localhost:8026](http://localhost:8026/docs) |
+| **[Music Room bot](src/music_room_bot/)** | `uv run -m src.music_room_bot` | — |
 | **[Printers](src/printers/)** | `uv run -m src.printers --reload` | [localhost:8028](http://localhost:8028/docs) |
+| **[Printers bot](src/printers_bot/)** | `uv run -m src.printers_bot` | — |
 | **[Room Booking](src/room_booking/)** | `uv run -m src.room_booking --reload` | [localhost:8008](http://localhost:8008/docs) |
 | **[Schedule](src/schedule/)** | `uv run -m src.schedule --reload` | [localhost:8024](http://localhost:8024/docs) |
 | **[Schedule Assistant](src/schedule_assistant/)** | `uv run -m src.schedule_assistant --reload` | [localhost:8012](http://localhost:8012/docs) |
@@ -86,11 +88,6 @@ Run the command from the repository root. Open the **Swagger UI** link to try th
 | **[When2Meet](src/when2meet/)** | `uv run -m src.when2meet --reload` | [localhost:8020](http://localhost:8020/docs) |
 
 Before starting Printers for the first time, download the auto-crop model with `uv run scripts/printers/download_auto_crop_model.py`.
-
-For Telegram bots, start the corresponding API first, then run the bot in a separate terminal with a development token:
-
-- **[Music Room bot](src/music_room_bot/)**: `uv run -m src.music_room_bot`
-- **[Printers bot](src/printers_bot/)**: `uv run -m src.printers_bot`
 
 ### IDE setup
 
