@@ -63,7 +63,7 @@ our [contribution guide](https://github.com/one-zero-eight/.github/blob/main/CON
 
 ### Run a service
 
-Run the commands in each row from top to bottom at the repository root. Skip **Once** steps after setup. See [DATABASE.md](DATABASE.md#migrations) for custom databases and migrations.
+Run the commands in each row from top to bottom at the repository root. Skip **Once** steps after setup.
 
 | Service | How to Start | Swagger UI |
 | --- | --- | --- |
@@ -172,6 +172,10 @@ For another service, replace the suite path. To rerun only failed tests within a
 ```bash
 uv run -m pytest tests/clubs/ --lf
 ```
+
+### Databases
+
+See [DATABASE.md](DATABASE.md) for MongoDB and PostgreSQL connection settings, [migrations](DATABASE.md#migrations), and [backup and restore instructions](DATABASE.md#dump-and-restore).
 
 ### How to update dependencies
 
