@@ -67,6 +67,7 @@ class ViewBooking(BaseModel):
     id: int
     user_id: int
     user_alias: str
+    user_name: str | None = None
     time_start: datetime
     time_end: datetime
 
