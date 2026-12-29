@@ -30,5 +30,6 @@ class Booking(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
     user: Mapped[User] = relationship(back_populates="booking", lazy="joined")
     user_alias: AssociationProxy[str] = association_proxy("user", "alias")
+    user_name: AssociationProxy[str | None] = association_proxy("user", "name")
     time_start: Mapped[dtm.datetime] = mapped_column(DateTime)
     time_end: Mapped[dtm.datetime] = mapped_column(DateTime)

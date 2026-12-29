@@ -41,7 +41,7 @@ def test_booking_schedule_calendars_and_cancellation(
     assert [booking["id"] for booking in mine] == [booking_id]
     day = body["time_start"][:10]
     daily = music_room_client.get("/bookings/daily_bookings", params={"date": day})
-    assert [booking["id"] for booking in daily.json()] == [booking_id]
+    assert [(booking["id"], booking["user_name"]) for booking in daily.json()] == [(booking_id, "Test Musician")]
     assert music_room_client.get("/users/me/remaining_daily_hours", headers=headers, params={"date": day}).json() == 1
     assert music_room_client.get("/users/me/remaining_weekly_hours", headers=headers, params={"date": day}).json() == 3
     schedule = music_room_client.get("/bookings/form_schedule")
